@@ -43,13 +43,42 @@ import { admitCheckEvidence } from "./result-validation.js";
 import {
   inspectCandidateData,
   stagedDataManifest,
+  stagedPolicyPath,
 } from "./candidate-staging.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
+import { synchronousTimeout } from "./execution-deadline.js";
+import { createPathDecision } from "./documents.js";
+import {
+  defaultConfigurationPath,
+  effectiveConfigurationSha256,
+} from "./configuration.js";
+
+// As in JSON Quality v2.0.0 repository-discovery.js, sample the same
+// invocation clock at both boundaries of each synchronous host read.
+function hostRead(path, args, timeout, maxBuffer, checkpoint, input) {
+  try {
+    return execFileSync(path, args, {
+      input,
+      env: executionEnvironment(),
+      timeout: synchronousTimeout(timeout, checkpoint),
+      maxBuffer: maxBuffer ?? Infinity,
+      windowsHide: true,
+    });
+  } finally {
+    checkpoint?.();
+  }
+}
 
 /** Native metadata-only Git reads; verify committed regular-file bytes without
  * status/diff filters, hooks or any candidate program. Linked trees fail closed.
  */
-export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
+export function checkoutIdentity(
+  root,
+  gitExecutablePath,
+  expected,
+  profile,
+  checkpoint,
+) {
   if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(expected ?? ""))
     fail(
       "REVISION_IDENTITY",
@@ -58,7 +87,7 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
   root = resolve(root);
   const rootIdentity = directoryIdentity(root);
   const read = (...args) =>
-    execFileSync(
+    hostRead(
       gitExecutablePath,
       [
         "--no-optional-locks",
@@ -69,12 +98,9 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
         root,
         ...args,
       ],
-      {
-        env: executionEnvironment(),
-        timeout: profile.gitTimeoutMs ?? 0,
-        maxBuffer: profile.maxGitTreeOutputBytes ?? Infinity,
-        windowsHide: true,
-      },
+      profile.gitTimeoutMs,
+      profile.maxGitTreeOutputBytes,
+      checkpoint,
     );
   const commitId = decode(read("rev-parse", "--verify", "HEAD")).trim();
   if (commitId !== expected)
@@ -94,8 +120,10 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
   const trackedPaths = [],
     hash = createHash("sha256"),
     chunk = Buffer.alloc(65536);
-  let total = 0;
+  let total = 0,
+    configurationSourceSha256 = null;
   for (const record of records) {
+    checkpoint?.();
     const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/u.exec(record);
     if (!match)
       fail(
@@ -111,6 +139,10 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
           "STAGING_LIMIT",
           "Committed checkout exceeds bounded regular-file admission.",
         );
+      // Hash the original sparse policy alongside its verified Git blob.
+      // Its source digest differs from the expanded staged snapshot.
+      const policy =
+        match[3] === defaultConfigurationPath ? createHash("sha256") : null;
       const blob = createHash(format).update("blob " + stat.size + "\0");
       let size,
         consumed = 0;
@@ -123,16 +155,19 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
           null,
         )) > 0
       ) {
+        checkpoint?.();
         consumed += size;
         if (consumed > stat.size)
           fail("CHECKOUT_CHANGED", "Checkout file grew while being read.");
         blob.update(chunk.subarray(0, size));
+        policy?.update(chunk.subarray(0, size));
       }
       if (consumed !== stat.size || blob.digest("hex") !== match[2])
         fail(
           "CHECKOUT_CHANGED",
           "Checkout file bytes differ from the expected commit.",
         );
+      if (policy) configurationSourceSha256 = policy.digest("hex");
     } finally {
       closeSync(fd);
     }
@@ -140,34 +175,32 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
     trackedPaths.push(match[3]);
   }
   // The index and ignore rules cannot conceal added data or link targets.
-  const committedPaths = new Set(
-    records.map((record) => record.slice(record.indexOf("\t") + 1)),
-  );
+  const committedPaths = new Set(trackedPaths);
   const parents = new Set();
   for (const path of committedPaths) {
+    checkpoint?.();
     const parts = path.split("/");
     for (let end = 1; end < parts.length; end++)
       parents.add(parts.slice(0, end).join("/"));
   }
-  const actual = inspectCandidateData(root, profile);
+  const actual = inspectCandidateData(root, profile, checkpoint);
   if (directoryIdentity(root) !== rootIdentity)
     fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
-  if (
-    actual.records.some(
-      (record) =>
-        !(record.type === "file" ? committedPaths : parents).has(record.path),
-    )
-  )
-    fail(
-      "CHECKOUT_CHANGED",
-      "Qualification checkout has data outside the requested commit.",
-    );
+  for (const record of actual.records) {
+    checkpoint?.();
+    if (!(record.type === "file" ? committedPaths : parents).has(record.path))
+      fail(
+        "CHECKOUT_CHANGED",
+        "Qualification checkout has data outside the requested commit.",
+      );
+  }
   // trackedTreeRecordsSha256 hashes the ordered Git tree records plus their NUL
   // separators after blob verification; it is not a digest of file contents.
   return {
     commitId,
     treeId,
     trackedTreeRecordsSha256: hash.digest("hex"),
+    configurationSourceSha256,
     // Every committed regular file; the runner applies the trusted policy's
     // include scope to derive the Markdown reconciliation inventory.
     trackedPaths: trackedPaths.sort(),
@@ -228,6 +261,8 @@ export async function runGitQualification(options, internal = {}) {
       python: "pythonExecutablePath",
     },
   );
+  const { checkpoint } = internal;
+  checkpoint?.();
   const invocation = resourceInvocation(options);
   if (internal.analyzerLimits !== undefined)
     invocation.analyzerLimits = internal.analyzerLimits;
@@ -266,6 +301,7 @@ export async function runGitQualification(options, internal = {}) {
     realpathSync(resolve(outputRoot, "..")) !== resolve(outputRoot, "..")
   )
     fail("UNSAFE_ROOT", "Qualification roots require no linked parents.");
+  checkpoint?.();
   const profile = readExecutionProfile({
     root: trustedRoot,
     profile: profilePath,
@@ -290,12 +326,13 @@ export async function runGitQualification(options, internal = {}) {
   gitExecutablePath = boundExecutable(gitExecutablePath, roots);
   pythonExecutablePath = boundExecutable(pythonExecutablePath, roots);
   const pythonVersion = decode(
-    execFileSync(pythonExecutablePath, ["--version"], {
-      env: executionEnvironment(),
-      timeout: profile.runtimeProbeTimeoutMs ?? 0,
-      maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
-      windowsHide: true,
-    }),
+    hostRead(
+      pythonExecutablePath,
+      ["--version"],
+      profile.runtimeProbeTimeoutMs,
+      profile.maxRuntimeProbeOutputBytes,
+      checkpoint,
+    ),
   )
     .trim()
     .replace(/^Python /u, "");
@@ -331,6 +368,7 @@ export async function runGitQualification(options, internal = {}) {
       profile.maxStagedDataBytes,
       "PRODUCER_IDENTITY",
       "Packaged capability metadata exceeds its admission bound.",
+      { checkpoint },
     ).bytes;
   let installed;
   try {
@@ -338,6 +376,7 @@ export async function runGitQualification(options, internal = {}) {
       decode(installedAsset("assets/source-identity.json")),
     );
   } catch {
+    checkpoint?.();
     fail(
       "PRODUCER_IDENTITY",
       "Qualification requires an installed source-bound packed capability.",
@@ -355,9 +394,11 @@ export async function runGitQualification(options, internal = {}) {
       profile.maxStagedDataBytes,
       "STAGING_LIMIT",
       "Trusted archive graph exceeds its admission bound.",
+      { checkpoint },
     ).bytes;
   const coreBytes = acquire(profile.toolchain.coreArchive);
   const lockBytes = acquire(profile.toolchain.lockFile);
+  checkpoint?.();
   const lock = JSON.parse(decode(lockBytes));
   const coreRecord = lock.packages?.["node_modules/" + metadata.name];
   const packageIdentity = { name: metadata.name, version: metadata.version };
@@ -384,6 +425,7 @@ export async function runGitQualification(options, internal = {}) {
     gitExecutablePath,
     candidateCommitId,
     profile,
+    checkpoint,
   );
   const observer = fileURLToPath(
     new URL("../assets/qualification/observe.py", import.meta.url),
@@ -392,7 +434,7 @@ export async function runGitQualification(options, internal = {}) {
   try {
     packed = JSON.parse(
       decode(
-        execFileSync(
+        hostRead(
           pythonExecutablePath,
           [
             "-I",
@@ -402,17 +444,15 @@ export async function runGitQualification(options, internal = {}) {
             String(profile.maxStagedDataBytes),
             String(profile.maxStagedEntries),
           ],
-          {
-            input: coreBytes,
-            env: executionEnvironment(),
-            windowsHide: true,
-            timeout: profile.runtimeProbeTimeoutMs ?? 0,
-            maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
-          },
+          profile.runtimeProbeTimeoutMs,
+          profile.maxRuntimeProbeOutputBytes,
+          checkpoint,
+          coreBytes,
         ),
       ),
     );
   } catch {
+    checkpoint?.();
     fail(
       "PRODUCER_IDENTITY",
       "Trusted core archive does not expose a complete packaged capability.",
@@ -427,6 +467,7 @@ export async function runGitQualification(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Installed capability and exact core archive contain different first-party engine identities.",
     );
+  checkpoint?.();
   resolveEngineTool();
   verifyEngineSources();
   const trusted = checkoutIdentity(
@@ -434,6 +475,7 @@ export async function runGitQualification(options, internal = {}) {
     gitExecutablePath,
     trustedCommitId,
     profile,
+    checkpoint,
   );
   const verifiedProducer = {
     ...expected,
@@ -449,7 +491,9 @@ export async function runGitQualification(options, internal = {}) {
   const outputIdentity = createPrivateDirectory(
     outputRoot,
     profile.analyzerLimits,
+    checkpoint,
   );
+  checkpoint?.();
   const requestPath = join(outputRoot, "request.json");
   const requestBytes = Buffer.from(
     JSON.stringify({
@@ -469,11 +513,16 @@ export async function runGitQualification(options, internal = {}) {
   );
   if (exceeds(requestBytes.length, profile.maxRequestBytes))
     fail("REQUEST_LIMIT", "Qualification request exceeds its admission bound.");
+  // Bind the receipt to the JSON representation the runner actually receives,
+  // even when an SDK caller supplies optional values or changes them later.
+  const serializedWorkflow = JSON.parse(decode(requestBytes)).workflow;
+  checkpoint?.();
   writeQualificationFile(outputRoot, "request.json", requestBytes);
   const runner = fileURLToPath(
     new URL("./qualification-runner.js", import.meta.url),
   );
   internal.checkpoint?.();
+  internal.analysisStarted?.();
   const child = spawn(
     pythonExecutablePath,
     [
@@ -522,12 +571,97 @@ export async function runGitQualification(options, internal = {}) {
       verifiedProducer,
       candidate,
       trusted,
-      workflow,
+      workflow: serializedWorkflow,
+      checkpoint,
       observer,
       gitExecutablePath,
     },
     internal.evidenceObserved,
   );
+}
+
+/** Derive both checkout inventories and the entire SDK selection from
+ * verified Git paths and the staged trusted policy, never a receipt list.
+ * Checkout paths already use the SDK's code-unit order. */
+export function qualificationSelection(
+  root,
+  profile,
+  candidate,
+  trusted,
+  checkpoint,
+) {
+  const snapshot = readQualificationFile(
+    root,
+    stagedPolicyPath,
+    profile.analyzerLimits.maxConfigurationBytes,
+    { limitCode: "CONFIG_LIMIT", checkpoint },
+  ).bytes;
+  const config = JSON.parse(decode(snapshot));
+  const decide = createPathDecision(config);
+  const recorded = ({
+    trackedPaths,
+    commitId,
+    treeId,
+    trackedTreeRecordsSha256,
+  }) => ({
+    commitId,
+    treeId,
+    trackedTreeRecordsSha256,
+    markdownPaths: trackedPaths.filter((path) => {
+      checkpoint?.();
+      return decide.markdownPath(path);
+    }),
+  });
+  const inventory = recorded(candidate);
+  const files = [],
+    omissions = [],
+    reconciliationDecisions = [];
+  for (const path of inventory.markdownPaths) {
+    checkpoint?.();
+    const item = decide(path);
+    reconciliationDecisions.push(item);
+    const { decision, ...details } = item;
+    if (decision === "selected") files.push(path);
+    else omissions.push({ ...details, reason: decision });
+  }
+  return {
+    candidate: inventory,
+    trusted: recorded(trusted),
+    configurationSource: {
+      kind:
+        trusted.configurationSourceSha256 === null ? "default-absent" : "file",
+      path: defaultConfigurationPath,
+      bytesSha256: trusted.configurationSourceSha256,
+    },
+    files,
+    omissions,
+    reconciliationDecisions,
+    config,
+    configurationBytesSha256: digest(snapshot),
+    effectiveConfigurationSha256: effectiveConfigurationSha256(config),
+  };
+}
+
+export function admitQualificationSelection(result, expected, exitCode) {
+  if (
+    !isDeepStrictEqual(result.configuration, expected.config) ||
+    !isDeepStrictEqual(
+      result.selection?.reconciliationDecisions,
+      expected.reconciliationDecisions,
+    ) ||
+    !isDeepStrictEqual(result.selection?.omissions, expected.omissions)
+  )
+    fail(
+      "INVALID_RESULT",
+      "Qualification disagrees with trusted policy or Git reconciliation.",
+    );
+  admitCheckEvidence(result, {
+    ...(exitCode === undefined ? {} : { exitCode }),
+    selectionMode: "full",
+    files: expected.files,
+    configurationBytesSha256: expected.configurationBytesSha256,
+    effectiveConfigurationSha256: expected.effectiveConfigurationSha256,
+  });
 }
 
 /** Reconcile private window 4 with actual process and checkout identities.
@@ -542,6 +676,7 @@ export function readObservedWindow(
     candidate,
     trusted,
     workflow,
+    checkpoint,
     observer,
     gitExecutablePath,
   },
@@ -551,6 +686,7 @@ export function readObservedWindow(
   const evidence = (member) =>
     readQualificationFile(outputRoot, member, profile.maxOutputBytes, {
       limitCode: "REPORT_LIMIT",
+      checkpoint,
     }).bytes;
   const windowBytes = evidence("window.json");
   const report = JSON.parse(decode(windowBytes));
@@ -582,12 +718,13 @@ export function readObservedWindow(
   let first,
     maximum = 0;
   const gitSha256 = digest(readFileSync(gitExecutablePath));
-  const matches = (observed, checkout) =>
-    observed?.commitId === checkout.commitId &&
-    observed.treeId === checkout.treeId &&
-    observed.trackedTreeRecordsSha256 === checkout.trackedTreeRecordsSha256;
+  const data = diagnostic ? undefined : safePath(outputRoot, "sample-1/data");
+  const expected = diagnostic
+    ? undefined
+    : qualificationSelection(data, profile, candidate, trusted, checkpoint);
   const natural = (value) => Number.isSafeInteger(value) && value >= 0;
   for (const [offset, sample] of report.samples.entries()) {
+    checkpoint?.();
     const member = qualificationReceiptPath(
       sample,
       offset + 1,
@@ -630,10 +767,21 @@ export function readObservedWindow(
       exceeds(sample.outerElapsedMsIncludingStaging, profile.sampleTimeoutMs) ||
       exceeds(sample.peakObservedMemoryBytes, profile.maxObservedMemoryBytes) ||
       !isDeepStrictEqual(receipt.workflow, workflow ?? null) ||
-      !matches(receipt.candidate, candidate) ||
-      !matches(receipt.trusted, trusted) ||
+      !isDeepStrictEqual(receipt.candidate, expected.candidate) ||
+      !isDeepStrictEqual(receipt.trusted, expected.trusted) ||
+      staging?.configPath !== stagedPolicyPath ||
+      !isDeepStrictEqual(
+        staging.configurationSource,
+        expected.configurationSource,
+      ) ||
+      staging.trustedConfigurationSnapshotSha256 !==
+        expected.configurationBytesSha256 ||
       receipt.gitExecutableSha256 !== gitSha256 ||
       !isDeepStrictEqual(staging?.profile, profile) ||
+      result.resourcePolicy?.executionLimits?.maxGitTreeOutputBytes !==
+        profile.maxGitTreeOutputBytes ||
+      result.resourcePolicy?.origins?.maxGitTreeOutputBytes !==
+        profile.resourceOrigins.maxGitTreeOutputBytes ||
       !isDeepStrictEqual(result.resourcePolicy?.executionProfile, {
         kind: "trusted-request",
         path: profile.profilePath,
@@ -650,11 +798,7 @@ export function readObservedWindow(
         "INVALID_RESULT",
         "Sample receipt differs from the trusted observation.",
       );
-    admitCheckEvidence(result, {
-      exitCode: status,
-      selectionMode: "full",
-      configurationBytesSha256: staging.trustedConfigurationSnapshotSha256,
-    });
+    admitQualificationSelection(result, expected, status);
     first ??= receipt;
     maximum = Math.max(maximum, checkerElapsedMs);
   }
@@ -662,18 +806,24 @@ export function readObservedWindow(
     fail("INVALID_RESULT", "Sample durations differ from the observed window.");
   if (evidenceObserved) {
     const { result, staging } = first;
-    const manifest = stagedDataManifest(
-      safePath(outputRoot, "sample-1/data"),
-      profile,
+    const manifest = stagedDataManifest(data, profile, checkpoint);
+    const policy = manifest.records.find(
+      (item) => item.path === stagedPolicyPath,
     );
-    if (manifest.stagedDataSha256 !== staging.stagedDataSha256)
+    if (
+      manifest.stagedDataSha256 !== staging.stagedDataSha256 ||
+      policy?.type !== "file" ||
+      policy.sha256 !== expected.configurationBytesSha256
+    )
       fail(
         "STAGED_DATA_CHANGED",
         "Staged data differs from the observed receipt.",
       );
-    const inputs = manifest.records
-      .filter((item) => item.type === "file")
-      .map(({ path, size, sha256 }) => ({ path, byteLength: size, sha256 }));
+    const inputs = [];
+    for (const { type, path, size, sha256 } of manifest.records) {
+      checkpoint?.();
+      if (type === "file") inputs.push({ path, byteLength: size, sha256 });
+    }
     const qualification = {
       candidateCommitId: candidate.commitId,
       trustedCommitId: trusted.commitId,
@@ -691,6 +841,7 @@ export function readObservedWindow(
       receiptSha256: report.samples.map((sample) => sample.receiptSha256),
       exitCode: status,
     };
+    checkpoint?.();
     evidenceObserved({
       result,
       trusted: {

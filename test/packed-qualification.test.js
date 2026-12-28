@@ -210,8 +210,18 @@ test(
           }
           return window;
         }
-        const sdk = await qualifyGitMarkdown(request);
-        assert.deepEqual(sdk, verifyWindow(request.outputRoot));
+        const sdk = await qualifyGitMarkdown({
+          ...request,
+          workflow: { producerCommitId: release.source.head, job: undefined },
+        });
+        assert.deepEqual(
+          sdk,
+          verifyWindow(request.outputRoot, release.source.head),
+        );
+        assert.deepEqual(
+          readJson(request.outputRoot, "request.json").workflow,
+          { producerCommitId: release.source.head },
+        );
         const cliOutput = join(scratch, "cli");
         const { validateMarkdownStream } = await import(
           pathToFileURL(fromInstall.resolve(core.package + "/events"))
@@ -305,6 +315,34 @@ test(
               [bin, ...bindings, "--output-root", root, ...extra],
               options,
             );
+          const longId = "x".repeat(20000);
+          const limited = spawnSync(
+            process.execPath,
+            [
+              bin,
+              ...flags.map((arg) =>
+                arg === requestId
+                  ? longId
+                  : arg === cliOutput
+                    ? join(scratch, "limited")
+                    : arg,
+              ),
+              "--max-request-id-code-points",
+              "null",
+              "--max-tool-output-bytes",
+              "65536",
+            ],
+            options,
+          );
+          assert.ifError(limited.error);
+          assert.equal(limited.status, 2);
+          const [limitFailure] = validateMarkdownStream(limited.stdout, {
+            ...expected,
+            requestId: longId,
+            status: 2,
+          });
+          assert.equal(limitFailure.code, "OUTPUT_LIMIT");
+          assert.equal(limitFailure.stage, "analysis");
           const failed = run(failureRoot);
           assert.ifError(failed.error);
           assert.equal(failed.status, 1, failed.stderr + " " + failed.stdout);
@@ -365,6 +403,7 @@ test(
             status: cancelled.status,
           });
           assert.equal(failure.code, "CANCELLED");
+          assert.equal(failure.stage, "analysis");
           assert.equal(failure.type, "failure");
         }
         assert.equal(

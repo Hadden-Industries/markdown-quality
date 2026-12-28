@@ -131,6 +131,7 @@ export function qualifyMinimalConsumer({
       status,
       bin = "markdown-quality",
       encoding = "utf8",
+      childEnv = env,
     } = {},
   ) {
     const result = spawnSync(
@@ -138,7 +139,7 @@ export function qualifyMinimalConsumer({
       [npmCli, "exec", "--offline", "--yes=false", "--", bin, ...args],
       {
         cwd,
-        env,
+        env: childEnv,
         input,
         encoding,
         timeout: 120_000,
@@ -190,9 +191,22 @@ export function qualifyMinimalConsumer({
         npmExec([flag], { bin, status: 0 }).stdout,
         installed.version + "\n",
       );
+    // No arguments mean discovery only without ambient checkout identities.
+    const discoveryEnv = { ...env };
+    for (const key of Object.keys(discoveryEnv))
+      if (
+        /^MARKDOWN_QUALITY_(?:TRUSTED|CANDIDATE)_(?:ROOT|COMMIT_ID|SHA)$/iu.test(
+          key,
+        )
+      )
+        delete discoveryEnv[key];
     for (const args of [[], ["--help"], ["-h"]])
       assert.match(
-        npmExec(args, { bin, status: 0 }).stdout,
+        npmExec(args, {
+          bin,
+          status: 0,
+          childEnv: args.length ? env : discoveryEnv,
+        }).stdout,
         /markdown-quality-qualify-git/u,
       );
   }

@@ -3,6 +3,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fail } from "./contracts.js";
+import { synchronousTimeout } from "./execution-deadline.js";
 import { contained } from "./path-containment.js";
 
 /** Resolve host Git without command search in candidate working directories. */
@@ -95,8 +96,6 @@ export function readGit(
   // As in JSON Quality v2.0.0 src/repository-discovery.js, distinguish the
   // owning cancellation from the host Git budget. A synchronous child cannot
   // service the aggregate timer, so sample at both process boundaries.
-  const remaining = checkpoint?.();
-  if (remaining != null) timeoutMs = Math.min(remaining, timeoutMs ?? Infinity);
   const result = spawnSync(
     gitExecutablePath,
     [
@@ -111,7 +110,7 @@ export function readGit(
     {
       env,
       input,
-      timeout: timeoutMs ?? 0,
+      timeout: synchronousTimeout(timeoutMs, checkpoint),
       maxBuffer: maxOutputBytes ?? Infinity,
       windowsHide: true,
     },

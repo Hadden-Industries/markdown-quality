@@ -210,7 +210,13 @@ export function readBoundedFile(
   maxBytes,
   code,
   message,
-  { allowHardLinks = false, document = false, expected, admitDirectory } = {},
+  {
+    allowHardLinks = false,
+    document = false,
+    expected,
+    admitDirectory,
+    checkpoint,
+  } = {},
 ) {
   const rootIdentity = directoryIdentity(root);
   const path = safePath(root, input, { file: true, document, admitDirectory });
@@ -249,6 +255,7 @@ export function readBoundedFile(
     const digestBuffer = expected ? Buffer.allocUnsafe(65_536) : null;
     let size = 0;
     while (bound === null || size < bound) {
+      checkpoint?.();
       const length = bound === null ? 65_536 : Math.min(65_536, bound - size);
       const buffer = digestBuffer ?? Buffer.allocUnsafe(length);
       const count = readSync(descriptor, buffer, 0, length, null);

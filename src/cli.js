@@ -174,21 +174,10 @@ export async function main(args = process.argv.slice(2)) {
     function events(context) {
       return commandEvents({ requestId, admitted, resources, ...context });
     }
-    function reserve(records, receipt = false) {
-      // Measure one record at a time without retaining a second encoded report.
-      let size = 0;
-      for (const record of records) {
-        if (receipt) delivery.cleanupCheckpoint();
-        else checkpoint();
-        size += Buffer.byteLength(JSON.stringify(record)) + 1;
-        delivery.check(size);
-      }
-      records.checkDelivery?.(size);
-    }
     async function sendEvents(context, receipt = false) {
       // Like JSON Quality v2.0.0 cli-failure.js, account for the complete
       // encoding before touching the sink, even after execution has expired.
-      reserve(events(context), receipt);
+      delivery.reserve(events(context), receipt);
       outputStarted = true;
       await delivery.records(events(context), receipt);
     }
@@ -374,7 +363,8 @@ export async function main(args = process.argv.slice(2)) {
               qualityBasis: "applied",
               writtenPaths: planned,
             };
-            if (ndjson) reserve(events({ ...context, result: success }));
+            if (ndjson)
+              delivery.reserve(events({ ...context, result: success }));
             else delivery.check(Buffer.byteLength(humanSummary(success)));
           }
           if (!ndjson) return;

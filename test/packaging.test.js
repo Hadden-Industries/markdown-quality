@@ -263,7 +263,11 @@ test(
             install,
             root,
             packageName: core.package,
-            environment: env,
+            environment: {
+              ...env,
+              MARKDOWN_QUALITY_TRUSTED_ROOT: root,
+              MARKDOWN_QUALITY_CANDIDATE_SHA: "obsolete",
+            },
             expectedEngine: release.engine,
           }),
         );

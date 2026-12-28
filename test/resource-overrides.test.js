@@ -203,9 +203,13 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
     });
     assert.equal(record.requestId, "bootstrap");
     assert.equal(record.operation, "qualify-git");
+    assert.equal(record.stage, "input");
     assert.equal(record.code, code);
   }
   failure(run(qualifier, args), "PROFILE_LIMIT");
+  const overlap = [...args];
+  overlap[args.indexOf("--output-root") + 1] = fixture.candidateRoot;
+  failure(run(qualifier, overlap), "UNSAFE_STAGING");
   const raised = run(qualifier, [...args, "--max-profile-bytes", "null"]);
   assert.equal(raised.status, 2);
   failure(raised, "RUNTIME_MISMATCH");

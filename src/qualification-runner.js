@@ -9,15 +9,17 @@ import {
   stagedDataDigest,
 } from "./candidate-staging.js";
 import { runQualityRequest } from "./execution.js";
-import { admitCheckEvidence } from "./result-validation.js";
 import { fail, digest, exceeds, decode } from "./contracts.js";
 import { defaultExecutionLimits } from "./execution-defaults.js";
 import {
   readQualificationFile,
   writeQualificationFile,
 } from "./qualification-files.js";
-import { checkoutIdentity } from "./qualification.js";
-import { markdownPathPredicate, createPathDecision } from "./documents.js";
+import {
+  checkoutIdentity,
+  qualificationSelection,
+  admitQualificationSelection,
+} from "./qualification.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
 
 const [requestPath, outputRoot, receiptPath, requestBound] =
@@ -73,24 +75,17 @@ const profile = staging.profile;
 if (!isDeepStrictEqual(profile, request.profile))
   fail("PROFILE_CHANGED", "Trusted profile changed before execution.");
 const before = staging.stagedDataSha256;
-// The staged trusted snapshot is the effective policy, including its include scope.
-const trustedConfiguration = JSON.parse(
-  decode(
-    readQualificationFile(
-      outputRoot,
-      staging.configPath,
-      profile.analyzerLimits.maxConfigurationBytes,
-      { limitCode: "CONFIG_LIMIT" },
-    ).bytes,
-  ),
+const expected = qualificationSelection(
+  outputRoot,
+  profile,
+  candidate,
+  trusted,
 );
-const { include } = trustedConfiguration;
-const markdown = markdownPathPredicate(include);
-// Receipts keep each checkout's Markdown inventory, not every tracked path.
-const recorded = ({ trackedPaths, ...identity }) => ({
-  ...identity,
-  markdownPaths: trackedPaths.filter(markdown),
-});
+if (
+  expected.configurationBytesSha256 !==
+  staging.trustedConfigurationSnapshotSha256
+)
+  fail("CONFIG_CHANGED", "Trusted policy changed after staging.");
 const started = performance.now();
 // The trusted profile and snapshot own policy; the staged candidate's own files,
 // including any configuration or execution profile, are data only.
@@ -100,7 +95,7 @@ const result = await runQualityRequest(
     analyzerLimits: request.resourceInvocation?.analyzerLimits,
     root: outputRoot,
     config: staging.configPath,
-    reconciliationInventory: recorded(candidate).markdownPaths,
+    reconciliationInventory: expected.candidate.markdownPaths,
   },
   {
     processGroup: "inherit",
@@ -129,16 +124,7 @@ const result = await runQualityRequest(
   },
 );
 const checkerElapsedMs = Math.round(performance.now() - started);
-admitCheckEvidence(result, {
-  configurationBytesSha256: staging.trustedConfigurationSnapshotSha256,
-  selectionMode: "full",
-  files: recorded(candidate)
-    .markdownPaths.filter(
-      (path) =>
-        createPathDecision(trustedConfiguration)(path).decision === "selected",
-    )
-    .sort(),
-});
+admitQualificationSelection(result, expected);
 if (
   result.configurationOrigin?.kind !== "trusted-snapshot" ||
   !isDeepStrictEqual(
@@ -178,8 +164,8 @@ if (
 const receipt = {
   schemaVersion: 4,
   engine: profile.engine,
-  candidate: recorded(candidate),
-  trusted: recorded(trusted),
+  candidate: expected.candidate,
+  trusted: expected.trusted,
   staging,
   producer: request.producer,
   workflow: request.workflow ?? null,

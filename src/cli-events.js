@@ -162,14 +162,19 @@ export function commandEvents({
       trusted.peers?.map((item) => [item.path, item.reason]),
     );
     const outside = new Set(trusted.outsideDiscovery);
-    for (const omission of result.selection.omissions)
+    // SDK 7 preserves historical code-unit order. Project a separate
+    // UTF-8 ordering for all immutable Git inventories.
+    const ordered = (items) =>
+      operation === "qualify-git"
+        ? [...items].sort((a, b) => comparePath(a.path, b.path))
+        : items;
+    for (const omission of ordered(result.selection.omissions))
       yield emit("omission", omission);
-    for (const decision of result.selection.reconciliationDecisions)
+    for (const decision of ordered(result.selection.reconciliationDecisions))
       yield emit("reconciliation", decision);
     const records = new Map(
       result.documentResults.map((item) => [item.path, item]),
     );
-    // SDK 7 preserves its historical order. The CLI orders physical records by UTF-8 bytes.
     const paths =
       operation === "qualify-git"
         ? [...result.selection.files].sort(comparePath)

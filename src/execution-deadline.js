@@ -38,6 +38,15 @@ export function createDeadline(
   return { signal, abort, remaining, dispose };
 }
 
+/** Synchronous subprocesses block timers. Cap the local wait by the
+ * invocation's remaining budget, including when the local limit is null. */
+export function synchronousTimeout(timeout, checkpoint) {
+  const remaining = checkpoint?.();
+  return remaining == null
+    ? (timeout ?? 0)
+    : Math.min(remaining, timeout ?? Infinity);
+}
+
 /** Restore only cancellation owned by this invocation, never an unrelated fault. */
 export function cancellationCause(signal, error) {
   return signal?.aborted && error?.code === "CANCELLED" ? signal.reason : error;

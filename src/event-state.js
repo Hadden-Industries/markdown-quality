@@ -455,6 +455,10 @@ export function eventState(open) {
     within("maxTotalSourceBytes", outputBytes);
     for (const [path, decision] of decisions)
       requireEvent((decision === "selected") === sources.has(path));
+    // A verified checkout has no untracked sources or omissions. Each
+    // unique decision already matches exactly one of these disjoint sets.
+    if (open.qualification)
+      requireEvent(decisions.size === sources.size + omitted.size);
     // Admission counts unchanged targets too. An over-limit selection can
     // still be reported on failure before any target has been read.
     if (repair && (!failed || targetRead))
@@ -547,7 +551,10 @@ export function eventState(open) {
     phase = next;
     if (path != null)
       requireEvent(isCanonicalRelativePath(path) && path.isWellFormed());
-    if (["source", "dependency", "candidate", "written"].includes(type)) {
+    if (
+      ["source", "dependency", "candidate", "written"].includes(type) ||
+      (open.qualification && ["omission", "reconciliation"].includes(type))
+    ) {
       requireEvent(previous === undefined || comparePath(previous, path) < 0);
       previous = path;
     }

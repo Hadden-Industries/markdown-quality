@@ -12,6 +12,8 @@ import {
 } from "../src/quality.js";
 import { readObservedWindow, checkoutIdentity } from "../src/qualification.js";
 import { directoryIdentity } from "../src/private-directory.js";
+import { createDelivery } from "../src/cli-streams.js";
+import { synchronousTimeout } from "../src/execution-deadline.js";
 import { commandEvents } from "../src/cli-events.js";
 import { rejectEvidence } from "./event-evidence.js";
 import { validateMarkdownStream } from "../src/events.js";
@@ -47,6 +49,7 @@ function fixtureProducer(root, { trustedProducer }) {
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", (t) => {
   const trustedRoot = consumer(t, {
     ".markdown-quality.json": "{}",
+    "trusted.md": "Policy.\n",
     ".gitignore": "node_modules/\n",
     ".node-version": process.versions.node,
     ".python-version": version,
@@ -66,6 +69,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
       maxRequestBytes: 8388608,
       maxStagedDataBytes: 134217728,
       maxStagedEntries: 100000,
+      maxGitInventoryOutputBytes: 123456,
       analyzerLimits: {},
       runtimes: {
         node: { file: ".node-version" },
@@ -76,6 +80,11 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
   const trustedCommitId = freeze(trustedRoot);
   const candidateRoot = consumer(t, {
     "README.md": "# Heading\n\n" + "Word ".repeat(25).trim() + "\n",
+    "second.md": "Alpha.\n",
+    ".markdown-quality.json": "Candidate policy is data.\n",
+    ".hi/omitted.md": "Skipped.\n",
+    ".hi/\u{10000}.md": "Skipped.\n",
+    ".hi/\ue000.md": "Skipped.\n",
     "candidate.mjs": "throw new Error('Never execute this');",
   });
   const candidateCommitId = freeze(candidateRoot);
@@ -107,8 +116,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     workflow: { producerCommitId: capability.trustedProducer.sourceCommitId },
   };
   for (const [name, mutation] of [
-    ["quality", "quality"],
     ["passing", false],
+    ["quality", "quality"],
     ["modified", true],
     ["replaced-object", "replacement"],
   ]) {
@@ -193,6 +202,79 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           observed = value;
         });
       assert.deepEqual(read(), report);
+      if (!mutation) {
+        const window = join(output, "window.json");
+        const originals = new Map(
+          [
+            window,
+            ...report.samples.map((sample) => join(output, sample.receiptPath)),
+          ].map((path) => [path, readFileSync(path)]),
+        );
+        function rejectReceipts(change) {
+          const altered = structuredClone(report);
+          try {
+            for (const sample of altered.samples) {
+              const path = join(output, sample.receiptPath);
+              const receipt = JSON.parse(originals.get(path));
+              change(receipt);
+              const bytes = Buffer.from(JSON.stringify(receipt));
+              writeFileSync(path, bytes);
+              sample.receiptSha256 = digest(bytes);
+            }
+            writeFileSync(window, JSON.stringify(altered));
+            assert.throws(
+              () =>
+                readObservedWindow(observation, () =>
+                  assert.fail("published altered evidence"),
+                ),
+              { code: "INVALID_RESULT" },
+            );
+          } finally {
+            for (const [path, bytes] of originals) writeFileSync(path, bytes);
+          }
+        }
+        for (const prune of [false, true])
+          rejectReceipts(({ candidate, result }) => {
+            const keep = ({ path }) => path !== "second.md";
+            if (prune)
+              candidate.markdownPaths = candidate.markdownPaths.filter(
+                (path) => path !== "second.md",
+              );
+            result.selection.files = result.selection.files.filter(
+              (path) => path !== "second.md",
+            );
+            result.documentResults = result.documentResults.filter(keep);
+            result.selection.reconciliationDecisions =
+              result.selection.reconciliationDecisions.filter(keep);
+          });
+        rejectReceipts(({ result }) => {
+          result.resourcePolicy.executionLimits.maxGitTreeOutputBytes = 123456;
+        });
+        rejectReceipts(({ trusted }) => {
+          trusted.markdownPaths = [];
+        });
+        rejectReceipts(({ result }) => {
+          result.selection.omissions = [];
+        });
+        rejectReceipts(({ result, staging }) => {
+          staging.configurationSource.bytesSha256 =
+            result.configurationOrigin.source.bytesSha256 = digest(
+              "Candidate policy is data.\n",
+            );
+        });
+        rejectReceipts(({ result, staging }) => {
+          staging.configurationSource = result.configurationOrigin.source = {
+            kind: "default-absent",
+            path: ".markdown-quality.json",
+            bytesSha256: null,
+          };
+        });
+        rejectReceipts(({ result, staging }) => {
+          result.configurationBytesSha256 =
+            staging.trustedConfigurationSnapshotSha256 = "0".repeat(64);
+        });
+        assert.deepEqual(read(), report);
+      }
       assert.throws(() => read({ status: 2 }), { code: "INVALID_RESULT" });
       const requestId = "observed";
       const operation = "qualify-git";
@@ -226,6 +308,49 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         final = events.at(-1);
       assert.equal(open.operationScope.kind, "immutable-git-markdown");
       assert.equal(open.policyOrigin, "trusted-git");
+      assert.deepEqual(
+        open.limits.find(({ name }) => name === "maxGitOutputBytes"),
+        {
+          name: "maxGitOutputBytes",
+          value: String(profile.maxGitTreeOutputBytes),
+          origin: profile.resourceOrigins.maxGitTreeOutputBytes,
+        },
+      );
+      for (const path of mutation
+        ? ["README.md"]
+        : ["README.md", ".hi/omitted.md"])
+        rejectEvidence(events, expectedStatus, (stream) => {
+          const index = stream.findIndex(
+            (event) => event.type === "reconciliation" && event.path === path,
+          );
+          assert.notEqual(index, -1);
+          stream.splice(index, 1);
+        });
+      if (!mutation) {
+        for (const type of ["omission", "reconciliation"]) {
+          const paths = events
+            .filter((event) => event.type === type)
+            .map((event) => event.path);
+          assert.deepEqual(paths.slice(0, 3), [
+            ".hi/omitted.md",
+            ".hi/\ue000.md",
+            ".hi/\u{10000}.md",
+          ]);
+          rejectEvidence(events, expectedStatus, (stream) => {
+            const index = stream.findIndex((event) => event.type === type);
+            [stream[index + 1], stream[index + 2]] = [
+              stream[index + 2],
+              stream[index + 1],
+            ];
+          });
+        }
+      }
+      const size = encode(events).length;
+      createDelivery({ maxOutputBytes: size }).reserve(events);
+      assert.throws(
+        () => createDelivery({ maxOutputBytes: size - 1 }).reserve(events),
+        { code: "OUTPUT_LIMIT" },
+      );
       assert.equal(open.profile.kind, "trusted-request");
       assert.equal(
         open.qualification.windowSha256,
@@ -316,7 +441,10 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         );
         assert.equal(sample.activeDescendants, 0);
         assert.ok(sample.peakObservedMemoryBytes > 0);
-        assert.deepEqual(receipt.result.selection.files, ["README.md"]);
+        assert.deepEqual(receipt.result.selection.files, [
+          "README.md",
+          "second.md",
+        ]);
         assert.equal(receipt.schemaVersion, 4);
         assert.deepEqual(receipt.engine, engineIdentity);
         assert.deepEqual(receipt.result.engine, engineIdentity);
@@ -358,7 +486,13 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           receipt.result.selection.reconciliationDecisions.map(
             (item) => item.path,
           ),
-          ["README.md"],
+          [
+            ".hi/omitted.md",
+            ".hi/\u{10000}.md",
+            ".hi/\ue000.md",
+            "README.md",
+            "second.md",
+          ],
         );
         validateQualityResult(receipt.result);
       }
@@ -561,6 +695,42 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     }
   }
 });
+test("qualification samples the aggregate deadline between unbounded Git reads and during the inventory", (t) => {
+  assert.equal(
+    synchronousTimeout(null, () => 100),
+    100,
+  );
+  assert.equal(
+    synchronousTimeout(50, () => 100),
+    50,
+  );
+  assert.equal(
+    synchronousTimeout(null, () => null),
+    0,
+  );
+  const root = consumer(t, { "source.md": "a".repeat(200000) });
+  const head = freeze(root);
+  const limits = {
+    gitTimeoutMs: null,
+    maxGitTreeOutputBytes: null,
+    maxStagedEntries: null,
+    maxStagedDataBytes: null,
+  };
+  for (const stop of [2, 12]) {
+    let calls = 0;
+    const checkpoint = () => {
+      if (++calls === stop)
+        throw Object.assign(new Error("expired"), {
+          code: "EXECUTION_TIMEOUT",
+        });
+      return 30000;
+    };
+    assert.throws(() => checkoutIdentity(root, git, head, limits, checkpoint), {
+      code: "EXECUTION_TIMEOUT",
+    });
+  }
+});
+
 test("public qualifier ignores private controls passed as an extra argument", async (t) => {
   const root = consumer(t);
   const options = {

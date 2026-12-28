@@ -37,12 +37,16 @@ import {
 } from "./private-directory.js";
 import { writeQualificationFile } from "./qualification-files.js";
 
-function tree(root, profile, strip = false) {
+export const stagedPolicyPath = reserved + "/policy.json";
+
+function tree(root, profile, strip = false, checkpoint) {
   const records = [];
   let bytes = 0,
     entries = 0;
   function visit(directory) {
+    checkpoint?.();
     for (const name of readdirSync(directory).sort()) {
+      checkpoint?.();
       if (exceeds(++entries, profile.maxStagedEntries))
         fail("STAGING_LIMIT", "Candidate exceeds the staged entry bound.");
       const path = join(directory, name),
@@ -94,8 +98,8 @@ function tree(root, profile, strip = false) {
 }
 
 /** Metadata admission shared by exact checkout verification and staging. */
-export function inspectCandidateData(root, profile) {
-  return tree(root, profile, true);
+export function inspectCandidateData(root, profile, checkpoint) {
+  return tree(root, profile, true, checkpoint);
 }
 
 /** Stream a bounded exact staged-data identity; includes non-Markdown link targets. */
@@ -106,16 +110,17 @@ export function stagedDataDigest(root, profile) {
 /** Complete upload inventory including hidden paths and empty directories.
  * Uses qualification's streamed identity without retaining payload bytes.
  */
-export function stagedDataManifest(root, profile) {
-  return stagedIdentity(root, profile, true);
+export function stagedDataManifest(root, profile, checkpoint) {
+  return stagedIdentity(root, profile, true, checkpoint);
 }
 
-function stagedIdentity(root, profile, includeManifest) {
-  const inventory = tree(root, profile);
+function stagedIdentity(root, profile, includeManifest, checkpoint) {
+  const inventory = tree(root, profile, false, checkpoint);
   const hash = createHash("sha256"),
     chunk = Buffer.alloc(65536);
   const records = [];
   for (const record of inventory.records) {
+    checkpoint?.();
     hash.update(
       // json-identity-contract: digest; owner: candidate staging; reason: Existing ordered record encoding binds staged bytes and remains unchanged.
       JSON.stringify([record.type, record.path, record.size ?? null]) + "\n",
@@ -142,6 +147,7 @@ function stagedIdentity(root, profile, includeManifest) {
           offset,
         )) > 0
       ) {
+        checkpoint?.();
         if (size > record.size - offset)
           fail("STAGED_DATA_CHANGED", "Data grew during identity capture.");
         hash.update(chunk.subarray(0, size));
@@ -332,7 +338,7 @@ export function stageTrustedCandidate(options, analyzerLimits) {
   }
   verifyPrivateDirectory(outputRoot, outputIdentity);
   mkdirSync(join(outputRoot, reserved), { mode: 0o700 });
-  const configPath = reserved + "/policy.json";
+  const configPath = stagedPolicyPath;
   writeQualificationFile(outputRoot, configPath, snapshot);
   const staging = {
     configPath,

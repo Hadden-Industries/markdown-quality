@@ -179,6 +179,20 @@ export function createDelivery({
     get remaining() {
       return maxOutputBytes === null ? null : maxOutputBytes - used;
     },
+    reserve(records, receipt = false) {
+      // Measure one record at a time without retaining a second encoded report.
+      let size = 0;
+      for (const record of records) {
+        if (receipt) cleanupCheckpoint();
+        else {
+          checkpoint?.();
+          for (const channel of channels.values()) channel.checkpoint();
+        }
+        size += Buffer.byteLength(JSON.stringify(record)) + 1;
+        check(size);
+      }
+      records.checkDelivery?.(size);
+    },
     async records(records, receipt = false) {
       let chunks = [],
         size = 0;

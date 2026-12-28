@@ -18,7 +18,7 @@ export function readQualificationFile(
   root,
   path,
   bound,
-  { allowTruncation = false, limitCode = "EVIDENCE_LIMIT" } = {},
+  { allowTruncation = false, limitCode = "EVIDENCE_LIMIT", checkpoint } = {},
 ) {
   const rootIdentity = directoryIdentity(root);
   const full = safePath(root, path, { file: true });
@@ -46,7 +46,16 @@ export function readQualificationFile(
     );
     let offset = 0;
     while (offset < bytes.length) {
-      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      checkpoint?.();
+      const count = readSync(
+        fd,
+        bytes,
+        offset,
+        checkpoint
+          ? Math.min(65536, bytes.length - offset)
+          : bytes.length - offset,
+        offset,
+      );
       if (!count)
         fail("EVIDENCE_CHANGED", "Evidence changed during packaging.");
       offset += count;

@@ -21,6 +21,7 @@ const names = {
   maxOutputBytes: "maxToolOutputBytes",
   executionTimeoutMs: "maxCheckTimeMs",
   maxGitInventoryOutputBytes: "maxGitOutputBytes",
+  maxGitTreeOutputBytes: "maxGitOutputBytes",
   gitTimeoutMs: "maxGitTimeMs",
 };
 const transformFields = [
@@ -49,7 +50,7 @@ export function inventory(qualification) {
   return [
     ...Object.keys(defaultAnalyzerLimits),
     ...executionKeys,
-    "maxGitInventoryOutputBytes",
+    qualification ? "maxGitTreeOutputBytes" : "maxGitInventoryOutputBytes",
     "maxRequestIdCodePoints",
   ].map((key) => {
     const name = names[key] ?? key;
@@ -128,7 +129,7 @@ export function readControls(
     controlOrigins[item.name] = origin;
     layers[item.scope][item.key] = value;
     if (qualification && item.name === "maxGitOutputBytes")
-      invocation.executionLimits.maxGitTreeOutputBytes = value;
+      invocation.executionLimits.maxGitInventoryOutputBytes = value;
   }
   for (const group of groups) {
     const fields = entries.filter((item) => item.group === group);

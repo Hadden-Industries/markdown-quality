@@ -23,6 +23,7 @@ export async function main(args = process.argv.slice(2)) {
     requestId,
     deadline,
     delivery,
+    stage = "input",
     startedOutput = false;
   let failureDelivery = cliFailureControls();
   function applyLimits(limits) {
@@ -94,6 +95,9 @@ export async function main(args = process.argv.slice(2)) {
         profileObserved: applyLimits,
         signal: controller.signal,
         checkpoint: () => deadline.remaining(),
+        analysisStarted() {
+          stage = "analysis";
+        },
         evidenceObserved(value) {
           observation = value;
         },
@@ -101,13 +105,16 @@ export async function main(args = process.argv.slice(2)) {
     );
     const { commandEvents } = await import("./cli-events.js");
     deadline.remaining();
-    const events = commandEvents({ requestId, admitted, ...observation });
+    const events = () => commandEvents({ requestId, admitted, ...observation });
     delivery = createDelivery(failureDelivery);
+    delivery.reserve(events());
+    deadline.remaining();
+    const records = events();
     startedOutput = true;
-    await delivery.records(events.prefix());
+    await delivery.records(records.prefix());
     deadline.remaining();
     delivery.checkpoint();
-    await delivery.records([events.terminal()]);
+    await delivery.records([records.terminal()]);
     process.exitCode = report.passed ? 0 : 1;
   } catch (error) {
     process.exitCode = 2;
@@ -128,7 +135,7 @@ export async function main(args = process.argv.slice(2)) {
         admitted.command,
         admitted,
         code,
-        "analysis",
+        stage,
       );
       await delivery.failure(JSON.stringify(failure) + "\n", process.stdout);
     }
