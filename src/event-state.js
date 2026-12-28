@@ -8,6 +8,8 @@ import {
   isCanonicalRelativePath,
 } from "./canonical-path.js";
 import { compilePathPattern, exclusionMatch } from "./path-pattern.js";
+import { createPathDecision } from "./documents.js";
+import { packageConfigurationDefaults } from "./preset.js";
 import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
 import { executionFrame, stdinDocument } from "./execution-frame.js";
@@ -163,43 +165,103 @@ export function requireEvent(condition) {
     });
 }
 
-/** Check only facts disclosed by the immutable census. The trusted include
- * list is private, but any non-.md census member required a specific include. */
-function requireQualificationDecision(
-  { path, decision, pattern, matchedPath },
-  exclusions,
-) {
-  const boundary = operationalBoundary(path, "git");
-  if (decision === "operational-boundary") {
-    // Either producer spelling is possible regardless of the reader's OS.
-    requireEvent(
-      pattern === null &&
-        matchedPath !== null &&
-        (matchedPath === boundary ||
-          matchedPath === operationalBoundary(path, "win32")),
-    );
-    return;
+/** Each winner must precede every other pattern matching one of its paths.
+ * Visit those edges lazily to detect cycles without storing a pattern matrix
+ * or recursing on a potentially unlimited authored list. */
+function requireExclusionOrder(winners) {
+  function* successors(winner) {
+    for (const other of winners.values())
+      if (
+        other !== winner &&
+        !other.done &&
+        winner.paths.some(
+          (path) => exclusionMatch(path, other.matches) !== undefined,
+        )
+      )
+        yield other;
   }
-  requireEvent(boundary === undefined);
-  if (decision === "excluded") {
-    if (!exclusions.has(pattern)) {
-      try {
-        exclusions.set(pattern, compilePathPattern(pattern));
-      } catch (error) {
-        if (error.code !== "INVALID_PATTERN") throw error;
-        requireEvent(false);
+  for (const root of winners.values()) {
+    if (root.done) continue;
+    const stack = [root];
+    while (stack.length) {
+      const current = stack.at(-1);
+      current.edges ??= successors(current);
+      const next = current.edges.next();
+      if (next.done) {
+        current.done = true;
+        stack.pop();
+      } else {
+        requireEvent(!next.value.edges);
+        stack.push(next.value);
       }
     }
-    requireEvent(exclusionMatch(path, exclusions.get(pattern)) === matchedPath);
-    return;
   }
-  requireEvent(
-    pattern === null &&
-      matchedPath === null &&
-      (decision === "selected"
-        ? !hasUnsupportedDialect(path)
-        : path.endsWith(".md")),
-  );
+}
+
+/** Qualification filters by Markdown membership before applying one ordered
+ * policy to the whole Git census. A sparse trusted file can replace either
+ * list independently. Only the winning exclusions are public. */
+function requireQualificationCensus(decisions, absent, within) {
+  const defaults = createPathDecision(packageConfigurationDefaults, "git");
+  let inherited = true,
+    git = true,
+    windows = true;
+  const winners = new Map();
+  for (const { path, decision, pattern, matchedPath } of decisions.values()) {
+    if (absent) requireEvent(defaults.markdownPath(path));
+    const expected = defaults(path);
+    const boundary = decision === "operational-boundary";
+    const subject = boundary ? matchedPath : undefined;
+    git &&= operationalBoundary(path, "git") === subject;
+    windows &&= operationalBoundary(path, "win32") === subject;
+    requireEvent(git || windows);
+    if (boundary) {
+      requireEvent(pattern === null && matchedPath !== null);
+      continue;
+    }
+    if (decision === "excluded") {
+      requireEvent(pattern !== null && matchedPath !== null);
+      if (!winners.has(pattern)) winners.set(pattern, { paths: [] });
+      winners.get(pattern).paths.push(path);
+    } else {
+      requireEvent(
+        pattern === null &&
+          matchedPath === null &&
+          (decision === "selected"
+            ? !hasUnsupportedDialect(path)
+            : path.endsWith(".md")),
+      );
+    }
+    inherited &&=
+      expected.pattern === pattern && expected.matchedPath === matchedPath;
+    if (absent) requireEvent(inherited && decision === expected.decision);
+  }
+  if (inherited) return;
+
+  // Once the default list is impossible, even default spellings in the
+  // replacement count as authored. Admit the entire visible list first.
+  within("maxPatternsPerList", winners.size);
+  for (const pattern of winners.keys()) {
+    within("maxPatternCodePoints", [...pattern].length);
+  }
+  try {
+    for (const [pattern, winner] of winners)
+      winner.matches = compilePathPattern(pattern);
+  } catch (error) {
+    if (error.code !== "INVALID_PATTERN") throw error;
+    requireEvent(false);
+  }
+  for (const { path, decision, pattern, matchedPath } of decisions.values()) {
+    if (decision === "operational-boundary") continue;
+    if (decision === "excluded")
+      requireEvent(
+        exclusionMatch(path, winners.get(pattern).matches) === matchedPath,
+      );
+    else
+      for (const { matches } of winners.values())
+        requireEvent(exclusionMatch(path, matches) === undefined);
+  }
+  requireExclusionOrder(winners);
 }
 export function comparePath(a, b) {
   return Buffer.compare(Buffer.from(a ?? ""), Buffer.from(b ?? ""));
@@ -435,7 +497,6 @@ export function eventState(open) {
   const sources = new Map(),
     omitted = new Map(),
     decisions = new Map(),
-    exclusions = new Map(),
     dependencies = new Set(),
     candidates = new Map(),
     changed = new Map(),
@@ -501,19 +562,25 @@ export function eventState(open) {
     );
     if (namedPreflight) requireEvent(sources.size > skipped);
     within("maxTotalSourceBytes", outputBytes);
-    for (const [path, decision] of decisions)
+    within("maxPathsPerSelectionStage", decisions.size);
+    for (const [path, { decision }] of decisions)
       requireEvent((decision === "selected") === sources.has(path));
     // A verified checkout has no untracked sources or omissions. Each
     // unique decision already matches exactly one of these disjoint sets.
-    if (open.qualification)
+    if (open.qualification) {
       requireEvent(decisions.size === sources.size + omitted.size);
+      requireQualificationCensus(
+        decisions,
+        configurationOrigin.source.kind === "default-absent",
+        within,
+      );
+    }
     // Admission counts unchanged targets too. An over-limit selection can
     // still be reported on failure before any target has been read.
     if (repair && (!failed || targetRead))
       within("maximumWritePaths", sources.size - skipped);
     // Tracked inventory and selected files are independent selection stages.
     // Only explicit requests charge omissions to the named input count.
-    within("maxPathsPerSelectionStage", decisions.size);
     within(
       "maxPathsPerSelectionStage",
       sources.size + (full ? 0 : omitted.size),
@@ -614,7 +681,6 @@ export function eventState(open) {
         break;
       case "reconciliation": {
         requireEvent(full && !profile && !decisions.has(path));
-        if (open.qualification) requireQualificationDecision(event, exclusions);
         if (event.decision !== "selected") {
           const omission = omitted.get(path);
           requireEvent(
@@ -623,7 +689,7 @@ export function eventState(open) {
               omission.matchedPath === event.matchedPath,
           );
         }
-        decisions.set(path, event.decision);
+        decisions.set(path, event);
         break;
       }
       case "source":
@@ -679,7 +745,10 @@ export function eventState(open) {
       case "dependency": {
         if (open.qualification)
           requireEvent(
-            eligibleQualificationDependency(path, decisions.get(path)),
+            eligibleQualificationDependency(
+              path,
+              decisions.get(path)?.decision,
+            ),
           );
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),

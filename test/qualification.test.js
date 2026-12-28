@@ -566,6 +566,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           ["hidden/target.md", "../"],
           ["hidden/target.md", "**", "hidden/"],
           ["hidden/target.md", "hidden/", "Hidden/"],
+          ["hidden/target.md", "**/*.md", "hidden/target.md"],
+          ["hidden/target.md", "hidden/target.md", "hidden/target.md"],
         ])
           await t.test(
             "reject impossible omission " + JSON.stringify(args),
@@ -576,7 +578,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           ["hidden/node_modules. ./target.md"],
           ["hidden/target.txt"],
           ["other/target.md", null, null],
-          ["hidden/target.md", "**/*.md", "hidden/target.md"],
+          ["hidden/target.md", "hidden/*.md", "hidden/target.md"],
+          ["hidden/target.md", "hidden/target*", "hidden/target.md"],
         ])
           await t.test("allow possible omission " + JSON.stringify(args), () =>
             validateMarkdownStream(
@@ -584,6 +587,87 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
               expected,
             ),
           );
+        const withSibling =
+          (pattern, maximum = "2") =>
+          (stream) => {
+            stream[0].limits.find(
+              (item) => item.name === "maxPatternsPerList",
+            ).value = maximum;
+            for (const type of ["omission", "reconciliation"]) {
+              const index = stream.findIndex(
+                (e) => e.type === type && e.path === "hidden/target.md",
+              );
+              const path = "hidden/also.md";
+              stream.splice(index, 0, {
+                ...stream[index],
+                path,
+                [type === "omission" ? "reason" : "decision"]: pattern
+                  ? "excluded"
+                  : "not-included",
+                pattern,
+                matchedPath: pattern ? path : null,
+              });
+            }
+            stream.at(-1).omittedPathCount = String(
+              Number(stream.at(-1).omittedPathCount) + 1,
+            );
+          };
+        for (const [reason, mutate] of [
+          ["not-included sibling matched by hidden/", withSibling(null)],
+          ["mutually shadowing exclusions", withSibling("hidden/*.md")],
+          ["too many authored exclusions", withSibling("hidden/also.md", "1")],
+        ])
+          await t.test("reject " + reason, () =>
+            rejectEvidence(events, expectedStatus, mutate),
+          );
+        validateMarkdownStream(
+          renewedEvidence(events, withSibling("hidden/also.md")),
+          expected,
+        );
+
+        const vendor = (extension, absent) => (stream) => {
+          const path = "hidden/vendor/target." + extension;
+          dependency(path, "**/vendor/**", path)(stream);
+          if (absent)
+            for (const event of [stream[0], stream.at(-1)])
+              Object.assign(event.configurationOrigin.source, {
+                kind: "default-absent",
+                bytesSha256: null,
+              });
+          // A package-only census must also use the default include for the source.
+          for (const event of stream)
+            if (event.path === "guide.markdown") event.path = "guide.md";
+          stream.at(-1).checkedPhysicalSha256 = digest(
+            stream
+              .filter((e) => e.type === "source")
+              .map((e) => [e.path, e.sha256, e.byteLength, ""].join("\0"))
+              .join(""),
+          );
+        };
+        await t.test("reject a default-absent non-Markdown exclusion", () =>
+          rejectEvidence(events, expectedStatus, vendor("txt", true)),
+        );
+        for (const absent of [true, false])
+          validateMarkdownStream(
+            renewedEvidence(events, (stream) => {
+              vendor(absent ? "md" : "txt", absent)(stream);
+              stream[0].limits.find(
+                (item) => item.name === "maxPatternCodePoints",
+              ).value = "11";
+            }),
+            expected,
+          );
+        await t.test(
+          "charge default spellings in an authored replacement",
+          () =>
+            rejectEvidence(events, expectedStatus, (stream) => {
+              withSibling("hidden/a*")(stream);
+              vendor("md", false)(stream);
+              stream[0].limits.find(
+                (item) => item.name === "maxPatternCodePoints",
+              ).value = "11";
+            }),
+        );
         for (const [path, patch] of [
           ["README.md", { pattern: "README.md" }],
           [".hi/omitted.md", { matchedPath: "other/" }],

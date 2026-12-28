@@ -100,7 +100,7 @@ function assertSupportedDialect(path) {
  * checked as Markdown whatever its extension unless an exclusion omits it, and a named
  * or specifically included non-GFM dialect such as MDX is refused, never omitted.
  */
-export function createPathDecision(config) {
+export function createPathDecision(config, platform = process.platform) {
   const { includes, markdownPath } = includePolicy(config.include);
   const exclusions = config.exclude.map((pattern, index) => ({
     pattern,
@@ -108,7 +108,7 @@ export function createPathDecision(config) {
   }));
   const decide = (path, { explicit = false } = {}) => {
     canonicalRelativePath(path);
-    const boundary = operationalBoundary(path);
+    const boundary = operationalBoundary(path, platform);
     if (boundary !== undefined) {
       if (explicit)
         fail(
