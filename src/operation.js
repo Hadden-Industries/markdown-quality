@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
 import { setImmediate as yieldTurn } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { parse } from "./analysis.js";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
 import { cliAuthority } from "./cli-scope.js";
 import { safePath } from "./consumer-root.js";
@@ -140,24 +142,50 @@ export function residualAllowed(mode, diagnostic) {
  * tracked and ordinarily excluded files and every `.md` file whatever the include
  * scope: a read scope, never a write selection.
  */
-async function listReverseInventory(context, options, admitDirectory) {
-  const inventory = await selectDocuments(
-    {
-      ...context,
-      config: {
-        ...context.config,
-        include: ["**/*.md", ...(context.cliInclude ?? context.config.include)],
-        exclude: [],
-      },
+function reverseInventory(context, options, admitDirectory, members) {
+  const search = {
+    ...context,
+    config: {
+      ...context.config,
+      include: ["**/*.md", ...(context.cliInclude ?? context.config.include)],
+      exclude: [],
     },
-    undefined,
-    {
+  };
+  function snapshot(stagedPath) {
+    const trackedStages = [];
+    const inventory = selectDocuments(search, undefined, {
+      trackedStages,
+      stagedPath,
       admitDirectory,
       reconciliationInventory: options.reconciliationInventory,
       gitExecutablePath: options.gitExecutablePath,
+    });
+    // Include explicit and virtual members even when ordinary patterns miss them.
+    const paths = new Set(inventory.files);
+    for (const path of members.keys()) paths.add(path);
+    if (
+      exceeds(
+        paths.size,
+        context.config.analyzerLimits.maxPathsPerSelectionStage,
+      )
+    )
+      fail(
+        "SELECTION_LIMIT",
+        "Reverse inventory exceeds the document count limit.",
+      );
+    return { files: [...paths].sort(), trackedStages };
+  }
+  const original = snapshot();
+  return {
+    files: original.files,
+    recheck(stagedPath) {
+      if (!isDeepStrictEqual(original, snapshot(stagedPath)))
+        fail(
+          "DEPENDENCY_CHANGED",
+          "The reverse-reference inventory changed during normalization.",
+        );
     },
-  );
-  return inventory.files;
+  };
 }
 
 function reportedError(error) {
@@ -182,7 +210,7 @@ export async function analyzeOperation(
     options?.concurrency === undefined ? 1 : options.concurrency;
   const result = createInitialQualityResult(
     mode,
-    options?.files !== undefined,
+    options?.files !== undefined && !internal.cliScope?.preflight,
     options ?? {},
   );
   const repair = mode === "format" || mode === "normalize";
@@ -298,14 +326,18 @@ export async function analyzeOperation(
     } else
       result.selection = await selectDocuments(
         context,
-        options.files,
+        internal.cliScope?.preflight ? undefined : options.files,
         authority?.selectionOptions ?? {
           reconciliationInventory: options.reconciliationInventory,
           gitExecutablePath: options.gitExecutablePath,
         },
       );
 
-    if (authority && options.files && result.selection.omissions.length)
+    if (
+      authority &&
+      !internal.cliScope.full &&
+      result.selection.omissions.length
+    )
       fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
     const recheckAuthority = authority?.admit(result.selection);
     const admitDirectory = authority?.selectionOptions.admitDirectory;
@@ -372,8 +404,19 @@ export async function analyzeOperation(
     result.diagnostics = collector.diagnostics;
     let total = 0,
       outputTotal = 0;
-    // Unique selected and dependency inputs share one retained-byte account.
-    const admitBytes = (bytes) => {
+    // A single-link file may still be exposed by competing bind mounts. Check
+    // handle identities across both roles before treating them as distinct inputs.
+    const identities = new Set();
+    const admitBytes = (bytes, observation) => {
+      if (authority && repair && observation) {
+        if (identities.has(observation.identity))
+          fail(
+            "UNSAFE_SELECTION",
+            "Multiple document paths identify the same file: " +
+              observation.member,
+          );
+        identities.add(observation.identity);
+      }
       total += bytes;
       if (exceeds(total, budgets.maxTotalDocumentBytes))
         fail(
@@ -383,6 +426,7 @@ export async function analyzeOperation(
     };
     const graph = createLinkGraph(context, {
       admitBytes,
+      reportReverseReads: Boolean(authority),
       allowHardLinks,
       admitDirectory,
     });
@@ -552,26 +596,16 @@ export async function analyzeOperation(
         item.observation
       )
         strictReadObservations.push(item.observation);
-      total += item.bytes.length;
-      if (exceeds(total, budgets.maxTotalDocumentBytes))
-        fail("BATCH_LIMIT", "Total document bytes exceed the limit.");
+      admitBytes(item.bytes.length, item.observation);
       return { item, text: decode(item.bytes) };
     };
-    let members, batch, reversePaths;
+    let members, batch, reverse;
     if (mode === "normalize") {
       // The complete proposed batch, including dependent fragment edits, is known
       // before any member is analyzed or written.
       members = new Map(
         result.selection.files.map((file) => [file, readMember(file)]),
       );
-      if (options.updateLinks)
-        reversePaths = await listReverseInventory(
-          context,
-          options,
-          admitDirectory,
-        );
-      if (document && reversePaths !== undefined)
-        reversePaths = [...new Set([...reversePaths, document.path])].sort();
       batch = prepareNormalizeBatch(
         context,
         [...members]
@@ -579,14 +613,23 @@ export async function analyzeOperation(
           .map(([path, { text }]) => ({ path, text })),
         {
           updateLinks: options.updateLinks === true,
-          admitBytes,
-          admitDirectory,
-          listReverseInventory: () => reversePaths ?? [],
+          // Only a proven anchor change authorizes widening the read scope.
+          listReverseInventory() {
+            reverse = reverseInventory(
+              context,
+              options,
+              admitDirectory,
+              members,
+            );
+            return reverse.files;
+          },
+          readTree: (path) =>
+            members.has(path)
+              ? parse(members.get(path).text, context.config.syntax)
+              : graph.indexDependency(path),
         },
       );
       for (const [path, plan] of batch.plans) normalized.set(path, plan.output);
-      // Previews and the first replacement require every member to keep its bytes;
-      // later replacements rely on each file's own guarded preimage.
     }
     for (const file of result.selection.files) {
       let item, original;
@@ -622,7 +665,6 @@ export async function analyzeOperation(
       ...context.observations,
       ...graph.observations,
       ...strictReadObservations,
-      ...(batch?.observations ?? []),
     ];
     result.diagnostics.sort(sortDiagnostics);
     // Refuse stale success: policy and dependency inputs must still match.
@@ -647,22 +689,7 @@ export async function analyzeOperation(
         changed: !candidate.item.bytes.equals(output),
       };
     }
-    if (reversePaths !== undefined) {
-      let current = await listReverseInventory(
-        context,
-        options,
-        admitDirectory,
-      );
-      if (document) current = [...new Set([...current, document.path])].sort();
-      if (
-        current.length !== reversePaths.length ||
-        current.some((path, index) => path !== reversePaths[index])
-      )
-        fail(
-          "DEPENDENCY_CHANGED",
-          "The reverse-reference inventory changed during normalization.",
-        );
-    }
+    reverse?.recheck();
     if (batch) {
       for (const [path, plan] of batch.plans)
         result.proposedChanges.push(
@@ -716,7 +743,12 @@ export async function analyzeOperation(
         ).toString("base64");
     } else if (physicalWrite) {
       const changed = [];
+      // A later rename still relies on clean targets, pending originals and
+      // confirmed outputs whenever the proposal spans multiple documents.
+      const targetObservations = new Map();
       for (const candidate of candidates) {
+        if (authority)
+          targetObservations.set(candidate.file, candidate.item.observation);
         const record = records.get(candidate.file);
         if (candidate.item.bytes.equals(Buffer.from(candidate.output)))
           record.writeStatus = "unchanged";
@@ -730,15 +762,35 @@ export async function analyzeOperation(
         assertActive();
         recheckAuthority?.({ target: candidate.file });
         if (authority) recheckObservations(context.observations);
-        await replaceDocument(context.root, candidate.item, candidate.output, {
-          signal,
-          validateCommit: (stagedPath) => {
-            recheckAuthority?.({ target: candidate.file, stagedPath });
-            recheckObservations(observations, admitDirectory);
+        const published = await replaceDocument(
+          context.root,
+          candidate.item,
+          candidate.output,
+          {
+            signal,
+            validateCommit: (stagedPath) => {
+              recheckAuthority?.({ target: candidate.file, stagedPath });
+              reverse?.recheck(stagedPath);
+              // The replacement owner checks the current destination last.
+              targetObservations.delete(candidate.file);
+              recheckObservations(targetObservations.values(), admitDirectory);
+              recheckObservations(observations, admitDirectory);
+            },
           },
-        });
+        );
         records.get(candidate.file).writeStatus = "written";
         result.writtenPaths.push(candidate.file);
+        if (authority) {
+          const { outputSha256, outputBytes } = records.get(
+            candidate.file,
+          ).candidate;
+          targetObservations.set(candidate.file, {
+            ...candidate.item.observation,
+            ...published,
+            sha256: outputSha256,
+            size: outputBytes,
+          });
+        }
       }
       result.qualityBasis = "applied";
     }

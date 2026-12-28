@@ -337,8 +337,15 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       try {
         const frame = JSON.parse(decode(Buffer.concat(output)));
         if (internal.cliScope) {
-          validateCliOutcome(frame, request, code, internal.policyObservations);
+          validateCliOutcome(
+            frame,
+            request,
+            code,
+            internal.policyObservations,
+            internal.cliScope.preflight,
+          );
           internal.peers.push(...frame.peers);
+          internal.outsideDiscovery = frame.outsideDiscovery;
           internal.rootPolicy = frame.rootPolicy;
           resolve(frame.result);
           return;

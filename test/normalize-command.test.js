@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
+import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -164,6 +165,7 @@ test("anchor changes require update-links and repair only selected supported ref
     files: ["a.md", "b.md"],
   });
   assert.equal(scoped.exitCode, 1);
+  assert.deepEqual(scoped.selection.readDependencies, []);
   assert.deepEqual(
     scoped.refusals.map((r) => [r.code, r.path]),
     [["OUT_OF_SCOPE_REFERENCE", "notes/c.md"]],
@@ -319,4 +321,193 @@ test("normalize dry-run succeeds and validates under a foreign-realm structuredC
   assert.deepEqual(preview.refusals, []);
   assert.equal(preview.proposedChanges.length, 1);
   assert.equal(validateQualityResult(preview), preview);
+});
+
+/** Exercise both the worker preview and the in-process guarded CLI writer. */
+function normalizeCli(root, status, ...args) {
+  const child = spawnSync(
+    process.execPath,
+    [cli, "normalize", "--update-links", "--json", ...args],
+    {
+      cwd: root,
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+      ),
+    },
+  );
+  assert.ifError(child.error);
+  assert.equal(child.status, status, child.stdout + child.stderr);
+  const frame = JSON.parse(child.stdout);
+  const result = frame.result ?? frame;
+  assert.equal(result.exitCode, status);
+  return result;
+}
+
+for (const checkout of [true, false])
+  test(
+    "named backlink scope in " + (checkout ? "Git" : "standalone") + " root",
+    (t) => {
+      const original = "# Caf" + D + "\n\n`Caf" + D + "`\n";
+      const incoming = "[See](a.md#cafe%CC%81)\n";
+      const root = consumer(
+        t,
+        { "a.md": original, LICENSE: incoming, "peer.md": "_drift_\n" },
+        { include: ["**/*.md", "LICENSE", "**/*.tmp"] },
+      );
+      if (checkout) fixtureGit(root, "init", "-q");
+      for (const effect of ["--dry-run", "--write"]) {
+        const refusal = normalizeCli(root, 1, effect, "a.md");
+        assert.deepEqual(
+          refusal.refusals.map((r) => [r.code, r.path]),
+          [["OUT_OF_SCOPE_REFERENCE", "LICENSE"]],
+        );
+        assert.deepEqual(refusal.backlinkCoverage, {
+          inventoriedDocuments: 3,
+          externalReferences: "unverified",
+        });
+        assert.deepEqual(refusal.writtenPaths, []);
+        assert.equal(read(root, "a.md"), original);
+        assert.equal(read(root, "LICENSE"), incoming);
+      }
+      const files = ["a.md", "LICENSE"];
+      if (checkout) {
+        const preflight = normalizeCli(
+          root,
+          1,
+          "--write",
+          "--preflight=repository",
+          ...files,
+        );
+        assert.deepEqual(
+          preflight.diagnostics.map((d) => d.path),
+          ["peer.md"],
+        );
+        assert.deepEqual(preflight.writtenPaths, []);
+      }
+      const preview = normalizeCli(root, 0, "--dry-run", ...files);
+      assert.equal(read(root, "a.md"), original);
+      assert.equal(read(root, "LICENSE"), incoming);
+      const applied = normalizeCli(root, 0, "--write", ...files);
+      assert.deepEqual(
+        applied.documentResults.map((d) => d.candidate),
+        preview.documentResults.map((d) => d.candidate),
+      );
+      assert.deepEqual(applied.writtenPaths, ["LICENSE", "a.md"]);
+      assert.equal(read(root, "a.md"), "# Caf" + C + "\n\n`Caf" + D + "`\n");
+      assert.equal(read(root, "LICENSE"), "[See](a.md#caf%C3%A9)\n");
+      assert.equal(read(root, "peer.md"), "_drift_\n");
+      writeFileSync(join(root, ".markdown-quality.json"), "{}");
+      assert.deepEqual(
+        normalizeCli(root, 2, "--write", ...files).writtenPaths,
+        [],
+      );
+    },
+  );
+
+test("unchanged anchors require no reverse traversal even for an NFC edit", (t) => {
+  const root = consumer(
+    t,
+    { "a.md": "Caf" + D + ".\n", "other.md": "Unrelated.\n" },
+    { analyzerLimits: { maxEnumeratedEntries: 1 } },
+  );
+  for (const effect of ["--dry-run", "--write"]) {
+    const result = normalizeCli(root, 0, effect, "a.md");
+    assert.equal(result.backlinkCoverage, null);
+    assert.deepEqual(result.selection.readDependencies, []);
+  }
+  assert.equal(read(root, "a.md"), "Caf" + C + ".\n");
+});
+
+test("preflight and reverse inventory charge each peer and forward dependency once", (t) => {
+  const files = {
+    "a.md": "# Caf" + D + "\n\n[See](hidden.md#topic)\n",
+    "peer.md": "[See](a.md#caf%C3%A9)\n",
+    "hidden.md": "# Topic\n",
+  };
+  const bytes = Object.values(files).reduce(
+    (n, s) => n + Buffer.byteLength(s),
+    0,
+  );
+  const config = {
+    exclude: ["hidden.md"],
+    analyzerLimits: {
+      maxReadDependencyDocuments: 1,
+      maxTotalDocumentBytes: bytes,
+    },
+  };
+  const root = consumer(t, files, config);
+  fixtureGit(root, "init", "-q");
+  const args = ["--preflight", "repository", "a.md"];
+  const exact = normalizeCli(root, 0, "--dry-run", ...args);
+  assert.deepEqual(exact.selection.readDependencies, ["hidden.md"]);
+  assert.equal(exact.backlinkCoverage.inventoriedDocuments, 3);
+  assert.deepEqual(exact.diagnostics, []);
+  config.analyzerLimits.maxTotalDocumentBytes--;
+  writeFileSync(join(root, ".markdown-quality.json"), JSON.stringify(config));
+  const over = normalizeCli(root, 2, "--write", ...args);
+  assert.equal(over.errors[0].code, "BATCH_LIMIT");
+  assert.equal(read(root, "a.md"), files["a.md"]);
+});
+
+test("either policy can require a backlink read but both must permit an edit", (t) => {
+  const original = "# Caf" + D + "\n";
+  const incoming = "[See][topic]\n\n[topic]: a.md#cafe%CC%81\n";
+  const optIn = { include: ["**/*.md", "LICENSE"] };
+  for (const [base, override] of [
+    [optIn, {}],
+    [{}, optIn],
+  ]) {
+    const root = consumer(
+      t,
+      {
+        "a.md": original,
+        LICENSE: incoming,
+        "override.json": JSON.stringify(override),
+      },
+      base,
+    );
+    const args = ["--config", "override.json", "a.md"];
+    const refused = normalizeCli(root, 1, "--dry-run", ...args);
+    assert.deepEqual(
+      refused.refusals.map((r) => [r.code, r.path]),
+      [["OUT_OF_SCOPE_REFERENCE", "LICENSE"]],
+    );
+    assert.deepEqual(refused.selection.readDependencies, ["LICENSE"]);
+    assert.deepEqual(
+      normalizeCli(root, 2, "--write", ...args, "LICENSE").writtenPaths,
+      [],
+    );
+    assert.equal(read(root, "a.md"), original);
+    assert.equal(read(root, "LICENSE"), incoming);
+  }
+});
+
+test("excluded backlink reads honor HTML protection and never expand preflight effects", (t) => {
+  const files = {
+    "a.md": "# Caf" + D + "\n",
+    "excluded.md": "[See](a.md#cafe%CC%81)\n",
+    "html.md": '<a href="a.md#cafe%CC%81">See</a>\n',
+  };
+  const root = consumer(t, files, { exclude: ["excluded.md", "html.md"] });
+  fixtureGit(root, "init", "-q");
+  const refusal = normalizeCli(
+    root,
+    1,
+    "--write",
+    "--preflight=repository",
+    "a.md",
+  );
+  assert.deepEqual(
+    refusal.refusals.map((r) => [r.code, r.path]),
+    [
+      ["OUT_OF_SCOPE_REFERENCE", "excluded.md"],
+      ["PROTECTED_HTML_REFERENCE", "html.md"],
+    ],
+  );
+  assert.deepEqual(refusal.writtenPaths, []);
+  for (const [name, bytes] of Object.entries(files))
+    assert.equal(read(root, name), bytes);
 });

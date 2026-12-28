@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private bounded transport. Markdown policy and analysis remain in operation.js.
 import { analyzeOperation } from "./operation.js";
+import { cliOutcome } from "./cli-scope.js";
 import { decode } from "./contracts.js";
 const chunks = [];
 let requestBytes = 0;
@@ -65,10 +66,7 @@ const result = logical
     )
   : await analyzeOperation(admitted, null, trusted);
 process.stdout.write(
-  JSON.stringify(
-    internal.cliScope
-      ? { result, peers: trusted.peers, rootPolicy: trusted.rootPolicy ?? null }
-      : result,
-  ) + "\n",
+  JSON.stringify(internal.cliScope ? cliOutcome(result, trusted) : result) +
+    "\n",
 );
 process.exitCode = result.exitCode;

@@ -126,6 +126,7 @@ export function usage(command, qualification = false) {
   return `Usage: markdown-quality ${operation} [options] [--all | [--] FILE ...]\n
 Discovery: --help, -h, --version, -v. Command help: markdown-quality ${commands.includes(command) ? command : "check"} --help.
 Repairs: format and normalize require exactly one of --write or --dry-run and either named files or --all for filesystem input. Preview prepares real candidates without writes. Run check for the policy verdict.
+Named repairs: --preflight=repository checks all discovered peers against the proposed changes. Only named files may change. Without it, only selected files and necessary dependencies are read. normalize --update-links also searches local backlinks when anchors change.
 Input: --root PATH, --config PATH. Options may precede the command or appear among root-relative literal names. Use -- before a leading hyphen. Supply at least one name after --. With no names, check and inspect use --all.
 Full discovery requires the Git worktree root and uses include (.md by default). Named reads may check ordinary exclusions. Repairs require .md or a specific root opt-in and permission under both root and override policies. MDX is unsupported. Selected success is not complete-repository acceptance.
 Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
@@ -138,6 +139,7 @@ inspect-profile emits profile JSON without analysis and accepts only root, execu
 Exit: 0 completed operation (preview/repair is not check evidence), 1 completed policy failure or refused repair, 2 invalid input, incomplete operation, cleanup or delivery failure. Discard partial stdout after failure.\n`;
 }
 const strings = [
+  "preflight",
   "root",
   "config",
   "concurrency",
@@ -286,6 +288,15 @@ export function admitCli(args, qualification = false, delivery = {}) {
   const raw = values.stdin === true,
     envelope = values["stdin-request"] === true;
   const has = (key) => Object.hasOwn(values, key);
+  if (
+    has("preflight") &&
+    (values.preflight !== "repository" ||
+      !repair ||
+      raw ||
+      envelope ||
+      !positionals.length)
+  )
+    bad("--preflight=repository requires a named filesystem repair.");
   if (
     command === "inspect-profile" &&
     (positionals.length ||

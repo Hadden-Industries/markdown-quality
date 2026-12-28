@@ -3,10 +3,7 @@
 // anchor impact, the bounded reverse-reference inventory and dependent fragment edits
 // within the selected write set. Nothing here writes; the operation owner admits the
 // complete proposed batch before any replacement.
-import { parse } from "./analysis.js";
 import { collectAnchors } from "./anchors.js";
-import { decode, exceeds, fail } from "./contracts.js";
-import { readDocument } from "./documents.js";
 import { htmlFacts, htmlPosition } from "./html-policy.js";
 import { parseLocalTarget, resolveLocalPath } from "./local-links.js";
 import {
@@ -67,8 +64,8 @@ function fragmentSpan(text, node, rawFragment) {
 }
 
 /** Prepare every member's normalization and, when generated anchors change, the
- * dependent fragment edits. Returns per-member plans plus batch-level refusals and
- * the reverse-inventory observations that must be rechecked before success or writes.
+ * dependent fragment edits. The caller supplies original trees for check-only peers
+ * and owns the inventory and dependency observations through publication.
  */
 export function prepareNormalizeBatch(context, members, options) {
   const { root, config } = context;
@@ -89,7 +86,6 @@ export function prepareNormalizeBatch(context, members, options) {
     plans,
     refusals,
     anchorChanges: anchors,
-    observations: [],
     inventoriedDocuments: 0,
   };
   if (!anchors.length || refusals.length) return result;
@@ -114,33 +110,11 @@ export function prepareNormalizeBatch(context, members, options) {
       });
     changed.get(change.path).byOrdinal.set(change.headingOrdinal, change);
   }
-  const budgets = config.analyzerLimits;
   const paths = options.listReverseInventory();
   result.inventoriedDocuments = paths.length;
   for (const path of paths) {
-    let text, tree;
     const member = plans.get(path);
-    if (member) ({ text, tree } = member);
-    else {
-      if (
-        exceeds(
-          result.observations.length + 1,
-          budgets.maxReadDependencyDocuments,
-        )
-      )
-        fail(
-          "DEPENDENCY_LIMIT",
-          "Reverse-reference inventory exceeds maxReadDependencyDocuments.",
-        );
-      const { bytes, observation } = readDocument(root, path, budgets, {
-        allowHardLinks: false,
-        admitDirectory: options.admitDirectory,
-      });
-      options.admitBytes(bytes.length);
-      text = decode(bytes);
-      tree = parse(text, syntax);
-      result.observations.push(observation);
-    }
+    const tree = member?.tree ?? options.readTree(path);
     const visit = (node) => {
       if (["code", "inlineCode", "yaml", "toml", "json"].includes(node.type))
         return;
@@ -183,7 +157,7 @@ export function prepareNormalizeBatch(context, members, options) {
                 column: at.column,
               });
             else {
-              const span = fragmentSpan(text, node, target.rawFragment);
+              const span = fragmentSpan(member.text, node, target.rawFragment);
               if (!span)
                 refusals.push({
                   code: "UNREPRESENTABLE_FRAGMENT_EDIT",

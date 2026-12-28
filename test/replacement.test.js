@@ -359,3 +359,104 @@ for (const changed of [".markdown-quality.json", "override.json", "python.txt"])
       assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*a*\n");
     },
   );
+
+for (const [mutation, at] of [
+  ["excluded incoming", 1],
+  ["excluded incoming", 2],
+  ["tracked stage", 2],
+  ["dependency", 2],
+  ["confirmed output", 2],
+  ["clean member", 2],
+  ["cleanup failure", 2],
+  ["none", 2],
+])
+  test(
+    "normalization rechecks the graph at rename " + at + " with " + mutation,
+    async (t) => {
+      const files = ["a.md", "b.md", "clean.md"];
+      const original = "# Cafe\u0301\n";
+      const root = consumer(
+        t,
+        {
+          "a.md": original,
+          "b.md": "[See](a.md#cafe%CC%81)\n",
+          "clean.md": "Plain.\n",
+          "excluded.md": "Other.\n",
+        },
+        { include: ["**/*.md", "**/*.tmp"], exclude: ["excluded*"] },
+      );
+      fixtureGit(root, "init", "-q");
+      fixtureGit(root, "add", "--", "excluded.md");
+      const sync = fs.fsyncSync;
+      let staged = 0,
+        cleanupAttempted = false;
+      t.mock.method(fs, "fsyncSync", (fd) => {
+        sync(fd);
+        if (++staged !== at) return;
+        if (mutation === "excluded incoming" || mutation === "cleanup failure")
+          writeFileSync(
+            join(root, "excluded-new.md"),
+            "[See](a.md#cafe%CC%81)\n",
+          );
+        if (mutation === "tracked stage")
+          fixtureGit(root, "update-index", "--chmod=+x", "excluded.md");
+        if (mutation === "dependency")
+          writeFileSync(join(root, "excluded.md"), "Changed.\n");
+        if (mutation === "confirmed output")
+          writeFileSync(join(root, "a.md"), "Changed.\n");
+        if (mutation === "clean member")
+          writeFileSync(join(root, "clean.md"), "Changed.\n");
+      });
+      if (mutation === "cleanup failure")
+        t.mock.method(fs, "unlinkSync", () => {
+          cleanupAttempted = true;
+          throw new Error("Injected cleanup failure");
+        });
+      syncBuiltinESMExports();
+      try {
+        const result = await analyzeOperation(
+          { root, mode: "normalize", files, updateLinks: true },
+          null,
+          {
+            cliScope: bindCliScope(root, "normalize", files),
+            peers: [],
+          },
+        );
+        const success = mutation === "none";
+        assert.equal(
+          result.exitCode,
+          success ? 0 : 2,
+          JSON.stringify(result.errors),
+        );
+        assert.equal(staged, at);
+        assert.deepEqual(
+          result.writtenPaths,
+          files.slice(0, success ? 2 : at - 1),
+        );
+        assert.equal(
+          readFileSync(join(root, "a.md"), "utf8"),
+          mutation === "confirmed output"
+            ? "Changed.\n"
+            : at === 1
+              ? original
+              : "# Caf\u00e9\n",
+        );
+        assert.equal(
+          readFileSync(join(root, "b.md"), "utf8"),
+          success ? "[See](a.md#caf%C3%A9)\n" : "[See](a.md#cafe%CC%81)\n",
+        );
+        assert.equal(
+          readFileSync(join(root, "clean.md"), "utf8"),
+          mutation === "clean member" ? "Changed.\n" : "Plain.\n",
+        );
+        assert.equal(cleanupAttempted, mutation === "cleanup failure");
+        assert.equal(
+          readdirSync(root).filter((name) => name.endsWith(".tmp")).length,
+          cleanupAttempted ? 1 : 0,
+        );
+      } finally {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+    },
+  );

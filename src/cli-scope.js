@@ -65,9 +65,16 @@ export function assertCliRoot(root) {
 /** Bind the invocation's real root before the worker loses ambient context.
  * Named checks can run below a checkout without reading its index or policy.
  */
-export function bindCliScope(root, mode, files, exclusions) {
-  const full = files === undefined,
+export function bindCliScope(
+  root,
+  mode,
+  files,
+  { preflight = false, exclusions } = {},
+) {
+  const full = files === undefined || preflight,
     repair = ["format", "normalize"].includes(mode);
+  if (preflight && (!files?.length || !repair))
+    refuse("Repository preflight requires named repair targets.");
   const actual = assertCliRoot(root);
   const identity = directoryIdentity(root);
   if (!full && !repair) {
@@ -97,7 +104,7 @@ export function bindCliScope(root, mode, files, exclusions) {
   }
   if (marker && repair) {
     exclusions ??= bindGitExclusions();
-    return { identity, actual, full, repair, marker, exclusions };
+    return { identity, actual, full, repair, marker, exclusions, preflight };
   }
   return { identity, actual, full, repair, marker };
 }
@@ -106,6 +113,18 @@ export function bindCliScope(root, mode, files, exclusions) {
 export function assertCliDirectory(directory) {
   if (boundary(directory))
     refuse("Nested Git checkout. Select its root explicitly.");
+}
+
+/** Private transport separates the assessment from the SDK's repair selection. */
+export function cliOutcome(result, trusted) {
+  return {
+    result,
+    peers: trusted.peers,
+    rootPolicy: trusted.rootPolicy ?? null,
+    ...(trusted.cliScope.preflight
+      ? { outsideDiscovery: trusted.outsideDiscovery ?? [] }
+      : {}),
+  };
 }
 
 function exactPath(root, file, scope) {
@@ -210,7 +229,7 @@ export function cliAuthority(context, options, internal) {
     if (
       !isDeepStrictEqual(
         scope,
-        bindCliScope(root, options.mode, options.files, scope.exclusions),
+        bindCliScope(root, options.mode, options.files, scope),
       )
     )
       refuse("The selected checkout changed.");
@@ -257,7 +276,7 @@ export function cliAuthority(context, options, internal) {
   context.cliInclude = policies.flatMap((policy) => policy.include);
   // Full assessment is the union of discovery obligations, with root exclusions
   // still binding. Only their intersection grants bulk write permission.
-  let discovery;
+  let discovery = decisions[0];
   if (scope.full && policies.length === 2) {
     const [override, base] = decisions;
     discovery = (path) => {
@@ -269,8 +288,17 @@ export function cliAuthority(context, options, internal) {
     discovery.markdownPath = (path) =>
       base.markdownPath(path) || override.markdownPath(path);
   }
+  const named = new Set(options.files);
+  // Named .md targets outside include still belong to the proposed repository.
+  // Use one discovery pass and the same decision for the walk and tracked paths.
+  const ordinary = discovery;
+  if (scope.preflight) {
+    discovery = (path) =>
+      named.has(path) ? decisions[0](path, { explicit: true }) : ordinary(path);
+    discovery.markdownPath = ordinary.markdownPath;
+  }
   const selectionOptions = {
-    discovery,
+    discovery: scope.full ? discovery : undefined,
     explicitRead: !scope.repair && !scope.full,
     admitDirectory: assertCliDirectory,
     reconciliationInventory: scope.full ? "git" : undefined,
@@ -283,6 +311,15 @@ export function cliAuthority(context, options, internal) {
     ),
     admit(selection) {
       const { files } = selection;
+      if (scope.preflight) {
+        const selected = new Set(files);
+        for (const path of named)
+          if (!selected.has(path))
+            refuse("Missing or ineligible named repair: " + path);
+        internal.outsideDiscovery = options.files.filter(
+          (path) => ordinary(path).decision === "not-included",
+        );
+      }
       if (git && scope.repair) rejectCompetingNames(files);
       const protectedPaths = new Set();
       function inspect(paths, initial = false) {
@@ -316,13 +353,15 @@ export function cliAuthority(context, options, internal) {
                   decisions.some(
                     (decide) =>
                       !decide.markdownPath(path) ||
-                      decide(path, { explicit: !scope.full }).decision !==
+                      decide(path, { explicit: named.has(path) }).decision !==
                         "selected",
                   )
                 ? "policy-protected"
-                : null;
+                : scope.preflight && !named.has(path)
+                  ? "preflight"
+                  : null;
           if (reason) {
-            if (!scope.full)
+            if (named.has(path))
               refuse("Ineligible repair (" + reason + "): " + path);
             internal.peers.push({ path, reason });
           }

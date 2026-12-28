@@ -114,6 +114,9 @@ test("human CLI repairs require scope and change only authorized files", (t) => 
     ["--write", "a.md"],
     ["--all", "a.md"],
     ["--all", "--"],
+    ["--all", "--preflight=repository"],
+    ["a.md", "--preflight=selected"],
+    ["a.md", "--preflight=repository", "--preflight", "repository"],
     ["--quiet=false", "a.md"],
     ["--root", "--all", "a.md"],
     ["--root", "--json", "a.md"],
@@ -154,6 +157,16 @@ test("failure reports and usage retain the verb after leading options", (t) => {
 test("empty or retired CLI selections fail without rewriting a peer", (t) => {
   const source = "Alpha. Beta.\n";
   const root = consumer(t, { "peer.md": source });
+  for (const args of [
+    ["check", "peer.md"],
+    ["inspect", "peer.md"],
+    ["normalize", "--stdin", "--stdin-filepath", "peer.md"],
+    ["format", "--stdin-request"],
+  ])
+    assert.match(
+      scopeCommand(root, [...args, "--preflight=repository"], 2),
+      /^CLI_INPUT:/u,
+    );
   for (const command of ["check", "format", "normalize"]) {
     const modes = command === "check" ? [[]] : [["--write"], ["--dry-run"]];
     for (const mode of modes)
@@ -869,12 +882,13 @@ test("CLI scope preserves root NFC exemptions under an override", (t) => {
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Cafe\u0301.\n");
 });
 
-for (const policy of [true, false])
+for (const role of ["policy", "repair target", "backlink dependency"])
   test(
-    "CLI scope rejects distinct paths to one single-link " +
-      (policy ? "policy" : "repair target"),
+    "CLI scope rejects distinct paths to one single-link " + role,
     async (t) => {
-      const bytes = policy ? "{}" : "_text_\n";
+      const policy = role === "policy",
+        reverse = role === "backlink dependency";
+      const bytes = policy ? "{}" : reverse ? "# Cafe\u0301\n" : "_text_\n";
       const source = "other/settings.md",
         alias = "docs/settings.md";
       const root = consumer(t, { [source]: bytes, "docs/a.md": "_peer_\n" });
@@ -903,10 +917,15 @@ for (const policy of [true, false])
         t.mock.restoreAll();
         syncBuiltinESMExports();
       });
-      const files = policy ? ["docs/a.md", alias] : [source, alias];
+      const files = policy
+        ? ["docs/a.md", alias]
+        : reverse
+          ? [source]
+          : [source, alias];
       const request = {
         root,
-        mode: "format",
+        mode: reverse ? "normalize" : "format",
+        updateLinks: reverse,
         files,
         ...(policy ? { config: source } : {}),
       };
@@ -1141,4 +1160,212 @@ test("CLI scope rejects forged policy observations before the writer can act", a
     () => validateCliOutcome(forged, request, 2, [observed, observed]),
     /policy/iu,
   );
+});
+
+for (const [mode, input, output, drift] of [
+  ["format", "_word_\n", "*word*\n", "Cafe\u0301.\n"],
+  ["normalize", "Cafe\u0301.\n", "Caf\u00e9.\n", "_word_\n"],
+])
+  test("repository preflight keeps " + mode + " peers check-only", (t) => {
+    const original = "# Topic\n\n" + input;
+    const root = consumer(
+      t,
+      {
+        "a.md": original,
+        "peer.md": drift,
+        "link.md": "[See](a.md#topic)\n",
+      },
+      { include: ["peer.md", "link.md"] },
+    );
+    const read = (name) => readFileSync(join(root, name), "utf8");
+    scopeCommand(
+      root,
+      [mode, "--dry-run", "--preflight=repository", "a.md"],
+      2,
+    );
+    fixtureGit(root, "init", "-q");
+    fixtureGit(root, "add", "--", "a.md", "link.md");
+    for (const [effect, ...flag] of [
+      ["--dry-run", "--preflight=repository"],
+      ["--write", "--preflight", "repository"],
+    ]) {
+      const log = scopeCommand(root, [mode, effect, ...flag, "a.md"], 1);
+      assert.match(log, /peer\.md:1:/u);
+      assert.equal(read("a.md"), original);
+      assert.equal(read("peer.md"), drift);
+      assert.equal(read("link.md"), "[See](a.md#topic)\n");
+    }
+    writeFileSync(join(root, "peer.md"), "# Warning.\n");
+    scopeCommand(
+      root,
+      [
+        mode,
+        "--write",
+        "--preflight=repository",
+        "--strict",
+        "--diagnostic-display-level",
+        "error",
+        "a.md",
+      ],
+      1,
+    );
+    assert.equal(read("a.md"), original);
+    for (const effect of ["--dry-run", "--write"]) {
+      const log = scopeCommand(
+        root,
+        [mode, effect, "--preflight=repository", "a.md"],
+        0,
+      );
+      assert.match(log, /a\.md: .*outside .*discovery/u);
+      assert.match(log, /3 documents; 0 omitted; 0 dependencies/u);
+      assert.equal(
+        read("a.md"),
+        effect === "--write" ? "# Topic\n\n" + output : original,
+      );
+      assert.equal(read("peer.md"), "# Warning.\n");
+    }
+    unlinkSync(join(root, "link.md"));
+    assert.match(
+      scopeCommand(
+        root,
+        [mode, "--write", "--preflight=repository", "a.md"],
+        2,
+      ),
+      /MISSING_DOCUMENT/u,
+    );
+  });
+
+for (const [mode, source, output] of [
+  ["format", "_word_\n", "*word*\n"],
+  ["normalize", "Cafe\u0301.\n", "Caf\u00e9.\n"],
+])
+  test("repository repair inventory and named scope for " + mode, (t) => {
+    const root = consumer(t);
+    fixtureGit(root, "init", "-q");
+    const names = ["a.md", "b.md"];
+    for (const effect of ["--dry-run", "--write"]) {
+      assert.match(
+        scopeCommand(root, [mode, effect, "--all"], 0),
+        /0 documents;/u,
+      );
+    }
+    for (const path of names) writeFileSync(join(root, path), source);
+    const disk = () =>
+      names.map((name) => readFileSync(join(root, name), "utf8"));
+    writeFileSync(join(root, "bad.md"), "[Broken](missing.md)\n");
+    for (const effect of ["--dry-run", "--write"]) {
+      assert.match(scopeCommand(root, [mode, effect, "--all"], 1), /bad\.md/u);
+      assert.deepEqual(disk(), [source, source]);
+      scopeCommand(root, [mode, effect, "a.md"], 0);
+      assert.deepEqual(disk(), [
+        effect === "--write" ? output : source,
+        source,
+      ]);
+    }
+    unlinkSync(join(root, "bad.md"));
+    writeFileSync(join(root, "a.md"), source);
+    scopeCommand(root, [mode, "--write", "--all"], 0);
+    assert.deepEqual(disk(), [output, output]);
+  });
+
+test("repository preflight binds check-only roles to the named request", async (t) => {
+  const root = consumer(t, {
+    "a.md": "_Text_\n",
+    "peer.md": "Plain.\n",
+    "x.md": "Other.\n",
+    ".gitignore": "x.md\n",
+  });
+  fixtureGit(root, "init", "-q");
+  const child = spawnSync(
+    process.execPath,
+    [cli, "format", "--dry-run", "--json", "--preflight=repository", "a.md"],
+    {
+      cwd: root,
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 30000,
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+      ),
+    },
+  );
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const frame = JSON.parse(child.stdout);
+  assert.deepEqual(frame.peers, [
+    { path: "peer.md", reason: "preflight" },
+    { path: "x.md", reason: "git-ignored" },
+  ]);
+  const request = { root, files: ["a.md"], mode: "format", dryRun: true };
+  const { loadConfiguration } = await import("../src/configuration.js");
+  const observations = loadConfiguration(request).observations;
+  validateCliOutcome(frame, request, 0, observations, true);
+  assert.throws(() =>
+    validateCliOutcome(frame, request, 0, observations, false),
+  );
+  assert.throws(() => validateQualityResult(frame.result));
+  for (const mutate of [
+    (f) => f.peers.pop(),
+    (f) => (f.peers[0].path = "a.md"),
+    (f) =>
+      (f.result.documentResults[1].candidate =
+        f.result.documentResults[0].candidate),
+    (f) => f.outsideDiscovery.push("x.md"),
+    (f) => f.result.selection.readDependencies.push("peer.md"),
+    (f) => (f.result.strict = true),
+  ]) {
+    const forged = structuredClone(frame);
+    mutate(forged);
+    assert.throws(() =>
+      validateCliOutcome(forged, request, 0, observations, true),
+    );
+  }
+  assert.match(
+    scopeCommand(
+      root,
+      ["format", "--write", "--preflight=repository", "a.md", "x.md"],
+      2,
+    ),
+    /git-ignored/u,
+  );
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_Text_\n");
+});
+
+test("selected repairs leave unrelated bytes unopened and skip reverse traversal without changed anchors", async (t) => {
+  const root = consumer(t, { "a.md": "_Cafe\u0301_\n", "peer.md": "_Peer_\n" });
+  const directories = [],
+    reads = [];
+  for (const [key, dest] of [
+    ["opendirSync", directories],
+    ["openSync", reads],
+  ]) {
+    const native = fs[key];
+    t.mock.method(fs, key, (path, ...args) => {
+      if (typeof path === "string" && path.startsWith(root)) dest.push(path);
+      return native(path, ...args);
+    });
+  }
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const files = ["a.md"];
+  for (const mode of ["normalize", "format"]) {
+    const before = reads.length;
+    const reports = [];
+    for (const dryRun of [true, false]) {
+      const result = await analyzeOperation(
+        { root, mode, files, dryRun, updateLinks: mode === "normalize" },
+        null,
+        { cliScope: bindCliScope(root, mode, files), peers: [] },
+      );
+      assert.equal(result.exitCode, 0, JSON.stringify(result.errors));
+      reports.push(result.documentResults[0].candidate);
+    }
+    assert.deepEqual(reports[0], reports[1]);
+    assert.ok(reads.slice(before).includes(join(root, "a.md")));
+    assert.ok(!reads.includes(join(root, "peer.md")));
+    assert.deepEqual(directories, []);
+  }
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*Caf\u00e9*\n");
 });

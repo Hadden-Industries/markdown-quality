@@ -209,7 +209,7 @@ function validPolicy(policy, path, observed, allowAbsence) {
   );
 }
 
-/** Private physical CLI frame. Only full repairs can include check-only peers.
+/** Private physical CLI frame. Only full assessments can include check-only peers.
  * The SDK entry point never accepts caller-supplied exceptions.
  */
 export function validateCliOutcome(
@@ -217,10 +217,19 @@ export function validateCliOutcome(
   request,
   exitCode = frame?.result?.exitCode,
   observations,
+  preflight = false,
 ) {
+  const named = new Set(request.files);
   if (
     !frame ||
-    Object.keys(frame).length !== 3 ||
+    Object.keys(frame).length !== (preflight ? 4 : 3) ||
+    (preflight &&
+      (!named.size ||
+        !["format", "normalize"].includes(request.mode) ||
+        !Array.isArray(frame.outsideDiscovery) ||
+        new Set(frame.outsideDiscovery).size !==
+          frame.outsideDiscovery.length ||
+        frame.outsideDiscovery.some((path) => !named.has(path)))) ||
     !Object.hasOwn(frame, "rootPolicy") ||
     !Object.hasOwn(frame, "result") ||
     !Array.isArray(frame.peers)
@@ -233,9 +242,10 @@ export function validateCliOutcome(
       !peer ||
       Object.keys(peer).length !== 2 ||
       typeof peer.path !== "string" ||
-      !["git-ignored", "policy-protected"].includes(peer.reason) ||
+      (!["git-ignored", "policy-protected"].includes(peer.reason) &&
+        !(preflight && peer.reason === "preflight")) ||
       paths.has(peer.path) ||
-      request.files !== undefined ||
+      (request.files !== undefined && (!preflight || named.has(peer.path))) ||
       !["format", "normalize"].includes(request.mode)
     )
       invalid("Invalid check-only peer.");
@@ -247,12 +257,23 @@ export function validateCliOutcome(
       operation: request.mode,
       exitCode,
       documentPath: null,
-      selectionMode: request.files === undefined ? "full" : "explicit",
+      selectionMode:
+        request.files === undefined || preflight ? "full" : "explicit",
       dryRun: request.dryRun === true,
       updateLinks: request.updateLinks === true,
     },
     paths,
   );
+  const selected = new Set(result.selection.files);
+  const dependencies = result.selection.readDependencies;
+  if (
+    dependencies.some((path) => selected.has(path)) ||
+    new Set(dependencies).size !== dependencies.length ||
+    result.anchorChanges.some(
+      (change) => paths.has(change.path) || !selected.has(change.path),
+    )
+  )
+    invalid("CLI assessment roles conflict.");
   // Compare to admission, never to files reopened after a partial repair.
   const beforeEffects =
     result.exitCode === 2 && result.writtenPaths.length === 0;
@@ -295,9 +316,9 @@ export function validateCliOutcome(
       result.exitCode === 0 &&
       result.root !== resolve(request.root ?? process.cwd())) ||
     (request.files &&
-      result.exitCode !== 2 &&
+      (!beforeEffects || result.documentResults.length > 0) &&
       !sameOrderedItems(
-        [...result.selection.files].sort(),
+        result.selection.files.filter((path) => !paths.has(path)).sort(),
         [...request.files].sort(),
       ))
   )

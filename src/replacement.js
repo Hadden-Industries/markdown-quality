@@ -67,7 +67,10 @@ function assertActive(signal) {
   if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
 }
 
-/** Write the replacement privately, then revalidate the objects at the rename boundary. */
+/** Write privately, then revalidate at the rename boundary. Return the staged
+ * handle's identity and mode so subsequent commits can check the confirmed output
+ * without trusting a fresh pathname lookup after publication.
+ */
 export async function replaceDocument(
   root,
   item,
@@ -105,6 +108,11 @@ export async function replaceDocument(
     writeFileSync(fd, output, "utf8");
     fchmodSync(fd, Number(item.stat.mode & 0o777n));
     fsyncSync(fd);
+    const staged = fstatSync(fd, { bigint: true });
+    const published = {
+      identity: fileIdentity(staged),
+      mode: String(staged.mode),
+    };
     closeSync(fd);
     fd = undefined;
     if (signal) await yieldTurn();
@@ -118,6 +126,7 @@ export async function replaceDocument(
     assertActive(signal);
     renameSync(temp, item.path);
     created = false;
+    return published;
   } finally {
     if (fd !== undefined) closeSync(fd);
     if (created) {

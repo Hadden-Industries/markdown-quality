@@ -11,7 +11,12 @@ import { qualityRuleDefaults } from "./preset.js";
 
 export function createLinkGraph(
   context,
-  { admitBytes, allowHardLinks = true, admitDirectory },
+  {
+    admitBytes,
+    allowHardLinks = true,
+    admitDirectory,
+    reportReverseReads = false,
+  },
 ) {
   const { root, config } = context;
   const budgets = config.analyzerLimits;
@@ -21,27 +26,30 @@ export function createLinkGraph(
   const dependencies = new Map();
   const pending = [];
   const observations = [];
-  function documentFor(path) {
-    if (batch.has(path)) return batch.get(path);
-    if (dependencies.has(path)) return dependencies.get(path);
+  // Reverse scanning comes first. Retain compact anchors and the same observation
+  // for any later forward reference, without holding the dependency's parse tree.
+  function indexDependency(path) {
     if (exceeds(dependencies.size + 1, budgets.maxReadDependencyDocuments))
       fail(
         "DEPENDENCY_LIMIT",
-        "Unique link-target dependencies exceed maxReadDependencyDocuments.",
+        "Unique link dependencies exceed maxReadDependencyDocuments.",
       );
     // Hard operational boundaries and size ceilings apply to dependency reads too.
     const { bytes, observation } = readDocument(root, path, budgets, {
       allowHardLinks,
       admitDirectory,
     });
-    admitBytes(bytes.length);
-    const anchors = collectAnchors(parse(decode(bytes), config.syntax));
+    admitBytes(bytes.length, observation);
+    const tree = parse(decode(bytes), config.syntax);
+    const anchors = collectAnchors(tree);
     const document = { anchors, resolveFragment: undefined };
     dependencies.set(path, document);
     observations.push(observation);
-    return document;
+    return tree;
   }
   return {
+    /** Index each distinct non-member once during the initial reverse pass. */
+    indexDependency,
     /** Register a batch member's anchors from the content this operation proposes. */
     addDocument(path, anchors, references) {
       batch.set(path, { anchors, resolveFragment: undefined });
@@ -54,7 +62,10 @@ export function createLinkGraph(
         qualityRuleDefaults["quality/unresolved-local-fragment"];
       for (const { path, references } of pending)
         for (const reference of references) {
-          const document = documentFor(reference.target);
+          const target = reference.target;
+          if (!batch.has(target) && !dependencies.has(target))
+            indexDependency(target);
+          const document = batch.get(target) ?? dependencies.get(target);
           // Index only referenced targets; many selected documents have no inbound links.
           document.resolveFragment ??= createFragmentResolver(document.anchors);
           const verdict = document.resolveFragment(reference.fragment);
@@ -74,7 +85,12 @@ export function createLinkGraph(
         }
     },
     get readDependencies() {
-      return [...dependencies.keys()].sort();
+      // SDK result 7 lists forward targets. The private CLI assessment also
+      // accounts for reverse-only reads, including ordinary exclusions.
+      const paths = [];
+      for (const [path, dependency] of dependencies)
+        if (reportReverseReads || dependency.resolveFragment) paths.push(path);
+      return paths.sort();
     },
     observations,
   };

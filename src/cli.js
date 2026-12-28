@@ -65,7 +65,7 @@ export async function main(args = process.argv.slice(2)) {
       { resolveResourcePolicy },
       { decode, digest },
       { validateQualityResult, validateCliOutcome },
-      { assertCliRoot, bindCliScope },
+      { assertCliRoot, bindCliScope, cliOutcome },
       { writeOutput, renderSummary },
     ] = await Promise.all([
       import("./operation.js"),
@@ -228,7 +228,11 @@ export async function main(args = process.argv.slice(2)) {
         : { analyzerLimits: false }),
     };
     const cliScope =
-      !raw && !envelope ? bindCliScope(root, command, files) : undefined;
+      !raw && !envelope
+        ? bindCliScope(root, command, files, {
+            preflight: values.preflight === "repository",
+          })
+        : undefined;
     const trusted = {
       profileSnapshot,
       signal: cancellation.signal,
@@ -281,15 +285,14 @@ export async function main(args = process.argv.slice(2)) {
           },
           trusted,
         );
-    const outcome = trusted.cliScope
-      ? { result, peers: trusted.peers, rootPolicy: trusted.rootPolicy ?? null }
-      : undefined;
+    const outcome = trusted.cliScope ? cliOutcome(result, trusted) : undefined;
     if (outcome)
       validateCliOutcome(
         outcome,
         request,
         result.exitCode,
         trusted.policyObservations,
+        cliScope.preflight,
       );
     else validateQualityResult(result);
     const delivery = {
@@ -335,7 +338,11 @@ export async function main(args = process.argv.slice(2)) {
       await deliver(
         process.stdout,
         JSON.stringify(
-          outcome?.peers.length || outcome?.rootPolicy ? outcome : result,
+          outcome?.peers.length ||
+            outcome?.rootPolicy ||
+            outcome?.outsideDiscovery
+            ? outcome
+            : result,
         ) + "\n",
       );
     } else
@@ -343,6 +350,7 @@ export async function main(args = process.argv.slice(2)) {
         process.stderr,
         renderSummary(result, {
           peers: trusted.peers,
+          outsideDiscovery: outcome?.outsideDiscovery,
           rootPolicy: trusted.rootPolicy,
           diagnosticLevel: values["diagnostic-display-level"],
           quiet: values.quiet,

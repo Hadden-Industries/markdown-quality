@@ -155,6 +155,7 @@ export function readGitInventory(
   gitExecutablePath,
   decide,
   executionLimits = defaultExecutionLimits,
+  trackedStages,
 ) {
   gitExecutablePath = bindGitExecutable(root, gitExecutablePath);
   let bytes;
@@ -180,6 +181,10 @@ export function readGitInventory(
     if (!match || match[3] !== "0")
       fail("INVENTORY_FAILED", "Conflicted or invalid Git inventory.");
     if ((decide?.markdownPath ?? markdownPathPredicate())(match[4])) {
+      // Private reverse snapshots also bind mode and index object, neither of
+      // which belongs in the public path-decision report.
+      if (trackedStages && decide(match[4]).decision === "selected")
+        trackedStages.push(record);
       paths.push(match[4]);
       if (exceeds(paths.length, budgets.maxPathsPerSelectionStage))
         fail(
@@ -211,6 +216,7 @@ export function selectDocuments(
     admitDirectory,
     discovery,
     stagedPath,
+    trackedStages,
   } = {},
 ) {
   const { root, config } = context;
@@ -288,6 +294,7 @@ export function selectDocuments(
           gitExecutablePath,
           decide,
           context.resources?.executionLimits,
+          trackedStages,
         )
       : inventory;
   if (
