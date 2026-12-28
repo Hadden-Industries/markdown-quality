@@ -10,6 +10,14 @@ import {
 // Adapt JSON Quality v2.0.0 tests/command-bulk-evidence.test.js. Require
 // schema-valid counterexamples and independently renew both commitments.
 export function rejectEvidence(records, status, mutate, files) {
+  const bytes = renewedEvidence(records, mutate);
+  assert.throws(
+    () => validateMarkdownStream(bytes, { status, complete: true, files }),
+    { code: "INVALID_EVENT" },
+  );
+}
+
+export function renewedEvidence(records, mutate) {
   const stream = structuredClone(records);
   mutate?.(stream);
   const changes = createHash("sha256");
@@ -39,11 +47,5 @@ export function rejectEvidence(records, status, mutate, files) {
     .update(stream.map((e) => canonicalJson(e) + "\n").join(""))
     .digest("hex");
   for (const event of stream) validateMarkdownEvent(event);
-  const bytes = Buffer.from(
-    stream.map((e) => JSON.stringify(e) + "\n").join(""),
-  );
-  assert.throws(
-    () => validateMarkdownStream(bytes, { status, complete: true, files }),
-    { code: "INVALID_EVENT" },
-  );
+  return Buffer.from(stream.map((e) => JSON.stringify(e) + "\n").join(""));
 }

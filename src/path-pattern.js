@@ -4,6 +4,15 @@
 
 import { fail } from "./contracts.js";
 
+/** Discovery tests the file first, then its directory prefixes shallowest first. */
+export function exclusionMatch(path, matches) {
+  if (matches(path)) return path;
+  for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+    const ancestor = path.slice(0, i + 1);
+    if (matches(ancestor)) return ancestor;
+  }
+}
+
 const posixClasses = {
   alnum: /[0-9A-Za-z]/u,
   alpha: /[A-Za-z]/u,

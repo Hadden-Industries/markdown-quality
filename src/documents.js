@@ -3,7 +3,7 @@ import { opendirSync, existsSync } from "node:fs";
 import { join, relative, sep, dirname } from "node:path";
 import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
-import { compilePathPattern } from "./path-pattern.js";
+import { compilePathPattern, exclusionMatch } from "./path-pattern.js";
 import {
   isCanonicalRelativePath,
   hasUnsupportedDialect,
@@ -122,17 +122,11 @@ export function createPathDecision(config) {
         matchedPath: boundary,
       };
     }
-    const parts = path.split("/");
-    const subjects = [
-      path,
-      ...parts
-        .slice(0, -1)
-        .map((_, index) => parts.slice(0, index + 1).join("/") + "/"),
-    ];
-    for (const { pattern, matches } of exclusions)
-      for (const subject of subjects)
-        if (matches(subject))
-          return { path, decision: "excluded", pattern, matchedPath: subject };
+    for (const { pattern, matches } of exclusions) {
+      const matchedPath = exclusionMatch(path, matches);
+      if (matchedPath !== undefined)
+        return { path, decision: "excluded", pattern, matchedPath };
+    }
     if (!explicit && (!markdownPath(path) || !includes(path)))
       return {
         path,

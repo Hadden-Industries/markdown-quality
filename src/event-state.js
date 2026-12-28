@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { canonicalJson, digest, residualAllowed } from "./contracts.js";
-import { isCanonicalRelativePath } from "./canonical-path.js";
+import {
+  hasUnsupportedDialect,
+  isCanonicalRelativePath,
+} from "./canonical-path.js";
+import { compilePathPattern, exclusionMatch } from "./path-pattern.js";
 import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
 import { executionFrame, stdinDocument } from "./execution-frame.js";
@@ -15,6 +19,7 @@ import {
 } from "./execution-defaults.js";
 import {
   eligibleQualificationDependency,
+  operationalBoundary,
   trustedStagingDirectory,
 } from "./operational-boundaries.js";
 import { fileIdentity } from "./regular-file.js";
@@ -156,6 +161,45 @@ export function requireEvent(condition) {
     throw Object.assign(new Error("Invalid Markdown event stream."), {
       code: "INVALID_EVENT",
     });
+}
+
+/** Check only facts disclosed by the immutable census. The trusted include
+ * list is private, but any non-.md census member required a specific include. */
+function requireQualificationDecision(
+  { path, decision, pattern, matchedPath },
+  exclusions,
+) {
+  const boundary = operationalBoundary(path, "git");
+  if (decision === "operational-boundary") {
+    // Either producer spelling is possible regardless of the reader's OS.
+    requireEvent(
+      pattern === null &&
+        matchedPath !== null &&
+        (matchedPath === boundary ||
+          matchedPath === operationalBoundary(path, "win32")),
+    );
+    return;
+  }
+  requireEvent(boundary === undefined);
+  if (decision === "excluded") {
+    if (!exclusions.has(pattern)) {
+      try {
+        exclusions.set(pattern, compilePathPattern(pattern));
+      } catch (error) {
+        if (error.code !== "INVALID_PATTERN") throw error;
+        requireEvent(false);
+      }
+    }
+    requireEvent(exclusionMatch(path, exclusions.get(pattern)) === matchedPath);
+    return;
+  }
+  requireEvent(
+    pattern === null &&
+      matchedPath === null &&
+      (decision === "selected"
+        ? !hasUnsupportedDialect(path)
+        : path.endsWith(".md")),
+  );
 }
 export function comparePath(a, b) {
   return Buffer.compare(Buffer.from(a ?? ""), Buffer.from(b ?? ""));
@@ -391,6 +435,7 @@ export function eventState(open) {
   const sources = new Map(),
     omitted = new Map(),
     decisions = new Map(),
+    exclusions = new Map(),
     dependencies = new Set(),
     candidates = new Map(),
     changed = new Map(),
@@ -569,6 +614,7 @@ export function eventState(open) {
         break;
       case "reconciliation": {
         requireEvent(full && !profile && !decisions.has(path));
+        if (open.qualification) requireQualificationDecision(event, exclusions);
         if (event.decision !== "selected") {
           const omission = omitted.get(path);
           requireEvent(

@@ -21,7 +21,7 @@ import { directoryIdentity } from "../src/private-directory.js";
 import { createDelivery } from "../src/cli-streams.js";
 import { synchronousTimeout } from "../src/execution-deadline.js";
 import { commandEvents } from "../src/cli-events.js";
-import { rejectEvidence } from "./event-evidence.js";
+import { rejectEvidence, renewedEvidence } from "./event-evidence.js";
 import { validateMarkdownStream } from "../src/events.js";
 import { consumer } from "./helpers.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
@@ -542,14 +542,63 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
               stream.find((e) => e.type === "dependency").path = path;
             }),
           );
-        for (const path of [
-          "hidden/.markdown-quality-trusted-inputs/policy.md",
-          "hidden/target.mdx",
+        const dependency =
+          (path, pattern = "hidden/", matchedPath = "hidden/") =>
+          (stream) => {
+            for (const event of stream) {
+              if (event.path !== "hidden/target.md") continue;
+              event.path = path;
+              if (event.type === "dependency") continue;
+              event[event.type === "omission" ? "reason" : "decision"] =
+                pattern === null ? "not-included" : "excluded";
+              Object.assign(event, { pattern, matchedPath });
+            }
+          };
+        for (const args of [
+          ["hidden/.markdown-quality-trusted-inputs/policy.md"],
+          ["hidden/target.mdx"],
+          ["other/target.txt"],
+          ["other/target.txt", null, null],
+          ["hidden/target.MD", null, null],
+          ["hidden/venv/target.md"],
+          ["hidden/target.md", null, "hidden/"],
+          ["hidden/target.md", "other/"],
+          ["hidden/target.md", "../"],
+          ["hidden/target.md", "**", "hidden/"],
+          ["hidden/target.md", "hidden/", "Hidden/"],
         ])
-          rejectEvidence(events, expectedStatus, (stream) => {
-            for (const event of stream)
-              if (event.path === "hidden/target.md") event.path = path;
-          });
+          await t.test(
+            "reject impossible omission " + JSON.stringify(args),
+            () => rejectEvidence(events, expectedStatus, dependency(...args)),
+          );
+        for (const args of [
+          ["hidden/venv./target.md"],
+          ["hidden/node_modules. ./target.md"],
+          ["hidden/target.txt"],
+          ["other/target.md", null, null],
+          ["hidden/target.md", "**/*.md", "hidden/target.md"],
+        ])
+          await t.test("allow possible omission " + JSON.stringify(args), () =>
+            validateMarkdownStream(
+              renewedEvidence(events, dependency(...args)),
+              expected,
+            ),
+          );
+        for (const [path, patch] of [
+          ["README.md", { pattern: "README.md" }],
+          [".hi/omitted.md", { matchedPath: "other/" }],
+          ["hidden/target.md", { pattern: null, matchedPath: null }],
+        ])
+          await t.test("reject impossible decision fields " + path, () =>
+            rejectEvidence(events, expectedStatus, (stream) => {
+              for (const event of stream)
+                if (
+                  event.path === path &&
+                  ["omission", "reconciliation"].includes(event.type)
+                )
+                  Object.assign(event, patch);
+            }),
+          );
         for (const type of ["omission", "reconciliation"]) {
           const paths = events
             .filter((event) => event.type === type)
