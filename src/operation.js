@@ -428,6 +428,16 @@ export async function analyzeOperation(
     result.diagnostics = collector.diagnostics;
     let total = 0,
       outputTotal = 0;
+    // The NFC batch and the analysis formatter each produce a distinct output
+    // population. Neither can borrow room from the other or the source budget.
+    function admitOutput(batchBytes, bytes) {
+      if (exceeds(bytes, budgets.maxDocumentBytes))
+        fail("DOCUMENT_LIMIT", "Output document exceeds the size limit.");
+      const next = batchBytes + bytes;
+      if (exceeds(next, budgets.maxTotalDocumentBytes))
+        fail("BATCH_LIMIT", "Total output document bytes exceed the limit.");
+      return next;
+    }
     // A single-link file may still be exposed by competing bind mounts. Check
     // handle identities across both roles before treating them as distinct inputs.
     const identities = new Set();
@@ -482,14 +492,7 @@ export async function analyzeOperation(
         if (formatted.deferredError)
           fail(formatted.deferredError.code, formatted.deferredError.message);
         const outputBytes = Buffer.byteLength(formatted.output);
-        if (exceeds(outputBytes, budgets.maxDocumentBytes))
-          fail("DOCUMENT_LIMIT", "Formatted document exceeds the size limit.");
-        outputTotal += outputBytes;
-        if (exceeds(outputTotal, budgets.maxTotalDocumentBytes))
-          fail(
-            "BATCH_LIMIT",
-            "Total formatted document bytes exceed the limit.",
-          );
+        outputTotal = admitOutput(outputTotal, outputBytes);
         let prose = heldDiagnostics(
           verified.diagnostics[index],
           formatted.held,
@@ -667,6 +670,7 @@ export async function analyzeOperation(
               : graph.indexDependency(path),
         },
       );
+      let normalizedBytes = 0;
       for (const [path, plan] of batch.plans) {
         // Decoding removes one UTF-8 signature. NFC edits operate on the body
         // but must preserve every original byte outside the authorized spans.
@@ -679,7 +683,9 @@ export async function analyzeOperation(
         const output = member.prefixBytes
           ? "\uFEFF" + plan.output
           : plan.output;
-        admitTransform("maximumOutputBytes", Buffer.byteLength(output));
+        const bytes = Buffer.byteLength(output);
+        admitTransform("maximumOutputBytes", bytes);
+        normalizedBytes = admitOutput(normalizedBytes, bytes);
         normalized.set(path, output);
       }
     }

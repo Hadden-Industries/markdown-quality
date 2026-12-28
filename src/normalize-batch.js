@@ -73,14 +73,13 @@ export function prepareNormalizeBatch(context, members, options) {
   const refusals = [];
   const plans = new Map();
   let changes = 0;
+  // As in JSON Quality v2.0.0 native-normalization.js, charge before
+  // retaining a patch. Markdown adds dependent fragments after prose.
+  const admitChange = options.admitTransform
+    ? () => options.admitTransform("maximumNormalizationChanges", ++changes)
+    : undefined;
   for (const member of members) {
-    const plan = prepareNormalization(
-      member.text,
-      syntax,
-      options.admitTransform
-        ? () => options.admitTransform("maximumNormalizationChanges", ++changes)
-        : undefined,
-    );
+    const plan = prepareNormalization(member.text, syntax, admitChange);
     for (const refusal of plan.refusals)
       refusals.push({ ...refusal, path: member.path });
     plans.set(member.path, { ...member, ...plan, fragmentEdits: [] });
@@ -175,7 +174,8 @@ export function prepareNormalizeBatch(context, members, options) {
                   line: at.line,
                   column: at.column,
                 });
-              else
+              else {
+                admitChange?.();
                 member.fragmentEdits.push({
                   ...span,
                   replacement: encodeFragment(
@@ -190,6 +190,7 @@ export function prepareNormalizeBatch(context, members, options) {
                     ) + encodeFragment(target.rawFragment, change.newAnchor),
                   offset: node.position.start.offset,
                 });
+              }
             }
           }
         }

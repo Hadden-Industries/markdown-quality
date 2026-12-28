@@ -438,6 +438,40 @@ test("physical file expectations reject virtual and contradictory failed observa
     );
   }
 });
+test("known failed selections require all named sources and explicit omissions", (t) => {
+  const root = consumer(
+    t,
+    { "a.md": Buffer.of(255), "b.md": "Fine.\n" },
+    { exclude: ["b.md"] },
+  );
+  for (const [args, files] of [
+    [["check", "a.md"], ["a.md"]],
+    [
+      ["format", "--write", "a.md", "b.md"],
+      ["a.md", "b.md"],
+    ],
+  ]) {
+    const { stdout, status } = run(root, args);
+    assert.equal(status, 2);
+    const options = { status, complete: true, files };
+    const records = validateMarkdownStream(stdout, options);
+    assert.equal(records.at(-1).selectedPathCount, "1");
+    assert.deepEqual(
+      records.filter((e) => e.type === "omission").map((e) => e.path),
+      files.slice(1),
+    );
+    for (const wrong of [
+      [...files, "c.md"],
+      files.slice(1),
+      ["b.md"],
+      ...(files.length > 1 ? [["a.md"]] : []),
+    ])
+      assert.throws(
+        () => validateMarkdownStream(stdout, { ...options, files: wrong }),
+        { code: "INVALID_EVENT" },
+      );
+  }
+});
 test("failed discovery reports an unknown population", (t) => {
   const root = consumer(t, { "a.md": "Hi.\n", "b.md": "Hi.\n" });
   fixtureGit(root, "init", "-q");
@@ -476,6 +510,68 @@ test("profile inspection uses canonical runtime members", async (t) => {
     stream[1].runtimes.map((r) => r.file),
     [".node-version", "sub/py"],
   );
+});
+for (const [flag, code] of [
+  ["--max-source-bytes", "DOCUMENT_LIMIT"],
+  ["--max-total-source-bytes", "BATCH_LIMIT"],
+  ["--transform-controls", "TRANSFORM_LIMIT"],
+])
+  test("complete normalized candidates obey " + flag, (t) => {
+    const original = "\uFEFF\u0958.\n",
+      expected = "\uFEFF\u0915\u093C.\n";
+    assert.equal(Buffer.byteLength(original), 8);
+    assert.equal(Buffer.byteLength(expected), 11);
+    const root = consumer(t, { "a.md": original, "b.md": "B.\n" });
+    const exact = flag === "--max-total-source-bytes" ? 14 : 11;
+    for (const limit of [exact - 1, exact]) {
+      const refused = limit < exact;
+      const args = [
+        "normalize",
+        "--write",
+        flag,
+        flag === "--transform-controls"
+          ? JSON.stringify({ maximumOutputBytes: limit })
+          : String(limit),
+      ];
+      if (flag === "--max-source-bytes")
+        args.push("--transform-controls", '{"maximumOutputBytes":null}');
+      const records = receive(root, [...args, "a.md", "b.md"], refused ? 2 : 0);
+      if (refused) assert.equal(records.at(-1).code, code);
+      assert.equal(
+        readFileSync(join(root, "a.md"), "utf8"),
+        refused ? original : expected,
+      );
+    }
+  });
+test("one NFC change budget covers headings, image alternatives, link and definition fragments", (t) => {
+  const files = {
+    "a.md": "# Cafe\u0301\n",
+    "b.md":
+      "![Cafe\u0301](https://example.com/image.png)\n\n[Go](a.md#cafe\u0301)\n\n[Again][x]\n\n[x]: a.md#cafe\u0301\n",
+  };
+  const root = consumer(t, files);
+  for (const limit of [1, 2, 3, 4]) {
+    const records = receive(
+      root,
+      [
+        "normalize",
+        "--write",
+        "--update-links",
+        "--transform-controls",
+        JSON.stringify({ maximumNormalizationChanges: limit }),
+        "a.md",
+        "b.md",
+      ],
+      limit < 4 ? 2 : 0,
+    );
+    if (limit < 4) assert.equal(records.at(-1).code, "TRANSFORM_LIMIT");
+    else assert.equal(records.at(-1).changeCount, "4");
+    for (const [path, value] of Object.entries(files))
+      assert.equal(
+        readFileSync(join(root, path), "utf8"),
+        limit < 4 ? value : value.normalize("NFC"),
+      );
+  }
 });
 for (const original of ["\uFEFFFine.\n", "\uFEFFCafe\u0301.\n"])
   test(

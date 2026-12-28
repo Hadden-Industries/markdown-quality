@@ -637,12 +637,57 @@ test("trusted staging applies analyzer limits to original policy bytes before ca
       },
       { maxConfigurationBytes },
     );
+  writeFileSync(policy, "{}");
+  assert.throws(() => stage(2), /snapshot exceeds/u);
+  const overrides = {
+    "markdown/no-empty-images": "error",
+    "markdown/no-empty-links": "error",
+  };
+  for (const [field, entries] of [
+    ["maxRuleOverrideCount", { lint: overrides }],
+    ["maxPatternsPerList", { include: ["a", "b"] }],
+    ["maxPatternCodePoints", { exclude: ["ab"] }],
+  ]) {
+    writeFileSync(policy, JSON.stringify(entries));
+    const outputRoot = join(fixture.root, field);
+    assert.throws(
+      () => stageTrustedCandidate({ ...options, outputRoot }, { [field]: 1 }),
+      { code: "CONFIG_LIMIT" },
+    );
+    assert.equal(existsSync(outputRoot), false);
+  }
+  // An authored override equal to its default still occupies one slot.
+  const { runQualityRequest } = await import("../src/execution.js");
+  writeFileSync(
+    policy,
+    JSON.stringify({ lint: { "markdown/no-empty-links": "error" } }),
+  );
+  const root = join(fixture.root, "exact");
+  const analyzerLimits = { maxRuleOverrideCount: 1 };
+  const { staging, trustedPolicy } = stageTrustedCandidate(
+    { ...options, outputRoot: root },
+    analyzerLimits,
+  );
+  const request = {
+    mode: "check",
+    root,
+    config: staging.configPath,
+    analyzerLimits,
+  };
+  const ordinary = await runQualityRequest(request, {});
+  assert.equal(ordinary.errors[0].code, "CONFIG_LIMIT");
+  const exact = await runQualityRequest(request, {}, { trustedPolicy });
+  assert.equal(exact.exitCode, 0, JSON.stringify(exact.errors));
+  const snapshot = join(root, staging.configPath);
+  writeFileSync(snapshot, readFileSync(snapshot, "utf8") + " ");
+  const changed = await runQualityRequest(request, {}, { trustedPolicy });
+  assert.equal(changed.errors[0].code, "CONFIG_CHANGED");
   writeFileSync(policy, "{}" + " ".repeat(65536));
   assert.throws(() => stage(65536), { code: "CONFIG_LIMIT" });
   writeFileSync(policy, "{}" + " ".repeat(262144));
   for (const limit of [262146, null])
     assert.equal(
-      stage(limit).profile.analyzerLimits.maxConfigurationBytes,
+      stage(limit).staging.profile.analyzerLimits.maxConfigurationBytes,
       limit,
     );
 });

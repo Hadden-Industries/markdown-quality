@@ -376,43 +376,81 @@ test("human ambiguous rename identifies uncertain destination and pending count"
   assert.match(child.stderr.toString(), /Uncertain: "a\.md"/u);
   assert.match(child.stderr.toString(), /Pending: 1/u);
 });
-test("unread settled write failure expires independently of operation time", async (t) => {
-  const files = Object.fromEntries(
-    Array.from({ length: 400 }, (_, i) => [
-      "f" + i + ".md",
-      i ? "_a_\n" : Buffer.of(255),
-    ]),
-  );
-  const root = consumer(t, files);
-  const path = driver(root, "", [
-    "format",
-    "--write",
-    ...Object.keys(files),
-    "--max-check-time-ms",
-    "null",
-    "--cleanup-timeout-ms",
-    "500",
-  ]);
-  writeFileSync(
-    path,
-    readFileSync(path, "utf8").replace(
-      '"delivery"',
-      JSON.stringify("\u754C".repeat(1000)),
-    ),
-  );
-  const child = spawn(process.execPath, [path], {
-    cwd: root,
-    windowsHide: true,
-    timeout: 10000,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  child.stderr.resume();
-  const exited = once(child, "exit");
-  await once(child.stdout, "readable");
-  const chunk = child.stdout.read();
-  const [status] = await exited;
-  child.stdout.destroy();
-  assert.match(String(chunk), /"selection"/u);
-  assert.equal(status, 2);
-  assert.equal(readFileSync(join(root, "f1.md"), "utf8"), "_a_\n");
-});
+// Adapted from JSON Quality v2.0.0 tests/cli-failure-resources.test.js.
+// Markdown's settled failures use cleanupTimeoutMs even with unlimited analysis.
+for (const args of [
+  ["format", "--write"],
+  ["check"],
+  ["normalize", "--dry-run"],
+])
+  for (const duration of ["500", "null"])
+    test(
+      "unread settled failure for " +
+        args.join(" ") +
+        " honors cleanup " +
+        duration,
+      async (t) => {
+        const files = Object.fromEntries(
+          Array.from({ length: 400 }, (_, i) => [
+            "f" + i + ".md",
+            i ? "_a_\n" : Buffer.of(255),
+          ]),
+        );
+        const root = consumer(t, files);
+        const path = driver(root, "", [
+          ...args,
+          ...Object.keys(files),
+          "--max-check-time-ms",
+          "null",
+          "--cleanup-timeout-ms",
+          duration,
+        ]);
+        writeFileSync(
+          path,
+          readFileSync(path, "utf8").replace(
+            '"delivery"',
+            JSON.stringify("\u754C".repeat(1000)),
+          ),
+        );
+        const child = spawn(process.execPath, [path], {
+          cwd: root,
+          windowsHide: true,
+          timeout: 10000,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        child.stderr.resume();
+        const exited = once(child, "exit");
+        const closed = once(child, "close");
+        try {
+          await once(child.stdout, "readable");
+          const began = performance.now();
+          const chunk = child.stdout.read();
+          assert.match(String(chunk), /"selection"/u);
+          if (duration === "null") {
+            await new Promise((done) => setTimeout(done, 1500));
+            assert.equal(child.exitCode, null);
+            const chunks = [chunk];
+            for await (const bytes of child.stdout) chunks.push(bytes);
+            const records = validateMarkdownStream(Buffer.concat(chunks), {
+              status: 2,
+              complete: true,
+              requestId: "\u754C".repeat(1000),
+            });
+            assert.equal(records.at(-1).code, "INVALID_UTF8");
+          }
+          const [status, signal] = await exited;
+          if (duration !== "null")
+            assert.ok(
+              performance.now() - began < 4000,
+              "settled delivery did not stop on its finite cleanup budget",
+            );
+          assert.equal(signal, null);
+          assert.equal(status, 2);
+        } finally {
+          child.stdout.destroy();
+          if (child.exitCode === null) child.kill();
+          await closed;
+        }
+        assert.equal(readFileSync(join(root, "f1.md"), "utf8"), "_a_\n");
+      },
+    );

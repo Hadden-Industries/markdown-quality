@@ -114,16 +114,14 @@ function admitInput(value) {
 }
 
 /** Bounded entry admission happens before any merge or traversal work. */
-function admitEntries(value, budgets) {
-  const patterns = [...(value.include ?? []), ...(value.exclude ?? [])];
+function admitEntries(value, budgets, authored) {
+  const include = authored.include ? value.include : [];
+  const exclude = authored.exclude ? value.exclude : [];
   if (
-    exceeds((value.include ?? []).length, budgets.maxPatternsPerList) ||
-    exceeds((value.exclude ?? []).length, budgets.maxPatternsPerList) ||
-    exceeds(
-      Object.keys(value.lint ?? {}).length,
-      budgets.maxRuleOverrideCount,
-    ) ||
-    patterns.some((pattern) =>
+    exceeds(include.length, budgets.maxPatternsPerList) ||
+    exceeds(exclude.length, budgets.maxPatternsPerList) ||
+    exceeds(authored.lintCount, budgets.maxRuleOverrideCount) ||
+    [...include, ...exclude].some((pattern) =>
       exceeds([...pattern].length, budgets.maxPatternCodePoints),
     )
   )
@@ -268,8 +266,15 @@ export function loadConfiguration(options = {}, internal = {}) {
         root,
         options.config,
         bootstrapCeiling("maxConfigurationBytes", [executionLayer, invocation]),
-        internal.configurationSource,
+        internal.trustedPolicy?.source,
       );
+  // Only the identical, bounded snapshot can reuse the sparse policy facts.
+  // Its generated defaults are still subject to schema and semantic validation.
+  if (
+    internal.trustedPolicy &&
+    input.observation?.sha256 !== internal.trustedPolicy.sha256
+  )
+    fail("CONFIG_CHANGED", "Trusted policy snapshot changed before analysis.");
   let value = {};
   if (input.bytes) {
     try {
@@ -280,8 +285,14 @@ export function loadConfiguration(options = {}, internal = {}) {
     }
     admitInput(value);
   }
+  const authored = internal.trustedPolicy?.authored ?? {
+    include: Object.hasOwn(value, "include"),
+    exclude: Object.hasOwn(value, "exclude"),
+    lintCount: Object.keys(value.lint ?? {}).length,
+    analyzerLimits: value.analyzerLimits,
+  };
   const resources = resolveResourcePolicy([
-    { origin: "configuration", analyzerLimits: value.analyzerLimits },
+    { origin: "configuration", analyzerLimits: authored.analyzerLimits },
     executionLayer,
     invocation,
   ]);
@@ -290,11 +301,12 @@ export function loadConfiguration(options = {}, internal = {}) {
     exceeds(input.bytes.length, resources.analyzerLimits.maxConfigurationBytes)
   )
     fail("CONFIG_LIMIT", "Configuration exceeds the selected size limit.");
-  admitEntries(value, resources.analyzerLimits);
+  admitEntries(value, resources.analyzerLimits, authored);
   const config = resolveEffectiveConfiguration(value, resources.analyzerLimits);
   return {
     root,
     rootDiscovery: method,
+    authored,
     raw: internal.raw,
     config,
     provenance: deepFreeze({

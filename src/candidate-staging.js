@@ -180,9 +180,11 @@ function stagedIdentity(root, profile, includeManifest) {
  * dependency graphs and candidate policy are never executed.
  */
 export function stageCandidateData(options) {
-  return stageTrustedCandidate(options);
+  return stageTrustedCandidate(options).staging;
 }
-/** The observer must reproduce the same caller policy before creating the snapshot. */
+/** Keep authored policy facts private to the observer and its bounded worker.
+ * The public staging record binds the source and expanded snapshot separately.
+ */
 export function stageTrustedCandidate(options, analyzerLimits) {
   admitKeys(
     options,
@@ -332,7 +334,7 @@ export function stageTrustedCandidate(options, analyzerLimits) {
   mkdirSync(join(outputRoot, reserved), { mode: 0o700 });
   const configPath = reserved + "/policy.json";
   writeQualificationFile(outputRoot, configPath, snapshot);
-  return {
+  const staging = {
     configPath,
     configurationSource,
     profile,
@@ -341,6 +343,14 @@ export function stageTrustedCandidate(options, analyzerLimits) {
     candidateEntryCount: inventory.entries,
     candidateFileBytes: inventory.bytes,
     stagedDataSha256: stagedDataDigest(outputRoot, profile),
+  };
+  return {
+    staging,
+    trustedPolicy: {
+      source: configurationSource,
+      sha256: staging.trustedConfigurationSnapshotSha256,
+      authored: trusted.authored,
+    },
   };
 }
 

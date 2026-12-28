@@ -55,7 +55,7 @@ const trusted = {
   peers: [],
   profileSnapshot: internal.profileSnapshot,
   profileOrigin: internal.profileOrigin,
-  configurationSource: internal.configurationSource,
+  trustedPolicy: internal.trustedPolicy,
 };
 const result = logical
   ? await analyzeOperation(

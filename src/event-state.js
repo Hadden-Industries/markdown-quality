@@ -359,13 +359,14 @@ export function eventState(open) {
         requireEvent((decision === "selected") === sources.has(path));
     }
     if (files) {
-      // Even an incomplete assessment cannot substitute another target.
+      // Like JSON Quality v2.0.0 command-result.js, reconcile the entire
+      // named set. Only explicit selection can omit a requested target.
       const expected = new Set(files);
       for (const [path, source] of sources)
-        requireEvent(expected.has(path) === !source.peerReason);
-      if (!full) for (const path of omitted) requireEvent(expected.has(path));
-      if (!failed || preflight)
-        requireEvent(files.length === sources.size - skipped);
+        requireEvent(expected.delete(path) === !source.peerReason);
+      if (!full)
+        for (const path of omitted) requireEvent(expected.delete(path));
+      requireEvent(expected.size === 0);
     }
     const physicalWrite = repair && !dryRun;
     if (uncertainPath !== null)

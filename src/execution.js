@@ -207,7 +207,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
         runtimeObservations: profileSnapshot.runtimeObservations,
       },
       profileOrigin: internal.profileOrigin,
-      configurationSource: internal.configurationSource,
+      trustedPolicy: internal.trustedPolicy,
       allowHardLinkedDocumentReads,
       invocation: {
         resourceLimitMode: invocation.resourceLimitMode,

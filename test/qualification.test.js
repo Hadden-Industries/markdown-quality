@@ -41,6 +41,7 @@ function fixtureProducer(root, { trustedProducer }) {
 
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", (t) => {
   const trustedRoot = consumer(t, {
+    ".markdown-quality.json": "{}",
     ".gitignore": "node_modules/\n",
     ".node-version": process.versions.node,
     ".python-version": version,
@@ -73,9 +74,18 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     "candidate.mjs": "throw new Error('Never execute this');",
   });
   const candidateCommitId = freeze(candidateRoot);
+  const resourceInvocation = {
+    origin: "invocation",
+    analyzerLimits: {
+      maxRuleOverrideCount: 1,
+      maxPatternsPerList: 1,
+      maxPatternCodePoints: 1,
+    },
+  };
   const profile = readExecutionProfile({
     root: trustedRoot,
     purpose: "qualification",
+    invocation: resourceInvocation,
   });
   const scratch = consumer(t);
   const request = {
@@ -86,6 +96,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     candidateCommitId,
     trustedCommitId,
     gitExecutablePath: git,
+    resourceInvocation,
     profile,
     producer: fixtureProducer(trustedRoot, capability),
   };
@@ -167,6 +178,27 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         assert.equal(receipt.candidate.commitId, candidateCommitId);
         assert.equal(receipt.trusted.commitId, trustedCommitId);
         assert.equal(receipt.result.operationStatus, "completed");
+        assert.ok(Object.keys(receipt.result.configuration.lint).length > 1);
+        assert.equal(
+          receipt.result.configurationBytesSha256,
+          receipt.staging.trustedConfigurationSnapshotSha256,
+        );
+        assert.equal(
+          receipt.result.configurationOrigin.source.bytesSha256,
+          digest("{}"),
+        );
+        assert.equal(
+          receipt.result.resourcePolicy.origins[
+            "analyzerLimits.maxRuleOverrideCount"
+          ],
+          "invocation",
+        );
+        assert.equal(
+          receipt.result.resourcePolicy.origins[
+            "analyzerLimits.maxDocumentBytes"
+          ],
+          "package-default",
+        );
         assert.equal(receipt.result.qualityStatus, "findings");
         assert.equal(receipt.result.qualityBasis, "input");
         assert.equal(

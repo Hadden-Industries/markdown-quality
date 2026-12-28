@@ -58,7 +58,7 @@ const trusted = checkoutIdentity(
   request.trustedCommitId,
   request.profile,
 );
-const staging = stageTrustedCandidate(
+const { staging, trustedPolicy } = stageTrustedCandidate(
   {
     candidateRoot: request.candidateRoot,
     trustedRoot: request.trustedRoot,
@@ -125,7 +125,7 @@ const result = await runQualityRequest(
       path: profile.profilePath,
       bytesSha256: profile.profileSha256,
     },
-    configurationSource: staging.configurationSource,
+    trustedPolicy,
   },
 );
 const checkerElapsedMs = Math.round(performance.now() - started);

@@ -396,7 +396,8 @@ export async function main(args = process.argv.slice(2)) {
           trusted,
         );
     if (deliveryError) throw deliveryError;
-    if (physicalWrite && result.exitCode === 2) delivery.startCleanup();
+    const settledFailure = result.exitCode === 2;
+    if (settledFailure) delivery.startCleanup();
     const outcome = trusted.cliScope ? cliOutcome(result, trusted) : undefined;
     if (outcome)
       validateCliOutcome(
@@ -407,11 +408,10 @@ export async function main(args = process.argv.slice(2)) {
         cliScope.preflight,
       );
     else validateRawResult(result);
-    if (!physicalWrite || result.exitCode !== 2) checkpoint();
+    if (!settledFailure) checkpoint();
     async function deliver(stream, content) {
-      const receipt = physicalWrite && result.exitCode === 2;
-      if (!receipt) checkpoint();
-      await delivery.write(stream, content, receipt);
+      if (!settledFailure) checkpoint();
+      await delivery.write(stream, content, settledFailure);
     }
     if (streamTransform && result.exitCode === 0) {
       const bytes = Buffer.from(result.document.contentBase64, "base64");
@@ -443,12 +443,8 @@ export async function main(args = process.argv.slice(2)) {
         // A post-rename observation or close can fail before afterWrite.
         for (const path of result.writtenPaths.slice(reported))
           await acknowledge([ledger.written(path)], true);
-        await acknowledge([ledger.terminal()], result.exitCode === 2);
-      } else
-        await sendEvents(
-          { result, trusted, request },
-          physicalWrite && result.exitCode === 2,
-        );
+        await acknowledge([ledger.terminal()], settledFailure);
+      } else await sendEvents({ result, trusted, request }, settledFailure);
     } else
       await deliver(
         process.stderr,
