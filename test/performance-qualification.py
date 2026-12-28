@@ -12,11 +12,180 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import performance_workloads as workloads
 spec = importlib.util.spec_from_file_location("qualifier", ROOT / "scripts/qualify-performance.py")
 qualifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qualifier)
 POLICY_PATH = ".markdown-quality-trusted-inputs/policy.json"
 PACKAGE_NAME = "@hadden-industries/markdown-quality"
+
+
+class GeneratedTests(unittest.TestCase):
+    """Replay small complete physical originals at the observer process boundary."""
+
+    def exercise(self, *, correctness=False, change=None):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            package = root / "node_modules" / PACKAGE_NAME
+            (package / "src").mkdir(parents=True)
+            (package / "src/cli.js").write_text("throw Error('not a CLI check')")
+            identity = dict(name=PACKAGE_NAME, version="5.0.0")
+            (package / "package.json").write_text(json.dumps(identity))
+            engine = dict(backend="first-party", target="node", version="5.0.0", sourceSha256="a" * 64)
+            source = dict(head="b" * 40, tree="c" * 40, clean=True, lockSha256="d" * 64)
+            config = dict(analyzerLimits={"maxDocumentDiagnostics": None})
+            effective = qualifier.digest(b"markdown-quality:effective-configuration:3\n" + workloads.canonical(config))
+            policy = b'{"preset":"authored-gfm@2"}\n'
+            staged = {}
+            self.attempts = []
+            def prepare(name, directory, *, timings):
+                self.assertNotIn(name, staged)
+                self.assertFalse(directory.is_relative_to(root / "output"))
+                answer = dict(schemaVersion=7, selection=dict(files=["a.md"]), errors=[],
+                              diagnostics=[dict(rule="layout", line=1), dict(rule="local-target", line=3)],
+                              operationStatus="completed", qualityStatus="findings", exitCode=1)
+                invocation = dict(mode="check", config=POLICY_PATH, analyzerLimits=config["analyzerLimits"])
+                definition = dict(revision=1, policy=json.loads(policy), invocation=invocation,
+                                  effectiveConfigurationSha256=effective, largestBytes=4, selectedBytes=4,
+                                  selected=1, fileCount=1, diagnosticCount=2, exitCode=1,
+                                  operationStatus="completed", qualityStatus="findings",
+                                  diagnosticsByRule={"layout": 1, "local-target": 1},
+                                  policySha256=qualifier.digest(policy),
+                                  invocationSha256=qualifier.digest(workloads.canonical(invocation)),
+                                  expectedResultSha256=qualifier.digest(workloads.canonical(answer)))
+                manifest = workloads.generated_manifest(directory, name, 1, "", [("a.md", "# A\n")], policy)
+                definition["manifestSha256"] = manifest["sha256"]
+                manifest["definitionSha256"] = qualifier.digest(workloads.canonical(definition))
+                case = workloads.Workload(name, directory, definition, manifest, policy, answer)
+                case.verify_staging()
+                staged[name] = case
+                timings.update(constructionMs=1, verificationMs=[1])
+                return case
+
+            def launch(command, prefix):
+                name = command[-1]
+                case = staged[name]
+                self.assertEqual(command[-4:], [POLICY_PATH, str(package), "5.0.0", name])
+                self.assertEqual(command[5], str(case.root))
+                self.assertEqual(command[2], "--observe-correctness" if correctness else "--observe")
+                self.attempts.append(prefix)
+                result = dict(json.loads(json.dumps(case.expected)), package=identity, engine=dict(engine),
+                              runtime=dict(node="26.15.0"), preset="authored-gfm@2", configuration=config,
+                              configurationOrigin=dict(kind="file", path=POLICY_PATH, source=None),
+                              configurationBytesSha256=qualifier.digest(policy),
+                              effectiveConfigurationSha256=effective,
+                              resourcePolicy=dict(resourceLimitMode="configured",
+                                                  origins={"analyzerLimits.maxDocumentDiagnostics": "invocation"}))
+                if change == "order":
+                    result["diagnostics"].reverse()
+                if change == "engine":
+                    result["engine"]["sourceSha256"] = "e" * 64
+                if change == "staging":
+                    (case.root / "extra").mkdir()
+                if change == "killed":
+                    raise subprocess.TimeoutExpired(command, 150)
+                raw = json.dumps(result).encode()
+                if change == "repeat" and len(self.attempts) == 2:
+                    raw += b" "
+                prefix.with_suffix(".stdout.json").write_bytes(raw)
+                prefix.with_suffix(".stderr.txt").write_bytes(b"bad" if change == "stderr" else b"")
+                process = dict(exitCode=1, activeDescendants=int(change == "live"), timedOut=False,
+                               resultSha256=qualifier.digest(raw), stderrSha256=qualifier.digest(b""))
+                receipt = dict(workload=name, version="5.0.0", resultBytes=len(raw), engine=result["engine"],
+                               effectiveConfigurationSha256=effective, resultSchemaVersion=7,
+                               operationStatus="completed", qualityStatus="findings", selected=1,
+                               diagnosticCount=2, diagnosticsByRule={"layout": 1, "local-target": 1}, errors=[])
+                if not correctness:
+                    process.update(elapsedMs=30000 + int(change == "slow"),
+                                   peakTreeBytes=536870912 + int(change == "memory"),
+                                   userCpuMsIncludingDriver=20, kernelCpuMsIncludingDriver=10,
+                                   cpuIncludesUnreapedDescendants=sys.platform == "win32",
+                                   memoryMetric=qualifier.MEMORY_METRICS[sys.platform])
+                    if sys.platform == "win32":
+                        process.update(processesIncludingDriver=2)
+                    else:
+                        process.update(sampledProcessesIncludingDriver=2, memorySamples=3)
+                    workers = b'{"workers":1}\n'
+                    prefix.with_suffix(".workers.json").write_bytes(b"{}" if change == "workers" else workers)
+                    receipt.update(workerCount=1, workerCountSha256=qualifier.digest(workers))
+                receipt.update(process)
+                if change == "process":
+                    process["exitCode"] = 0
+                prefix.with_suffix(".process.json").write_text(json.dumps(process))
+                if change != "missing":
+                    prefix.with_suffix(".resources.json").write_text(json.dumps(receipt))
+                return receipt
+
+            with (patch.object(workloads, "prepare_workload", side_effect=prepare),
+                  patch.object(qualifier, "_fresh_observer", side_effect=launch, create=True),
+                  patch.object(subprocess, "check_output", return_value=b"v26.15.0\n")):
+                try:
+                    qualifier._qualify_generated(sys.executable, package, root / "output",
+                                                 engine=engine, source=source, correctness_only=correctness)
+                finally:
+                    self.assertTrue(all(not case.root.exists() for case in staged.values()))
+                    if change:
+                        self.assertFalse((root / "output/qualification.json").exists())
+            report = json.loads((root / "output/qualification.json").read_bytes())
+            self.assertEqual(report["schemaVersion"], 2)
+            self.assertEqual(report["source"], source)
+            self.assertEqual(report["mode"], "correctness" if correctness else "measured")
+            self.assertEqual(set(report["corpora"]), {"large-document", "linked-tree"})
+            count = 1 if correctness else 6
+            self.assertEqual(len(set(self.attempts)), 2 * count)
+            for name, corpus in report["corpora"].items():
+                self.assertEqual(corpus["manifest"], staged[name].manifest)
+                self.assertEqual(corpus["definition"], staged[name].definition)
+                self.assertTrue(corpus["completeResultVerified"])
+                self.assertEqual(len(corpus["verificationMs"]), count + 1)
+                self.assertEqual(len(corpus["observations"]), count)
+                for sample in corpus["observations"]:
+                    self.assertEqual(sample["semanticResultSha256"], corpus["definition"]["expectedResultSha256"])
+                    self.assertEqual("elapsedMs" in sample, not correctness)
+                if correctness:
+                    self.assertNotIn("observedP95Ms", corpus)
+                    self.assertNotIn("peakTreeBytes", corpus)
+                else:
+                    self.assertEqual(corpus["observedP95Ms"], 30000)
+                    self.assertEqual(corpus["peakTreeBytes"], 536870912)
+
+    def test_generated_series(self):
+        self.exercise()
+        self.exercise(correctness=True)
+
+    def test_interrupted_driver_is_reaped_without_losing_partial_output(self):
+        processes = []
+        class ShortDeadline(subprocess.Popen):
+            def communicate(self, *args, **kwargs):
+                if not processes:
+                    processes.append(self)
+                    kwargs["timeout"] = 1
+                return super().communicate(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "Popen", ShortDeadline):
+            prefix = Path(temporary) / "aborted"
+            command = [sys.executable, "-B", "-c",
+                       "import time; print('started', flush=True); time.sleep(60)"]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                qualifier._fresh_observer(command, prefix)
+            self.assertEqual(len(processes), 1)
+            self.assertIsNotNone(processes[0].returncode)
+            self.assertEqual(prefix.with_suffix(".driver.stdout.txt").read_bytes().strip(), b"started")
+            self.assertEqual(prefix.with_suffix(".driver.stderr.txt").read_bytes(), b"")
+
+    def test_generated_refusals(self):
+        for change, reason in (("slow", "30000"), ("memory", "536870912"), ("order", "diagnostics"),
+                               ("engine", "engine"), ("live", "descendants"), ("staging", "extra"),
+                               ("stderr", "stderr"), ("process", "process"), ("workers", "workers"),
+                               ("missing", "resources"), ("repeat", "between observations")):
+            with self.subTest(change=change):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.exercise(change=change)
+                self.assertEqual(len(self.attempts), 2 if change == "repeat" else 1)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.exercise(change="killed", correctness=True)
+        self.assertEqual(len(self.attempts), 1)
 
 
 class QualificationTests(unittest.TestCase):

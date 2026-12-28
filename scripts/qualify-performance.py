@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Qualify an already installed candidate against the pinned full corpora.
 
-Corpora are complete, immutable public Git checkouts, used only as data. Downloads
-and installation precede this command and are excluded from measured operation.
+The release command uses complete public Git checkouts. The private generated
+exercise uses isolated data roots. Installation and staging precede measurement.
 Each observation gets a fresh driver and process tree. Correctness uses one
 observation per corpus. Performance qualification measures six and applies the
 timing and memory gates.
@@ -14,13 +14,17 @@ import gzip
 import hashlib
 from itertools import zip_longest
 import json
+import math
 import os
+import platform
+import re
 import runpy
 import shutil
 from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -399,31 +403,59 @@ def result_telemetry(result):
             "resourcePolicy": result.get("resourcePolicy")}
 
 
-def observe(node, cli, corpus, output, configuration=None, package_root=None, package_version=None, *, measure=True):
-    if package_root is not None or package_version is not None:
+GENERATED_NAMES = ("large-document", "linked-tree")
+OUTPUT_LIMIT = 8 * 1024 * 1024
+REPORT_LIMIT = 64 * 1024 * 1024
+
+
+def _read_original(path, limit=OUTPUT_LIMIT):
+    """Bound each reopening of a generated process artifact before decoding."""
+    ensure(path.is_file() and not path.is_symlink() and path.stat().st_size <= limit,
+           f"Missing or oversized observation artifact: {path.name}")
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    ensure(len(data) <= limit, f"Oversized observation artifact: {path.name}")
+    return data
+
+
+def observe(node, cli, corpus, output, configuration=None, package_root=None, package_version=None,
+            workload=None, *, measure=True):
+    if package_root is not None or package_version is not None or workload is not None:
         ensure(package_root and package_version, "Observer admission requires both package root and version.")
     entry, admitted_package = measurement_cli(cli)
     if package_root is not None:
         canonical_root, version = admitted_package
         ensure((str(canonical_root), version) == (package_root, package_version),
                "Observer CLI differs from the admitted package.")
+    if workload is not None:
+        from performance_corpus import CORPUS_POLICY
+        ensure(workload in GENERATED_NAMES and package_root and version.startswith("5.")
+               and configuration == CORPUS_POLICY, "Invalid generated observer admission.")
     return observe_in_owned_scope(
         observe_owned, node, entry, corpus, Path(output), configuration, measure, admitted_package,
+        *((workload,) if workload is not None else ()),
     )
 
 
-def observe_owned(node, cli, corpus, output, configuration, measure, admitted_package):
+def observe_owned(node, cli, corpus, output, configuration, measure, admitted_package, workload=None):
     result_path = output.with_suffix(".stdout.json")
     environment = isolated_environment()
     worker_path = output.with_suffix(".workers.json") if measure else None
     stderr_path = output.with_suffix(".stderr.txt")
+    if workload is None:
+        command = performance_command(node, cli, corpus, configuration, worker_path=worker_path,
+                                      admitted_package=admitted_package)
+    else:
+        command = performance_driver_command(
+            node, cli, corpus, json.dumps({"maxDocumentDiagnostics": None}), admitted_package,
+            git_executable=trusted_host_git(corpus), config=configuration, worker_path=worker_path)
     code, elapsed, resources = observe_process(
-        performance_command(node, cli, corpus, configuration, worker_path=worker_path,
-                            admitted_package=admitted_package),
+        command,
         str(Path(cli).parent), environment, result_path, stderr_path, measure=measure)
-    raw = result_path.read_bytes()
+    read = Path.read_bytes if workload is None else _read_original
+    raw = read(result_path)
     process = {**resources, "exitCode": code,
-               "resultSha256": digest(raw), "stderrSha256": digest(stderr_path.read_bytes())}
+               "resultSha256": digest(raw), "stderrSha256": digest(read(stderr_path))}
     if measure:
         process["elapsedMs"] = elapsed
     output.with_suffix(".process.json").write_text(json.dumps(process, indent=2) + "\n",
@@ -431,11 +463,14 @@ def observe_owned(node, cli, corpus, output, configuration, measure, admitted_pa
     if resources["timedOut"]:
         raise TimeoutError("Corpus operation exceeded observer deadline")
     result = json.loads(raw)
-    report = {**process, **result_telemetry(result),
-              "outcome": outcome(result), "selected": len(result["selection"]["files"]),
-              "diagnostics": result["diagnostics"], "errors": result["errors"]}
+    if workload is None:
+        report = {**process, **result_telemetry(result),
+                  "outcome": outcome(result), "selected": len(result["selection"]["files"]),
+                  "diagnostics": result["diagnostics"], "errors": result["errors"]}
+    else:
+        report = {**process, **_generated_summary(workload, result, len(raw))}
     if worker_path is not None:
-        worker_bytes = worker_path.read_bytes()
+        worker_bytes = read(worker_path)
         report["workerCount"] = json.loads(worker_bytes)["workers"]
         report["workerCountSha256"] = digest(worker_bytes)
     output.with_suffix(".resources.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -444,10 +479,22 @@ def observe_owned(node, cli, corpus, output, configuration, measure, admitted_pa
     # The installed SDK loads its own result.schema.json and checks package
     # identity. Compile/validation overhead is outside the measurement.
     subprocess.run(
-        performance_driver_command(node, cli, "--validate-result", result_path, admitted_package),
+        performance_driver_command(node, cli, "--validate-result", result_path, admitted_package,
+                                   config=configuration if workload else ""),
         env=environment, check=True, timeout=30,
     )
     print(json.dumps(report))
+
+
+def _generated_summary(name, result, size):
+    """Keep the original public result on disk, with small receipts per sample."""
+    return dict(workload=name, resultBytes=size, resultSchemaVersion=result["schemaVersion"],
+                version=result["package"]["version"], engine=result["engine"],
+                effectiveConfigurationSha256=result["effectiveConfigurationSha256"],
+                operationStatus=result["operationStatus"], qualityStatus=result["qualityStatus"],
+                selected=len(result["selection"]["files"]), diagnosticCount=len(result["diagnostics"]),
+                diagnosticsByRule=dict(Counter(row["rule"] for row in result["diagnostics"])),
+                errors=result["errors"])
 
 
 def outcome(result):
@@ -548,6 +595,149 @@ def verify_corpus_sequence(name, label, expected, observed):
             raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
 
 
+def _fresh_observer(command, prefix):
+    """Reap one isolated observer, retaining driver output even on interruption."""
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=sys.platform == "linux")
+    stdout, stderr = b"", b""
+    try:
+        stdout, stderr = child.communicate(timeout=150)
+    except BaseException:
+        if sys.platform == "linux" and child.poll() is None:
+            stop_linux_scope(child.pid)
+        elif child.poll() is None:
+            child.kill()
+        stdout, stderr = child.communicate(timeout=10)
+        raise
+    finally:
+        if sys.platform == "linux":
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        prefix.with_suffix(".driver.stdout.txt").write_bytes(stdout)
+        prefix.with_suffix(".driver.stderr.txt").write_bytes(stderr)
+    ensure(child.returncode == 0,
+           f"{prefix.name} observer exited with status {child.returncode}. {stderr[-4096:].decode(errors='replace')}")
+    return json.loads(stdout)
+
+
+def _verify_process(process, measure):
+    """Admit only the platform observer's complete measured or untimed record."""
+    fields = {"activeDescendants", "timedOut", "exitCode", "resultSha256", "stderrSha256"}
+    ensure(process.get("timedOut") is False, "Generated check timed out.")
+    ensure(type(process.get("activeDescendants")) is int and process["activeDescendants"] == 0,
+           "Generated check left active descendants.")
+    if measure:
+        fields.update({"elapsedMs", "peakTreeBytes", "memoryMetric", "cpuIncludesUnreapedDescendants",
+                       "userCpuMsIncludingDriver", "kernelCpuMsIncludingDriver"})
+        windows = sys.platform == "win32"
+        counts = ("processesIncludingDriver",) if windows else ("sampledProcessesIncludingDriver", "memorySamples")
+        fields.update(counts)
+        ensure(process.get("memoryMetric") == MEMORY_METRICS[sys.platform]
+               and process.get("cpuIncludesUnreapedDescendants") is windows, "Incorrect platform observation.")
+        for key in (*counts, "peakTreeBytes"):
+            ensure(type(process.get(key)) is int and process[key] > 0, f"Invalid {key}.")
+        for key in ("elapsedMs", "userCpuMsIncludingDriver", "kernelCpuMsIncludingDriver"):
+            value = process.get(key)
+            ensure(type(value) in (float, int) and math.isfinite(value) and value >= 0, f"Invalid {key}.")
+        ensure(0 < process["elapsedMs"] <= 30000, "Generated observation outside 30000 ms gate.")
+        ensure(process["peakTreeBytes"] <= 536870912, "Generated observation exceeds 536870912 bytes.")
+    ensure(process.keys() == fields, "Incomplete or unexpected process evidence.")
+
+
+def _read_generated_sample(case, prefix, observation, engine, node_version, measure):
+    """Reconcile the observer and process receipts with the actual validated SDK bytes."""
+    from performance_workloads import canonical
+
+    raw = _read_original(prefix.with_suffix(".stdout.json"))
+    result = json.loads(raw)
+    ensure(result["engine"] == engine, "Generated result engine differs from the admitted package.")
+    ensure("v" + result["runtime"]["node"] == node_version, "Generated result Node version differs.")
+    semantic = case.verify_result(result, engine["version"])
+    process = json.loads(_read_original(prefix.with_suffix(".process.json")))
+    _verify_process(process, measure)
+    ensure(process["resultSha256"] == digest(raw) and type(process["exitCode"]) is int
+           and process["exitCode"] == result["exitCode"], "Generated process receipt differs from result.")
+    ensure(process["stderrSha256"] == digest(_read_original(prefix.with_suffix(".stderr.txt"))),
+           "Generated stderr differs from process receipt.")
+    expected = {**process, **_generated_summary(case.name, result, len(raw))}
+    if measure:
+        workers = _read_original(prefix.with_suffix(".workers.json"))
+        count = json.loads(workers).get("workers")
+        ensure(type(count) is int and count > 0 and workers == canonical({"workers": count}) + b"\n",
+               "Invalid generated workers receipt.")
+        expected.update(workerCount=count, workerCountSha256=digest(workers))
+    resources = json.loads(_read_original(prefix.with_suffix(".resources.json")))
+    ensure(canonical(expected) == canonical(resources) == canonical(observation),
+           "Generated resources or observer receipt differs from process evidence.")
+    return {**expected, "semanticResultSha256": semantic}
+
+
+def _qualify_generated(node, package_root, output, *, engine, source, correctness_only=False):
+    """Exercise an independently admitted root installation without selecting release evidence."""
+    from performance_corpus import CORPUS_POLICY
+    from performance_workloads import canonical, prepare_workload
+
+    package_root = Path(package_root).resolve(strict=True)
+    cli, (owner, version) = measurement_cli(package_root / "src/cli.js")
+    ensure(package_root.parts[-3:] == ("node_modules", "@hadden-industries", "markdown-quality")
+           and str(package_root) == str(owner) and version.startswith("5.")
+           and engine == dict(backend="first-party", target="node", version=version,
+                              sourceSha256=engine["sourceSha256"])
+           and re.fullmatch("[a-f0-9]{64}", engine["sourceSha256"]), "Invalid admitted generated package engine.")
+    ensure(source["clean"] is True and re.fullmatch("[a-f0-9]{64}", source["lockSha256"])
+           and all(re.fullmatch("[a-f0-9]{40}", source[key]) for key in ("head", "tree")),
+           "Invalid admitted generated source.")
+    repository = Path(__file__).resolve().parents[1]
+    minimum = tuple(map(int, (repository / ".python-version").read_text().strip().split(".")))
+    ensure(sys.version_info >= minimum and sys.version_info.releaselevel == "final", "Unsupported Python version.")
+    node = str(Path(node).resolve(strict=True))
+    node_version = subprocess.check_output([node, "--version"], env=isolated_environment(), timeout=30).decode().strip()
+    matrix = json.loads((repository / "assets/node-support.json").read_bytes())
+    ensure(node_version == "v" + matrix["reference"] and sys.platform in MEMORY_METRICS
+           and platform.machine().lower() in ("amd64", "x86_64"), "Unsupported generated observation host.")
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    report = dict(schemaVersion=2, mode="correctness" if correctness_only else "measured",
+                  platform=sys.platform, node=node_version, python=platform.python_version(),
+                  layout="root", package=dict(name="@hadden-industries/markdown-quality", version=version),
+                  engine=engine, source=source, corpora={})
+    observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
+    for name in GENERATED_NAMES:
+        # A fresh private directory outside the output prevents a staged tree
+        # from entering an uploaded original, including on an aborted series.
+        with tempfile.TemporaryDirectory(prefix="mq-workload-") as directory:
+            timings = {}
+            case = prepare_workload(name, Path(directory) / name, timings=timings)
+            samples = []
+            for index in range(1, count + 1):
+                prefix = output / f"{name}-{index}"
+                command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
+                           str(case.root), str(prefix), CORPUS_POLICY, str(owner), version, name]
+                try:
+                    observation = _fresh_observer(command, prefix)
+                finally:
+                    started = time.perf_counter()
+                    case.verify_staging()
+                    timings["verificationMs"].append((time.perf_counter() - started) * 1000)
+                sample = _read_generated_sample(case, prefix, observation, engine, node_version, not correctness_only)
+                ensure(not samples or samples[0]["resultSha256"] == sample["resultSha256"],
+                       f"{name} results differ between observations.")
+                samples.append(sample)
+            corpus = dict(manifest=case.manifest, definition=case.definition, observations=samples,
+                          completeResultVerified=True, **timings)
+            if not correctness_only:
+                corpus.update(observedP95Ms=max(item["elapsedMs"] for item in samples),
+                              peakTreeBytes=max(item["peakTreeBytes"] for item in samples))
+            report["corpora"][name] = corpus
+    data = canonical(report) + b"\n"
+    ensure(len(data) <= REPORT_LIMIT, "Generated original exceeds the evidence reader limit.")
+    with (output / "qualification.json").open("xb") as stream:
+        stream.write(data)
+    return report
+
+
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
     cli, (package_root, version) = measurement_cli(cli)
     git_sources = git_sources or {}
@@ -588,24 +778,7 @@ def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_o
         for index in range(1, count + 1):
             command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
                        str(staged), str(output / f"{name}-{index}"), policy_path, str(package_root), version]
-            child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     start_new_session=sys.platform == "linux")
-            try:
-                stdout, stderr = child.communicate(timeout=150)
-            finally:
-                if sys.platform == "linux":
-                    # Dispose only this dedicated observer group, including interrupted descendants.
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                elif child.poll() is None:
-                    child.kill()
-            (output / f"{name}-{index}.driver.stdout.txt").write_bytes(stdout)
-            (output / f"{name}-{index}.driver.stderr.txt").write_bytes(stderr)
-            ensure(child.returncode == 0,
-                   f"{name} observer exited with status {child.returncode}. {stderr[-4096:].decode(errors='replace')}")
-            observation = json.loads(stdout)
+            observation = _fresh_observer(command, output / f"{name}-{index}")
             # Reject a policy mismatch before any further observations.
             ensure(observation["version"] == version, f"{name} observed package version differs from the candidate.")
             result_bytes = (output / f"{name}-{index}.stdout.json").read_bytes()

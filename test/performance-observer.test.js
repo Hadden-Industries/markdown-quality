@@ -303,6 +303,119 @@ test("paired driver selects the admitted SDK and rejects a different direct sour
   assert.match(linked.stderr, /Resolved CLI does not belong/u);
 });
 
+test("generated check keeps the ordinary refusal separate from the canonical override", (t) => {
+  const config = ".markdown-quality-trusted-inputs/policy.json";
+  const root = consumer(t, {
+    "docs/a.md": ("x".repeat(121) + "\n\n").repeat(1001).trimEnd() + "\n",
+    [config]: JSON.stringify({
+      schemaVersion: 4,
+      preset: "authored-gfm@2",
+      include: ["docs/**/*.md"],
+    }),
+  });
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const ordinary = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL("../scripts/performance-check.mjs", import.meta.url),
+      ),
+      cli,
+      root,
+      "{}",
+      "git",
+      config,
+    ],
+    { encoding: "utf8", timeout: 30000, windowsHide: true },
+  );
+  assert.equal(ordinary.status, 2, ordinary.stderr);
+  const refusal = JSON.parse(ordinary.stdout);
+  assert.equal(refusal.errors[0].code, "DIAGNOSTIC_LIMIT");
+  assert.equal(
+    refusal.configuration.analyzerLimits.maxDocumentDiagnostics,
+    1000,
+  );
+  const prefix = join(consumer(t), "check");
+  const owner = fileURLToPath(new URL("../package.json", import.meta.url));
+  const observed = spawnSync(
+    "python",
+    [
+      "-B",
+      fileURLToPath(
+        new URL("../scripts/qualify-performance.py", import.meta.url),
+      ),
+      "--observe-correctness",
+      process.execPath,
+      cli,
+      root,
+      prefix,
+      config,
+      join(owner, ".."),
+      JSON.parse(readFileSync(owner)).version,
+      "large-document",
+    ],
+    {
+      encoding: "utf8",
+      timeout: 30000,
+      windowsHide: true,
+      detached: process.platform === "linux",
+    },
+  );
+  assert.equal(observed.status, 0, observed.stderr);
+  const result = JSON.parse(readFileSync(prefix + ".stdout.json"));
+  assert.equal(result.diagnostics.length, 1001);
+  assert.deepEqual(result.errors, []);
+  assert.equal(
+    result.configuration.analyzerLimits.maxDocumentDiagnostics,
+    null,
+  );
+  assert.equal(result.configuration.analyzerLimits.maxTotalDiagnostics, 10000);
+  const report = JSON.parse(observed.stdout);
+  assert.equal(report.diagnosticCount, 1001);
+  assert.equal(report.activeDescendants, 0);
+  assert.ok(!Object.hasOwn(report, "elapsedMs"));
+  assert.ok(!Object.hasOwn(report, "peakTreeBytes"));
+  for (const [modify, reason] of [
+    [
+      (copy) => {
+        copy.resourcePolicy.executionLimits.maxOutputBytes = null;
+      },
+      /resource policy/u,
+    ],
+    [
+      (copy) => {
+        copy.policy.markdownRules["markdown/no-empty-links"] = "warn";
+      },
+      /effective configuration/u,
+    ],
+  ]) {
+    const copy = structuredClone(result);
+    modify(copy);
+    const changed = prefix + ".changed.json";
+    writeFileSync(changed, JSON.stringify(copy));
+    const validation = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../scripts/performance-check.mjs", import.meta.url),
+        ),
+        cli,
+        "--validate-result",
+        changed,
+        "",
+        config,
+        "first-party",
+        "",
+        join(owner, ".."),
+        result.package.version,
+      ],
+      { encoding: "utf8", timeout: 30000, windowsHide: true },
+    );
+    assert.equal(validation.status, 1, validation.stderr);
+    assert.match(validation.stderr, reason);
+  }
+});
+
 test("maintainer observer measures owned processes and retains genuine findings without modifying inputs", (t) => {
   const root = consumer(t, {
     "a.md": ("x".repeat(121) + "\n\n").repeat(1001).trimEnd() + "\n",

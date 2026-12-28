@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import {
   performanceEntry,
   performancePackage,
@@ -64,7 +65,43 @@ let workers = 0;
 if (workerPath) process.on("worker", () => workers++);
 const installed = await performanceSdk(entry, owner);
 if (root === "--validate-result") {
-  installed.validateQualityResult(JSON.parse(readFileSync(limits, "utf8")));
+  const result = JSON.parse(readFileSync(limits, "utf8"));
+  installed.validateQualityResult(result);
+  if (config && backend === "first-party" && owner.version.startsWith("5.")) {
+    // Generated checks have one invocation override and no execution profile.
+    // Resolve the trusted defaults outside the measured package process.
+    const { reportedResourcePolicy, resolveResourcePolicy } =
+      await import("../src/resource-controls.js");
+    const { effectivePolicy } = await import("../src/preset.js");
+    if (
+      !isDeepStrictEqual(result.policy, effectivePolicy(result.configuration))
+    )
+      throw new Error(
+        "Generated policy differs from the effective configuration.",
+      );
+    const resources = resolveResourcePolicy([
+      {
+        origin: "invocation",
+        analyzerLimits: { maxDocumentDiagnostics: null },
+      },
+    ]);
+    const expected = reportedResourcePolicy({
+      ...resources,
+      executionProfile: {
+        kind: "absent",
+        path: ".markdown-quality-execution.json",
+        bytesSha256: null,
+      },
+    });
+    if (
+      !isDeepStrictEqual(result.resourcePolicy, expected) ||
+      !isDeepStrictEqual(
+        result.configuration.analyzerLimits,
+        resources.analyzerLimits,
+      )
+    )
+      throw new Error("Generated resource policy differs from the invocation.");
+  }
 } else {
   if (!Object.hasOwn(backendLimits, backend))
     throw new Error("Unrecognized corpus formatter backend.");

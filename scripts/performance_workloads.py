@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import time
 
 from performance_corpus import CORPUS_POLICY, generated_manifest, verify_corpus_staging
 
@@ -218,8 +219,26 @@ class Workload:
         return self.verify_answer(result)
 
 
-def prepare_workload(name, root):
+def _check_construction(params):
+    """Bound expansion before allocating lists or rendering any documents."""
+    if any(type(n) is not int or n < (0 if key == "siblings" else 1)
+           for key, n in params.items()):
+        raise ValueError("Invalid workload construction parameters.")
+    pages, charts, siblings = params["pages"], params["charts"], params["siblings"]
+    first, rest = params["firstParagraphs"], params["paragraphs"]
+    # Conservative UTF-8 upper bounds for the fixed-width recipe above.
+    fixed = 512 + 96 * params["rows"]
+    paragraphs = first + max(0, pages - 2) * rest
+    if (pages < 2 or pages > 10000 or charts > 10000 or pages + charts + 2 * siblings + 16 > 100000
+            or fixed + max(first, rest) * 512 > 2097152
+            or fixed * pages + paragraphs * 512 > 33554432
+            or paragraphs + 2 * (pages - 1) + (pages - 1) // 2 > 10000):
+        raise ValueError("Workload construction exceeds the analyzer envelope.")
+
+
+def prepare_workload(name, root, *, timings=None):
     """Create one exclusive data root and check it before any child may run."""
+    started = time.perf_counter()
     definitions = json.loads(DEFINITIONS.read_bytes())
     if set(definitions) != {"large-document", "linked-tree"}:
         raise ValueError("Expected the two repository-owned workloads.")
@@ -228,6 +247,7 @@ def prepare_workload(name, root):
     invocation = dict(mode="check", config=CORPUS_POLICY, analyzerLimits={"maxDocumentDiagnostics": None})
     _compare("invocation", invocation, definition["invocation"])
     params = definition["construction"]
+    _check_construction(params)
     expected = _expected(params)
     policy_bytes = canonical(definition["policy"]) + b"\n"
     manifest = generated_manifest(root, name, definition["revision"], sha256(canonical(definition)),
@@ -235,5 +255,9 @@ def prepare_workload(name, root):
     for key, value in _pins(manifest, policy_bytes, invocation, expected).items():
         _compare(key, definition[key], value)
     workload = Workload(name, root, definition, manifest, policy_bytes, expected)
+    constructed = time.perf_counter()
     workload.verify_staging()
+    if timings is not None:
+        timings.update(constructionMs=(constructed - started) * 1000,
+                       verificationMs=[(time.perf_counter() - constructed) * 1000])
     return workload

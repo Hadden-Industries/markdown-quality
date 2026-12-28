@@ -16,6 +16,20 @@ import performance_workloads as workloads
 
 
 class SnapshotAdmissionTests(unittest.TestCase):
+    def test_refuse_oversized_construction_before_expanding_answers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for key, value in (("firstParagraphs", 10001), ("siblings", 100001),
+                               ("rows", 100000), ("pages", 10001), ("literalStride", 0)):
+                definitions = json.loads(workloads.DEFINITIONS.read_bytes())
+                definitions["large-document"]["construction"][key] = value
+                fixture = root / "definitions.json"
+                fixture.write_text(json.dumps(definitions))
+                with (self.subTest(key=key), patch.object(workloads, "DEFINITIONS", fixture),
+                      patch.object(workloads, "_expected", side_effect=AssertionError("allocated")),
+                      self.assertRaisesRegex(ValueError, "construction")):
+                    workloads.prepare_workload("large-document", root / "data")
+
     def test_exact_blob_is_required(self):
         original = b"Alpha.\n"
         blob = hashlib.sha1(b"blob 7\0" + original).hexdigest()
