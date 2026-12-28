@@ -632,7 +632,7 @@ Execution ceilings, as profile keys or SDK execution options:
 | `executionTimeoutMs`         |    180,000 | Milliseconds per request-runner child                                           |
 | `maxOutputBytes`             |  8,388,608 | Bytes per child stdout or stderr stream and per report                          |
 | `maxRequestBytes`            |  8,388,608 | UTF-8 bytes of a serialized request, including CLI stdin requests               |
-| `maxNodeOldGenerationMiB`    |        256 | Request-runner child old generation in MiB                                      |
+| `maxNodeOldGenerationMiB`    |        256 | Request-runner checker V8 old generation in MiB                                 |
 | `maxProfileBytes`            |     65,536 | Execution profile bytes, admitted before the profile is read                    |
 | `maxRuntimeDeclarationBytes` |     65,536 | Bytes of each runtime declaration file                                          |
 | `gitTimeoutMs`               |     10,000 | Milliseconds per Git inventory or identity subprocess                           |
@@ -652,6 +652,15 @@ Execution ceilings, as profile keys or SDK execution options:
 | `maxObservedMemoryBytes`     |   Declared | Observer rejection threshold for its declared platform memory metric            |
 | `maxStagedDataBytes`         |   Declared | Bytes of candidate and trusted data admitted for staging                        |
 | `maxStagedEntries`           |   Declared | Files and directories enumerated for staging admission                          |
+
+The request runner limits the checker and each document worker independently.
+The checker reads and parses the request, runs the operation and serializes the result.
+Its supervising process relays streams and uses the runtime's default heap.
+Setting either heap ceiling to `null` leaves that isolate at the runtime default.
+Neither ceiling bounds total process memory.
+In-process SDK operations and physical CLI writes use the caller's Node process.
+The host flag `--max-old-space-size` overrides the document worker setting there.
+Leave that flag unset when you need an independent document worker ceiling.
 
 Trusted qualification declares `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStagedDataBytes` and `maxStagedEntries` (a positive integer or null); ordinary operations have no package default for them.
 Quality policy, NFC enforcement, containment, freshness and guarded replacement are not resource ceilings and stay enforced in every mode.

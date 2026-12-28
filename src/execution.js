@@ -224,12 +224,9 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     const child = spawn(
       process.execPath,
       [
-        // Null omits the package flag and delegates to the runtime's own limit.
-        ...(limits.maxNodeOldGenerationMiB === null
-          ? []
-          : ["--max-old-space-size=" + limits.maxNodeOldGenerationMiB]),
         fileURLToPath(new URL("./execution-worker.js", import.meta.url)),
         String(limits.maxRequestBytes),
+        String(limits.maxNodeOldGenerationMiB),
       ],
       {
         env: executionEnvironment(),

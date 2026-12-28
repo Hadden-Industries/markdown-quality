@@ -19,9 +19,119 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as api from "../src/quality.js";
 import { consumer, moduleMockExportOption } from "./helpers.js";
+
+test("checker and document heaps follow independent CLI ceilings", (t) => {
+  const root = consumer(t, {
+    "a.md": "Alpha.\n",
+    "trace.mjs": `
+      import childProcess from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      import { basename } from "node:path";
+      import { getHeapStatistics } from "node:v8";
+      import { isMainThread, threadId } from "node:worker_threads";
+      if (isMainThread) {
+        const { spawn } = childProcess;
+        childProcess.spawn = function(file, args, options) {
+          if (args.some(arg => arg.endsWith("execution-worker.js")))
+            args = ["--import", import.meta.url, ...args];
+          return spawn.call(this, file, args, options);
+        };
+        syncBuiltinESMExports();
+      } else {
+        appendFileSync(new URL("./heaps", import.meta.url),
+          JSON.stringify({ program: basename(process.argv[1]), threadId,
+            heap: getHeapStatistics().heap_size_limit }) + "\\n");
+      }
+    `,
+  });
+  // Total V8 heap includes runtime-dependent young space. Calibrate on this
+  // executable without trusting Worker.resourceLimits to describe actual usage.
+  function heap(limit) {
+    const reference = spawnSync(
+      process.execPath,
+      [
+        ...(limit === null ? [] : ["--max-old-space-size=" + limit]),
+        "-p",
+        'require("node:v8").getHeapStatistics().heap_size_limit',
+      ],
+      {
+        env: { ...process.env, NODE_OPTIONS: "" },
+        timeout: fixtureCommandTimeoutMs,
+      },
+    );
+    assert.equal(reference.status, 0, String(reference.stderr));
+    return Number(reference.stdout);
+  }
+  const trace = new URL(
+    "../scripts/paired-cli-worker-trace.mjs",
+    import.meta.url,
+  );
+  trace.searchParams.set(
+    "target",
+    fileURLToPath(new URL("../src/execution-worker.js", import.meta.url)),
+  );
+  trace.searchParams.set(
+    "executable",
+    fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+  );
+  trace.searchParams.set("trace", join(root, "workers"));
+  for (const [checker, document] of [
+    [256, 32],
+    [128, null],
+    [null, 64],
+  ]) {
+    writeFileSync(join(root, "heaps"), "");
+    writeFileSync(join(root, "workers"), "");
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(join(root, "trace.mjs")).href,
+        "--import",
+        trace.href,
+        "src/cli.js",
+        "check",
+        "--root",
+        root,
+        "--ndjson",
+        "--max-node-old-generation-mib",
+        String(checker),
+        "--max-worker-old-generation-mib",
+        String(document),
+        "a.md",
+      ],
+      { timeout: fixtureCommandTimeoutMs },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    readEvents(child);
+    const observations = (file) =>
+      readFileSync(join(root, file), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    const heaps = observations("heaps");
+    assert.deepEqual(
+      heaps.map(({ program, heap }) => [program, heap]),
+      [
+        ["execution-worker.js", heap(checker)],
+        ["document-worker.js", heap(document)],
+      ],
+    );
+    assert.deepEqual(
+      observations("workers")
+        .filter(({ threadId }) => threadId !== undefined)
+        .map(({ kind, threadId }) => [kind, threadId]),
+      [
+        ["worker-start", heaps[1].threadId],
+        ["worker-finish", heaps[1].threadId],
+      ],
+    );
+  }
+});
 
 test(
   "Windows timeout survives a failed taskkill only for a vanished PID",
@@ -229,7 +339,7 @@ test("malformed provided logical documents cannot fall through to checkout forma
   for (const document of [null, false, 0, ""]) {
     const worker = spawnSync(
       process.execPath,
-      ["src/execution-worker.js", "8388608"],
+      ["src/execution-worker.js", "8388608", "256"],
       {
         input: JSON.stringify({ root, mode: "format", document }),
         encoding: "utf8",

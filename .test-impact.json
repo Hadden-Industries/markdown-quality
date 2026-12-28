@@ -110,6 +110,14 @@
       "fixture": "test/affected-tests.test.js real spawned CLI seeded failure"
     },
     {
+      "id": "paired-cli-worker-trace-execution",
+      "dependency": "scripts/paired-cli-worker-trace.mjs",
+      "consumer": "test/execution.test.js",
+      "kind": "spawn",
+      "evidence": "The CLI heap check loads the paired worker trace with --import",
+      "fixture": "test/execution.test.js independent CLI ceilings and document thread identities"
+    },
+    {
       "id": "qualify-git-cli-execution",
       "dependency": "src/qualify-git-cli.js",
       "consumer": "test/execution.test.js",
