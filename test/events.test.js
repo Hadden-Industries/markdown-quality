@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureGit } from "./fixture-git.js";
 import { eventState } from "../src/event-state.js";
-import { canonicalJson } from "../src/contracts.js";
+import { rejectEvidence } from "./event-evidence.js";
 import {
   validateMarkdownEvent,
   validateMarkdownStream,
@@ -161,6 +161,10 @@ test("a write commits ordered originals, candidates, and only confirmed effects"
     ),
   );
   assert.equal(last.writtenPathCount, "4");
+  rejectEvidence(records, 0, (stream) => {
+    stream[0].limits.find((item) => item.name === "maximumWritePaths").value =
+      "3";
+  });
   for (const mutate of [
     (r) => r.splice(-2, 1),
     (r) => (r.at(-2).path = "invented.md"),
@@ -693,6 +697,193 @@ test("compact failures keep operation scope and operational status consistent", 
   }
 });
 
+test("completed analysis binds distinct input, dependency, diagnostic and delivery budgets", (t) => {
+  const files = {
+    "a.md": "_a_\n\n[First](c.md#missing)\n",
+    "b.md": "_b_\n\n[Second](d.md#missing)\n",
+    "c.md": "# First\n",
+    "d.md": "# Second\n",
+  };
+  const root = consumer(t, files);
+  const records = receive(
+    root,
+    ["check", "a.md", "b.md", "--max-document-diagnostics", "1"],
+    1,
+  );
+  const final = records.at(-1);
+  assert.equal(final.findingCount, "4");
+  assert.equal(final.dependencyCount, "2");
+  const sizes = Object.values(files).map((text) => Buffer.byteLength(text));
+  const dependencyFailure = receive(
+    root,
+    [
+      "check",
+      "a.md",
+      "--max-total-source-bytes",
+      String(sizes[0] + sizes[2] - 1),
+    ],
+    2,
+  );
+  assert.equal(dependencyFailure.at(-1).code, "BATCH_LIMIT");
+  assert.equal(dependencyFailure.at(-1).dependencyCount, "1");
+  const failed = receive(
+    root,
+    [
+      "check",
+      "a.md",
+      "b.md",
+      "--max-total-source-bytes",
+      String(sizes[0] + sizes[1] - 1),
+    ],
+    2,
+  );
+  assert.equal(failed.at(-1).code, "BATCH_LIMIT");
+  assert.ok(
+    failed.some((e) => e.type === "source" && e.path === "b.md" && e.sha256),
+  );
+  for (const [name, value] of Object.entries({
+    maxSourceBytes: Math.max(...sizes) - 1,
+    maxTotalSourceBytes: sizes.reduce((n, size) => n + size) - 1,
+    maxReadDependencyDocuments: 1,
+    maxPathsPerSelectionStage: 1,
+    maxDiagnostics: 3,
+    maxDiagnosticJsonBytes: 1,
+    maxToolOutputBytes: 1,
+  }))
+    rejectEvidence(records, 1, (stream) => {
+      stream[0].limits.find((item) => item.name === name).value = String(value);
+    });
+});
+
+test("fragment identities match raw and encoded spellings of a changed anchor", (t) => {
+  const root = consumer(t, {
+    "a.md": "# Cafe\u0301\n",
+    "b.md": "[One](a.md#cafe\u0301)\n\n[Two](a.md#cafe%CC%81)\n",
+  });
+  const records = receive(
+    root,
+    [
+      "normalize",
+      "--dry-run",
+      "--update-links",
+      "--transform-controls",
+      '{"maximumNormalizationChanges":3}',
+      "a.md",
+      "b.md",
+    ],
+    0,
+  );
+  const fragments = records.filter((e) => e.kind === "local-fragment");
+  assert.deepEqual(
+    fragments.map((e) => e.afterSha256),
+    [sha("café"), sha("caf%C3%A9")],
+  );
+  for (const fragment of fragments)
+    rejectEvidence(records, 0, (stream) => {
+      stream[records.indexOf(fragment)].afterSha256 = sha("other");
+    });
+  rejectEvidence(records, 0, (stream) => {
+    stream[0].limits.find(
+      (item) => item.name === "maximumNormalizationChanges",
+    ).value = "2";
+  });
+});
+
+for (const status of [0, 2])
+  test(
+    "tracked decisions require corresponding selection evidence at exit " +
+      status,
+    (t) => {
+      const root = consumer(
+        t,
+        {
+          "a.md": status ? Buffer.of(255) : "Fine.\n",
+          "b.md": "Excluded.\n",
+        },
+        { exclude: ["b.md"] },
+      );
+      fixtureGit(root, "init", "-q");
+      fixtureGit(root, "add", "--", "a.md", "b.md");
+      const records = receive(root, ["check", "--all"], status);
+      const omitted = records.findIndex((e) => e.type === "omission");
+      assert.equal(records[omitted].path, "b.md");
+      rejectEvidence(records, status, (stream) => {
+        stream.splice(omitted, 1);
+        stream.at(-1).omittedPathCount = "0";
+      });
+      for (const patch of [
+        { reason: "not-included" },
+        { pattern: "other" },
+        { matchedPath: "other.md" },
+      ])
+        rejectEvidence(records, status, (stream) =>
+          Object.assign(stream[omitted], patch),
+        );
+      rejectEvidence(records, status, (stream) => {
+        stream.find(
+          (e) => e.type === "reconciliation" && e.decision === "selected",
+        ).path = "missing.md";
+      });
+    },
+  );
+
+// JSON Quality v2.0.0 tests/selected-rewrite.test.js counts eligible
+// targets even if unchanged, and keeps their census on capacity failure.
+test("transform limits bind every target and exclude repository peers", (t) => {
+  const root = consumer(
+    t,
+    {
+      "a.md": "_a_\n",
+      "b.md": "Yes.\n",
+      "peer.md": "Longer peer.\n",
+      "ignored.md": "Excluded.\n",
+    },
+    { exclude: ["ignored.md"] },
+  );
+  fixtureGit(root, "init", "-q");
+  const args = [
+    "format",
+    "--write",
+    "--preflight=repository",
+    "a.md",
+    "b.md",
+    "--transform-controls",
+  ];
+  const bounds = {
+    maximumWritePaths: 2,
+    maximumSourceBytes: 5,
+    maximumOutputBytes: 5,
+  };
+  for (const name of Object.keys(bounds)) {
+    const refused = receive(
+      root,
+      [...args, JSON.stringify({ ...bounds, [name]: bounds[name] - 1 })],
+      2,
+    );
+    assert.equal(refused.at(-1).code, "TRANSFORM_LIMIT");
+    assert.equal(refused.at(-1).selectedPathCount, "2");
+  }
+  const records = receive(root, [...args, JSON.stringify(bounds)], 0);
+  assert.equal(records.at(-1).changedPathCount, "1");
+  assert.equal(records.at(-1).skippedPathCount, "1");
+  for (const name of Object.keys(bounds))
+    rejectEvidence(records, 0, (stream) => {
+      stream[0].limits.find((item) => item.name === name).value = String(
+        bounds[name] - 1,
+      );
+    });
+  receive(
+    root,
+    [
+      ...args,
+      JSON.stringify(
+        Object.fromEntries(Object.keys(bounds).map((name) => [name, null])),
+      ),
+    ],
+    0,
+  );
+});
+
 test("anchor changes without consent allow refusal but never write preflight", (t) => {
   const root = consumer(t, { "a.md": "# Cafe\u0301\n" });
   const stream = receive(root, ["normalize", "--write", "a.md"], 1);
@@ -725,35 +916,8 @@ for (const updateLinks of [false, true])
         (e) => e.type === "normalization-preview-change",
       );
       edit.kind = "local-fragment";
-      validateMarkdownEvent(edit);
-      // Recommit the relabelled edit so stale hashes cannot explain rejection.
-      const fields = [
-        edit.path,
-        edit.sourceSha256,
-        edit.sourceByteLength,
-        edit.kind,
-        edit.sourceByteStart,
-        edit.sourceByteEndExclusive,
-        edit.beforeByteLength,
-        edit.beforeSha256,
-        edit.afterByteLength,
-        edit.afterSha256,
-      ];
-      const changes = sha(
-        fields.map((value) => Buffer.byteLength(value) + ":" + value).join(""),
-      );
+      rejectEvidence(stream, 0);
       const preflight = stream.find((e) => e.type === "write-preflight");
-      const final = stream.at(-1);
-      preflight.changesSha256 = final.changesSha256 = changes;
-      delete final.eventsSha256;
-      final.eventsSha256 = sha(
-        stream.map((e) => canonicalJson(e) + "\n").join(""),
-      );
-      assert.throws(
-        () =>
-          validateMarkdownStream(encode(stream), { status: 0, complete: true }),
-        { code: "INVALID_EVENT" },
-      );
       const producer = eventState(stream[0]);
       const invalid = updateLinks ? preflight : edit;
       for (const event of stream.slice(1, stream.indexOf(invalid)))

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { canonicalJson, residualAllowed } from "./contracts.js";
+import { canonicalJson, digest, residualAllowed } from "./contracts.js";
 import { isCanonicalRelativePath } from "./canonical-path.js";
 import { failureFacts } from "./event-contract.js";
 
@@ -112,24 +112,40 @@ export function eventState(open) {
     open.type === (full ? "execution" : "selection") &&
       completeRepositoryCheck === (operation === "check" && full),
   );
+  const limits = new Map(open.limits.map(({ name, value }) => [name, value]));
+  function within(name, count) {
+    const limit = limits.get(name);
+    requireEvent(limit === null || BigInt(count) <= BigInt(limit));
+  }
+  // operation.js admits input (including dependencies) and output batches
+  // separately. An input read that failed admission can still have a digest.
+  let inputBytes = 0n,
+    outputBytes = 0n,
+    diagnosticBytes = 2n;
+  const documentFindings = new Map();
+  function documentBytes(bytes) {
+    within("maxSourceBytes", bytes);
+    return BigInt(bytes);
+  }
   const sources = new Map(),
-    omitted = new Set(),
+    omitted = new Map(),
     decisions = new Map(),
     dependencies = new Set(),
     candidates = new Map(),
     changed = new Map(),
-    edits = new Map();
+    edits = new Map(),
+    fragments = new Set();
   const checked = hash(),
     selected = hash(),
     sequence = hash(),
     events = hash();
   let assessed = 0,
+    targetRead = false,
     skipped = 0,
     findings = 0,
     changes = 0,
     written = 0,
     anchors = 0,
-    fragmentEdit = false,
     refusals = 0,
     profileSeen = false,
     blocked = false,
@@ -158,12 +174,33 @@ export function eventState(open) {
       changesSha256: sequence.copy().digest("hex"),
     };
   }
+  // Like JSON Quality v2.0.0 command-result.js checkSkips, reconcile the
+  // known census even when a later operation fails. Untracked paths need
+  // no Git decision and repository omissions need not be named targets.
+  function reconcile(failed) {
+    // On failure, dependencies include the read that crossed the batch limit.
+    if (!failed) within("maxTotalSourceBytes", inputBytes);
+    within("maxTotalSourceBytes", outputBytes);
+    for (const [path, decision] of decisions)
+      requireEvent((decision === "selected") === sources.has(path));
+    // Admission counts unchanged targets too. An over-limit selection can
+    // still be reported on failure before any target has been read.
+    if (repair && (!failed || targetRead))
+      within("maximumWritePaths", sources.size - skipped);
+    // Tracked inventory and selected files are independent selection stages.
+    // Only explicit requests charge omissions to the named input count.
+    within("maxPathsPerSelectionStage", decisions.size);
+    within(
+      "maxPathsPerSelectionStage",
+      sources.size + (full ? 0 : omitted.size),
+    );
+  }
   function ready() {
     requireEvent(
       assessed === sources.size && candidates.size === sources.size - skipped,
     );
     if (operation === "normalize") {
-      requireEvent(!fragmentEdit || anchors > 0);
+      requireEvent(!fragments.size);
       requireEvent(edits.size === changed.size);
       for (const [path, { size }] of edits)
         requireEvent(String(size) === changed.get(path)?.candidateByteLength);
@@ -186,12 +223,21 @@ export function eventState(open) {
     switch (type) {
       case "omission":
         requireEvent(!stdin && !profile && !omitted.has(path));
-        omitted.add(path);
+        omitted.set(path, event);
         break;
-      case "reconciliation":
+      case "reconciliation": {
         requireEvent(full && !profile && !decisions.has(path));
+        if (event.decision !== "selected") {
+          const omission = omitted.get(path);
+          requireEvent(
+            omission?.reason === event.decision &&
+              omission.pattern === event.pattern &&
+              omission.matchedPath === event.matchedPath,
+          );
+        }
         decisions.set(path, event.decision);
         break;
+      }
       case "source":
         requireEvent(
           !profile &&
@@ -209,17 +255,26 @@ export function eventState(open) {
                 operationScope.selectionBasis === "named" &&
                 !event.peerReason)),
         );
-        if (event.analysisStatus === "completed") assessed++;
+        if (event.analysisStatus === "completed") {
+          assessed++;
+          inputBytes += documentBytes(event.byteLength);
+        }
         if (event.peerReason) skipped++;
         if (event.sha256 && !stdin) {
           physical(checked, event);
-          if (repair && !event.peerReason) physical(selected, event);
+          if (repair && !event.peerReason) {
+            targetRead = true;
+            within("maximumSourceBytes", event.byteLength);
+            physical(selected, event);
+          }
         }
         sources.set(path, event);
         break;
       case "dependency":
         requireEvent(!raw && !inspect && !source && !dependencies.has(path));
         dependencies.add(path);
+        within("maxReadDependencyDocuments", dependencies.size);
+        inputBytes += documentBytes(event.byteLength);
         break;
       case "diagnostic": {
         requireEvent(!inspect && source);
@@ -230,7 +285,25 @@ export function eventState(open) {
           !source.peerReason && residualAllowed(operation, event);
         quality &&= !blocking;
         blocked ||= blocking && !residual;
-        findings++;
+        within("maxDiagnostics", ++findings);
+        // The batch collector counts its JSON array before event framing.
+        // Cross-document graph findings arrive after the per-document gate
+        // and share a rule with local findings, so only count certain members.
+        if (event.rule !== "quality/unresolved-local-fragment") {
+          const count = (documentFindings.get(path) ?? 0) + 1;
+          within("maxDocumentDiagnostics", count);
+          documentFindings.set(path, count);
+        }
+        if (limits.get("maxDiagnosticJsonBytes") !== null) {
+          const diagnostic = { ...event };
+          delete diagnostic.type;
+          delete diagnostic.schemaVersion;
+          delete diagnostic.requestId;
+          diagnosticBytes +=
+            BigInt(Buffer.byteLength(JSON.stringify(diagnostic))) +
+            (findings > 1 ? 1n : 0n);
+          within("maxDiagnosticJsonBytes", diagnosticBytes);
+        }
         break;
       }
       case "candidate":
@@ -243,13 +316,15 @@ export function eventState(open) {
             (event.changed ||
               event.sourceByteLength === event.candidateByteLength),
         );
+        within("maximumOutputBytes", event.candidateByteLength);
+        outputBytes += documentBytes(event.candidateByteLength);
         candidates.set(path, event);
         if (event.changed) changed.set(path, event);
         break;
       case "normalization-preview-change": {
         if (event.kind === "local-fragment") {
           requireEvent(open.updateLinks);
-          fragmentEdit = true;
+          fragments.add(event.afterByteLength + ":" + event.afterSha256);
         }
         requireEvent(
           operation === "normalize" &&
@@ -294,11 +369,26 @@ export function eventState(open) {
             .update(String(Buffer.byteLength(value)))
             .update(":")
             .update(value);
-        changes++;
+        within("maximumNormalizationChanges", ++changes);
         break;
       }
       case "anchor-change":
-        requireEvent(operation === "normalize" && changed.has(path));
+        requireEvent(
+          operation === "normalize" &&
+            changed.has(path) &&
+            event.newAnchor.isWellFormed() &&
+            event.oldAnchor !== event.newAnchor,
+        );
+        // normalize-batch.js encodeFragment emits either spelling. Several
+        // references, including cross-file ones, may share one new anchor.
+        if (fragments.size)
+          for (const spelling of [
+            event.newAnchor,
+            encodeURIComponent(event.newAnchor),
+          ])
+            fragments.delete(
+              Buffer.byteLength(spelling) + ":" + digest(spelling),
+            );
         anchors++;
         break;
       case "refusal":
@@ -322,11 +412,13 @@ export function eventState(open) {
       case "write-preflight":
         requireEvent(
           repair &&
+            (full || !omitted.size) &&
             !preflight &&
             !blocked &&
             (!anchors || open.updateLinks) &&
             isDeepStrictEqual(event, preflightEvent()),
         );
+        reconcile(false);
         ready();
         preflight = true;
         break;
@@ -358,8 +450,10 @@ export function eventState(open) {
   }) {
     const failed = status === 2;
     requireEvent([0, 1, 2].includes(status));
+    if (!preflight) reconcile(failed);
     if (backlinkCoverage) {
       const count = BigInt(backlinkCoverage.inventoriedDocuments);
+      within("maxPathsPerSelectionStage", count);
       requireEvent(
         anchors &&
           (open.updateLinks
@@ -383,8 +477,6 @@ export function eventState(open) {
           Boolean(anchors) === (backlinkCoverage !== null),
       );
       if (repair && !disabled) ready();
-      for (const [path, decision] of decisions)
-        requireEvent((decision === "selected") === sources.has(path));
     }
     if (files) {
       // Like JSON Quality v2.0.0 command-result.js, reconcile the entire
@@ -393,7 +485,7 @@ export function eventState(open) {
       for (const [path, source] of sources)
         requireEvent(expected.delete(path) === !source.peerReason);
       if (!full)
-        for (const path of omitted) requireEvent(expected.delete(path));
+        for (const path of omitted.keys()) requireEvent(expected.delete(path));
       requireEvent(expected.size === 0);
     }
     const physicalWrite = repair && !dryRun;

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { fixtureGit } from "./fixture-git.js";
 import { consumer } from "./helpers.js";
+import { rejectEvidence } from "./event-evidence.js";
 import { validateMarkdownStream } from "@hadden-industries/markdown-quality/events";
 
 const write = ["format", "--write", "a.md", "b.md"];
@@ -162,6 +163,18 @@ test("reserve the complete UTF-8 write receipt including the last LF before publ
   const exact = execute(size);
   receive(exact.child, 0);
   assert.equal(exact.child.stdout.length, size);
+  // Whitespace leaves both commitments intact but consumes delivery bytes.
+  assert.throws(
+    () =>
+      validateMarkdownStream(
+        Buffer.concat([Buffer.from(" "), exact.child.stdout]),
+        {
+          complete: true,
+          status: 0,
+        },
+      ),
+    { code: "INVALID_EVENT" },
+  );
   const short = execute(size - 1);
   verify(short.root, original["a.md"]);
   assert.equal(receive(short.child, 2).at(-1).code, "OUTPUT_LIMIT");
@@ -195,6 +208,31 @@ for (const [name, fault, confirmed] of [
       events.filter((e) => e.type === "written").map((e) => e.path),
       confirmed ? ["a.md"] : [],
     );
+    if (confirmed) {
+      rejectEvidence(
+        events,
+        2,
+        (stream) => {
+          stream.splice(1, 0, {
+            schemaVersion: 1,
+            requestId: stream[0].requestId,
+            type: "omission",
+            path: "c.md",
+            reason: "excluded",
+            pattern: "c.md",
+            matchedPath: "c.md",
+          });
+          stream.find((e) => e.type === "write-preflight").omittedPathCount =
+            stream.at(-1).omittedPathCount = "1";
+        },
+        ["a.md", "b.md", "c.md"],
+      );
+      rejectEvidence(events, 2, (stream) => {
+        stream[0].limits.find(
+          (item) => item.name === "maximumWritePaths",
+        ).value = "1";
+      });
+    }
   });
 for (const after of [false, true])
   test(

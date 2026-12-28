@@ -43,7 +43,7 @@ export function validateMarkdownEvent(event) {
   );
   return event;
 }
-function validateOpening(open) {
+function validateOpening(open, deliveredBytes) {
   const expected = new Set(inventory(false).map((item) => item.name));
   if (open.operationScope?.selectionBasis)
     for (const key of [
@@ -56,6 +56,8 @@ function validateOpening(open) {
   for (const item of open.limits) {
     if (item.name === "maxRequestIdCodePoints" && item.value !== null)
       requireEvent(Array.from(open.requestId).length <= Number(item.value));
+    if (item.name === "maxToolOutputBytes" && item.value !== null)
+      requireEvent(BigInt(deliveredBytes) <= BigInt(item.value));
     requireEvent(
       expected.delete(item.name) &&
         item.value !== "0" &&
@@ -143,7 +145,7 @@ export function validateMarkdownStream(
     return records;
   }
   requireEvent(["selection", "execution"].includes(first.type));
-  validateOpening(first);
+  validateOpening(first, bytes.byteLength);
   const state = eventState(first);
   for (let i = 1; i < records.length - 1; i++) state.accept(records[i]);
   const final = records.at(-1);
