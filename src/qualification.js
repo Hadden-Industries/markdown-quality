@@ -49,9 +49,11 @@ import {
 import { matchesTrustedProducer } from "./qualification-producer.js";
 import { synchronousTimeout } from "./execution-deadline.js";
 import { createPathDecision } from "./documents.js";
+import { isCanonicalRelativePath } from "./canonical-path.js";
 import { effectivePolicy } from "./preset.js";
 import {
   operationalDirectories,
+  eligibleQualificationDependency,
   trustedStagingDirectory,
 } from "./operational-boundaries.js";
 import {
@@ -132,7 +134,7 @@ export function checkoutIdentity(
   for (const record of records) {
     checkpoint?.();
     const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/u.exec(record);
-    if (!match)
+    if (!match || !isCanonicalRelativePath(match[3]))
       fail(
         "UNSAFE_STAGING",
         "Qualification requires regular committed files without submodules or links.",
@@ -204,14 +206,20 @@ export function checkoutIdentity(
     actual.records.length !== stagedRecords.size
   )
     fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
+  const seen = new Set();
   for (const record of actual.records) {
     checkpoint?.();
     const expected = stagedRecords.get(record.path);
-    if (expected?.type !== record.type || expected.size !== record.size)
+    if (
+      seen.has(record.path) ||
+      expected?.type !== record.type ||
+      expected.size !== record.size
+    )
       fail(
         "CHECKOUT_CHANGED",
         "Qualification checkout has data outside the requested commit.",
       );
+    seen.add(record.path);
   }
   // trackedTreeRecordsSha256 hashes the ordered Git tree records plus their NUL
   // separators after blob verification; it is not a digest of file contents.
@@ -660,6 +668,7 @@ export function qualificationSelection(
   });
   const inventory = recorded(candidate);
   const files = [],
+    eligibleDependencies = new Set(),
     omissions = [],
     reconciliationDecisions = [];
   for (const path of inventory.markdownPaths) {
@@ -667,11 +676,14 @@ export function qualificationSelection(
     const item = decide(path);
     reconciliationDecisions.push(item);
     const { decision, ...details } = item;
+    if (eligibleQualificationDependency(path, decision))
+      eligibleDependencies.add(path);
     if (decision === "selected") files.push(path);
     else omissions.push({ ...details, reason: decision });
   }
   return {
     candidate: inventory,
+    eligibleDependencies,
     trusted: recorded(trusted),
     configurationSource,
     files,
@@ -722,6 +734,7 @@ export function verifyStagedData(
       "STAGED_DATA_CHANGED",
       "Staged inventory differs from the verified checkout or receipt.",
     );
+  const seen = new Set();
   for (const { path, type, size, sha256 } of manifest.records) {
     checkpoint?.();
     const member =
@@ -735,6 +748,7 @@ export function verifyStagedData(
           ? { type: "directory" }
           : candidate.stagedRecords.get(path);
     if (
+      seen.has(path) ||
       member?.type !== type ||
       member.size !== size ||
       member.sha256 !== sha256
@@ -743,6 +757,7 @@ export function verifyStagedData(
         "STAGED_DATA_CHANGED",
         "Staged member differs from the verified checkout or trusted overlay.",
       );
+    seen.add(path);
   }
   return manifest;
 }
@@ -769,6 +784,12 @@ export function admitQualificationSelection(result, expected, exitCode) {
     configurationBytesSha256: expected.configurationBytesSha256,
     effectiveConfigurationSha256: expected.effectiveConfigurationSha256,
   });
+  for (const path of result.selection.readDependencies)
+    if (!expected.eligibleDependencies.has(path))
+      fail(
+        "INVALID_RESULT",
+        "Dependency is outside eligible candidate Markdown omissions.",
+      );
 }
 
 /** Reconcile private window 4 with actual process and checkout identities.

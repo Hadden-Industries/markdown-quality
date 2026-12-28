@@ -12,7 +12,8 @@ import {
   closeSync,
   fstatSync,
 } from "node:fs";
-import { resolve, dirname, join, relative } from "node:path";
+import { resolve, dirname, join, relative, sep } from "node:path";
+import { isCanonicalRelativePath } from "./canonical-path.js";
 import { safePath } from "./consumer-root.js";
 import { loadConfiguration } from "./configuration.js";
 import { reportedResourcePolicy } from "./resource-controls.js";
@@ -28,7 +29,6 @@ import {
   operationalDirectories as operational,
   trustedStagingDirectory as reserved,
 } from "./operational-boundaries.js";
-const slash = (name) => name.replaceAll("\\", "/");
 import { fingerprint } from "./stat-fingerprint.js";
 import { openRegularFile, statRegularFile } from "./regular-file.js";
 import {
@@ -50,9 +50,13 @@ function tree(root, profile, strip = false, checkpoint) {
       checkpoint?.();
       if (exceeds(++entries, profile.maxStagedEntries))
         fail("STAGING_LIMIT", "Candidate exceeds the staged entry bound.");
+      // Check physical components before converting native separators. A
+      // literal backslash on POSIX must never alias a nested directory.
+      if (!isCanonicalRelativePath(name) || !name.isWellFormed())
+        fail("UNSAFE_STAGING", "Candidate entry has a noncanonical name.");
       const path = join(directory, name),
         stat = lstatSync(path),
-        logical = slash(relative(root, path));
+        logical = relative(root, path).split(sep).join("/");
       if (strip && logical === reserved)
         fail(
           "RESERVED_PATH",

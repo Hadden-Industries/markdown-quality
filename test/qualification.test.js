@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, readFileSync, mkdirSync, unlinkSync } from "node:fs";
+import fs, {
+  writeFileSync,
+  readFileSync,
+  mkdirSync,
+  unlinkSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync, execFileSync } from "node:child_process";
@@ -35,6 +41,14 @@ import {
   coreQualificationFixture,
 } from "./qualification-host.js";
 const freeze = (root) => freezeFixture(root, "fixture");
+const invalidDependencies = [
+  stagedPolicyPath,
+  "candidate.mjs",
+  ".hi/omitted.md",
+  "trusted.md",
+  "README.md",
+  "hidden/Target.md",
+];
 
 function fixtureProducer(root, { trustedProducer }) {
   return {
@@ -51,9 +65,27 @@ function fixtureProducer(root, { trustedProducer }) {
   };
 }
 
+test(
+  "staging refuses literal backslash aliases before hashing",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const root = consumer(t, { "a/b/readme.md": "Text.\n" });
+    mkdirSync(join(root, "a\\b"));
+    assert.throws(
+      () =>
+        stagedDataDigest(root, {
+          maxStagedEntries: 10,
+          maxStagedDataBytes: 100,
+        }),
+      { code: "UNSAFE_STAGING" },
+    );
+  },
+);
+
 test("bundled Windows/Linux observer runs real full trusted staging and detects blockers", async (t) => {
   const policy = JSON.stringify({
     include: ["**/*.md", "guide.markdown"],
+    exclude: ["hidden/"],
     analyzerLimits: { maxDocumentBytes: 123456 },
   });
   const trustedRoot = consumer(t, {
@@ -89,7 +121,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
   const trustedCommitId = freeze(trustedRoot);
   const candidateRoot = consumer(t, {
     "README.md": "# Heading\n\n" + "Word ".repeat(25).trim() + "\n",
-    "guide.markdown": "Guide.\n",
+    "guide.markdown": "[Guide](hidden/target.md#target)\n",
+    "hidden/target.md": "# Target\n",
     "second.md": "Alpha.\n",
     ".markdown-quality.json": "Candidate policy is data.\n",
     ".hi/omitted.md": "Skipped.\n",
@@ -97,6 +130,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     ".hi/\ue000.md": "Skipped.\n",
     "candidate.mjs": "throw new Error('Never execute this');",
     "nested/.hi/stripped.bin": "Excluded.\n",
+    "empty/.hi/stripped.bin": "Excluded.\n",
     "nested/venv": "Ordinary file.\n",
   });
   const candidateCommitId = freeze(candidateRoot);
@@ -274,6 +308,37 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
             for (const [path, bytes] of originals) writeFileSync(path, bytes);
           }
         }
+        await t.test(
+          "a duplicate directory cannot stand in for a missing file",
+          () => {
+            const original = fs.readdirSync;
+            const roots = new Set();
+            try {
+              fs.readdirSync = (root, ...args) => {
+                const names = original(root, ...args);
+                return roots.has(root)
+                  ? names.map((name) =>
+                      name === "candidate.mjs" ? "empty" : name,
+                    )
+                  : names;
+              };
+              syncBuiltinESMExports();
+              rejectReceipts(({ staging }, data) => {
+                roots.add(data);
+                staging.stagedDataSha256 = stagedDataDigest(data, profile);
+              }, "STAGED_DATA_CHANGED");
+            } finally {
+              fs.readdirSync = original;
+              syncBuiltinESMExports();
+            }
+          },
+        );
+        for (const path of invalidDependencies)
+          await t.test("reject private dependency " + path, () =>
+            rejectReceipts(({ result }) => {
+              result.selection.readDependencies = [path];
+            }),
+          );
         for (const [member, replacement] of [
           ["second.md", "Bravo.\n"],
           ["candidate.mjs", "Different length.\n"],
@@ -467,6 +532,24 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           stream.splice(index, 1);
         });
       if (!mutation) {
+        assert.deepEqual(
+          events.filter((e) => e.type === "dependency").map((e) => e.path),
+          ["hidden/target.md"],
+        );
+        for (const path of invalidDependencies)
+          await t.test("reject public dependency " + path, () =>
+            rejectEvidence(events, expectedStatus, (stream) => {
+              stream.find((e) => e.type === "dependency").path = path;
+            }),
+          );
+        for (const path of [
+          "hidden/.markdown-quality-trusted-inputs/policy.md",
+          "hidden/target.mdx",
+        ])
+          rejectEvidence(events, expectedStatus, (stream) => {
+            for (const event of stream)
+              if (event.path === "hidden/target.md") event.path = path;
+          });
         for (const type of ["omission", "reconciliation"]) {
           const paths = events
             .filter((event) => event.type === type)
@@ -641,6 +724,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
             ".hi/\ue000.md",
             "README.md",
             "guide.markdown",
+            "hidden/target.md",
             "second.md",
           ],
         );

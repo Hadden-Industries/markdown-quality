@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { hasUnsupportedDialect } from "./canonical-path.js";
 /** Hard operational boundaries: never enumerated, selected, read as link targets or
  * staged as candidate data. They are not ordinary exclusions, so `exclude: []`
  * cannot erase them. Tracked members remain visible as operational omissions.
@@ -22,6 +23,16 @@ export function operationalBoundary(path) {
   const parts = path.split("/");
   const index = parts.findIndex(isOperationalName);
   return index < 0 ? undefined : parts.slice(0, index + 1).join("/") + "/";
+}
+
+/** Only ordinary omissions in the candidate Markdown census can be read
+ * as fragment targets outside a full qualification selection. */
+export function eligibleQualificationDependency(path, decision) {
+  return (
+    (decision === "excluded" || decision === "not-included") &&
+    operationalBoundary(path) === undefined &&
+    !hasUnsupportedDialect(path)
+  );
 }
 
 function filesystemName(name) {

@@ -13,7 +13,10 @@ import {
   defaultExecutionLimits,
   defaultExecutionProfilePath,
 } from "./execution-defaults.js";
-import { trustedStagingDirectory } from "./operational-boundaries.js";
+import {
+  eligibleQualificationDependency,
+  trustedStagingDirectory,
+} from "./operational-boundaries.js";
 import { fileIdentity } from "./regular-file.js";
 
 // Shortest absolute root and decimal stat components, never checkout data.
@@ -628,6 +631,10 @@ export function eventState(open) {
         sources.set(path, event);
         break;
       case "dependency": {
+        if (open.qualification)
+          requireEvent(
+            eligibleQualificationDependency(path, decisions.get(path)),
+          );
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),
         );
