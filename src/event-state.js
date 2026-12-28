@@ -13,6 +13,7 @@ import {
   defaultExecutionLimits,
   defaultExecutionProfilePath,
 } from "./execution-defaults.js";
+import { trustedStagingDirectory } from "./operational-boundaries.js";
 import { fileIdentity } from "./regular-file.js";
 
 // Shortest absolute root and decimal stat components, never checkout data.
@@ -201,7 +202,13 @@ export function requireOperationScope(open) {
     profile = operation === "inspect-profile",
     raw = policyOrigin === "intrinsic",
     stdin = operationScope.kind === "stdin",
-    full = operationScope.kind === "repository";
+    qualification = operation === "qualify-git",
+    full = qualification || operationScope.kind === "repository";
+  requireEvent(
+    qualification === (operationScope.kind === "immutable-git-markdown") &&
+      qualification === (policyOrigin === "trusted-git") &&
+      (!qualification || !open.strict),
+  );
   requireEvent(
     operation !== "unknown" &&
       (stdin || full || operationScope.kind === "selected-files") &&
@@ -229,7 +236,8 @@ export function requireOperationalFailure(code, stage, physicalWrite) {
 }
 
 function validateOpening(open) {
-  const expected = new Set(inventory(false).map((item) => item.name));
+  const qualification = open.operation === "qualify-git";
+  const expected = new Set(inventory(qualification).map((item) => item.name));
   if (open.operationScope?.selectionBasis)
     for (const key of [
       "maximumSourceBytes",
@@ -248,6 +256,33 @@ function validateOpening(open) {
     );
   }
   requireEvent(!expected.size);
+  requireEvent(
+    qualification === Object.hasOwn(open, "qualification") &&
+      qualification === (open.profile.kind === "trusted-request") &&
+      qualification === (open.configurationOrigin?.kind === "trusted-snapshot"),
+  );
+  if (qualification) {
+    // Trusted control paths and candidate documents live in different trees.
+    const { qualification: q, configurationOrigin: origin, profile } = open;
+    requireEvent(
+      q.workflowCommitId === q.producerCommitId &&
+        q.engineSha256 === open.engine.sourceSha256 &&
+        q.candidateTreeId.length === q.candidateCommitId.length &&
+        q.trustedTreeId.length === q.trustedCommitId.length &&
+        q.profileSha256 === profile.bytesSha256 &&
+        isCanonicalRelativePath(profile.path) &&
+        profile.path.isWellFormed() &&
+        q.requiredConsecutiveSamples === String(q.receiptSha256.length) &&
+        origin.path === trustedStagingDirectory + "/policy.json" &&
+        origin.source.path === defaultConfigurationPath &&
+        (origin.source.kind === "file") ===
+          (origin.source.bytesSha256 !== null) &&
+        open.configurationBytesSha256 !== null &&
+        open.effectiveConfigurationSha256 !== null &&
+        open.rootPolicy === null,
+    );
+    return { controls: new Set() };
+  }
   // A file observed in more than one opening role still has one byte identity.
   const identities = new Map();
   function member(path, sha) {
@@ -313,6 +348,7 @@ export function eventState(open) {
     policyOrigin,
     configurationOrigin,
     configurationBytesSha256,
+    ...(open.qualification ? { qualification: open.qualification } : {}),
   };
   const { repair, inspect, profile, raw, stdin, full } =
     requireOperationScope(open);
@@ -326,6 +362,8 @@ export function eventState(open) {
     const limit = limits.get(name);
     requireEvent(limit === null || BigInt(count) <= BigInt(limit));
   }
+  if (open.qualification)
+    within("maxQualificationSamples", open.qualification.receiptSha256.length);
   requireEvent(stdin === Object.hasOwn(open, "stdinRequestBytes"));
   if (stdin) {
     requireEvent(
@@ -849,6 +887,8 @@ export function eventState(open) {
       );
     }
     const disabled = refusalPhase === "policy";
+    if (open.qualification)
+      requireEvent(open.qualification.exitCode === status);
     if (!failed) {
       requireEvent(
         status === (blocked ? 1 : 0) &&

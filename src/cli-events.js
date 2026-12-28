@@ -8,28 +8,30 @@ import { digest } from "./contracts.js";
 
 const decimal = (value) => (value == null ? null : String(value));
 function limits(
-  { controlOrigins, transformControls, admission },
+  { command, controlOrigins, transformControls, admission },
   resources,
   analyzerLimits,
 ) {
-  const values = inventory(false).map(({ key, name, scope }) => {
-    if (scope === "admission")
+  const values = inventory(command === "qualify-git").map(
+    ({ key, name, scope }) => {
+      if (scope === "admission")
+        return {
+          name,
+          value: decimal(admission[key]),
+          origin: controlOrigins[name] ?? "package-default",
+        };
+      const analysis = scope === "analyzerLimits";
       return {
         name,
-        value: decimal(admission[key]),
-        origin: controlOrigins[name] ?? "package-default",
+        value: decimal(
+          (analysis ? analyzerLimits : resources.executionLimits)[key],
+        ),
+        origin:
+          controlOrigins[name] ??
+          resources.origins[analysis ? "analyzerLimits." + key : key],
       };
-    const analysis = scope === "analyzerLimits";
-    return {
-      name,
-      value: decimal(
-        (analysis ? analyzerLimits : resources.executionLimits)[key],
-      ),
-      origin:
-        controlOrigins[name] ??
-        resources.origins[analysis ? "analyzerLimits." + key : key],
-    };
-  });
+    },
+  );
   if (transformControls) {
     const bounds = {
       maximumSourceBytes: analyzerLimits.maxDocumentBytes,
@@ -88,9 +90,14 @@ export function commandEvents({
     validateMarkdownEvent({ schemaVersion: 1, requestId, type, ...fields });
   const origin = trusted.profileSnapshot.origin;
   const opening = event(
-    facts.operationScope.kind === "repository" ? "execution" : "selection",
+    operation === "qualify-git" || facts.operationScope.kind === "repository"
+      ? "execution"
+      : "selection",
     {
       ...facts,
+      ...(trusted.qualification
+        ? { qualification: trusted.qualification }
+        : {}),
       ...(admitted.stdin
         ? { stdinRequestBytes: String(trusted.stdinRequestBytes) }
         : {}),
@@ -162,7 +169,12 @@ export function commandEvents({
     const records = new Map(
       result.documentResults.map((item) => [item.path, item]),
     );
-    for (const path of result.selection.files) {
+    // SDK 7 preserves its historical order. The CLI orders physical records by UTF-8 bytes.
+    const paths =
+      operation === "qualify-git"
+        ? [...result.selection.files].sort(comparePath)
+        : result.selection.files;
+    for (const path of paths) {
       const { analysisStatus = "not-requested", candidate } =
         records.get(path) ?? {};
       const input = inputs.get(path);

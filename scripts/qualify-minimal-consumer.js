@@ -185,14 +185,16 @@ export function qualifyMinimalConsumer({
     assert.equal(identity.version, installed.version);
     const bin = "markdown-quality-qualify-git";
     assertInstalledBin(install, packageName, bin, "qualify-git-cli.js");
-    assert.equal(
-      npmExec(["--version"], { bin, status: 0 }).stdout,
-      installed.version + "\n",
-    );
-    assert.match(
-      npmExec(["--help"], { bin, status: 0 }).stdout,
-      /markdown-quality-qualify-git/u,
-    );
+    for (const flag of ["--version", "-v"])
+      assert.equal(
+        npmExec([flag], { bin, status: 0 }).stdout,
+        installed.version + "\n",
+      );
+    for (const args of [[], ["--help"], ["-h"]])
+      assert.match(
+        npmExec(args, { bin, status: 0 }).stdout,
+        /markdown-quality-qualify-git/u,
+      );
   }
 
   /** Bind the current package's real stdout bytes to this request and producer exit. */

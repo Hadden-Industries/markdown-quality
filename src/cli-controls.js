@@ -50,7 +50,7 @@ export function inventory(qualification) {
     ...Object.keys(defaultAnalyzerLimits),
     ...executionKeys,
     "maxGitInventoryOutputBytes",
-    ...(qualification ? [] : ["maxRequestIdCodePoints"]),
+    "maxRequestIdCodePoints",
   ].map((key) => {
     const name = names[key] ?? key;
     return {
@@ -185,7 +185,7 @@ export function readControls(
     }
   }
   delivery.onControls?.(invocation);
-  if (!qualification) {
+  {
     // Recover a single genuine token even on a later syntax error. Never echo
     // a consumed flag, duplicate ID or a value exceeding an admitted ceiling.
     const ids = tokens.filter(

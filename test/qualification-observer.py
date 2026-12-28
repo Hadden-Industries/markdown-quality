@@ -94,7 +94,7 @@ class ObserverCleanupTests(unittest.TestCase):
                     patch.object(observer.time, "sleep", side_effect=sleep):
                 status = observer.run()
             report = json.loads((output / "window.json").read_text(encoding="utf-8"))
-            self.assertEqual(status, 1)
+            self.assertEqual(status, 2)
             self.assertFalse(report["passed"])
             self.assertEqual(report["schemaVersion"], 4)
             self.assertEqual(report["engine"], self.request["engine"])

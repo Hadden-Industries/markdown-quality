@@ -7,18 +7,51 @@ import {
   usage,
   cliFailureControls,
 } from "./cli-admission.js";
-import { writeFailure } from "./cli-streams.js";
+import { createDelivery, writeOutput } from "./cli-streams.js";
+import { createDeadline } from "./execution-deadline.js";
+import { defaultExecutionLimits } from "./execution-defaults.js";
+import { earlyFailure } from "./event-contract.js";
 
+// Adapted from JSON Quality v2.0.0 qualification-cli.js. A complete private
+// observation precedes any public events. Never replay a damaged channel.
 export async function main(args = process.argv.slice(2)) {
+  const started = performance.now();
+  const controller = new AbortController();
+  const interruption = (code) => Object.assign(new Error(code), { code });
+  const cancel = () => controller.abort(interruption("CANCELLED"));
+  let admitted,
+    requestId,
+    deadline,
+    delivery,
+    startedOutput = false;
   let failureDelivery = cliFailureControls();
+  function applyLimits(limits) {
+    deadline?.dispose();
+    deadline = createDeadline(
+      limits.executionTimeoutMs,
+      () => interruption("EXECUTION_TIMEOUT"),
+      started,
+      controller,
+    );
+    failureDelivery = {
+      cleanupTimeoutMs: limits.cleanupTimeoutMs,
+      maxOutputBytes: limits.maxOutputBytes,
+      signal: controller.signal,
+      checkpoint: deadline.remaining,
+    };
+    deadline.remaining();
+  }
   try {
-    const admitted = admitCli(args, true, {
+    admitted = admitCli(args, true, {
+      onRequestId(value) {
+        requestId = value;
+      },
       onControls(invocation) {
         failureDelivery = cliFailureControls(invocation);
       },
     });
     if (admitted.discovery !== undefined || admitted.version) {
-      const { writeOutput } = await import("./cli-streams.js");
+      startedOutput = true;
       await writeOutput(
         process.stdout,
         admitted.version ? packageVersion() : admitted.discovery,
@@ -26,11 +59,12 @@ export async function main(args = process.argv.slice(2)) {
       return;
     }
     const { values, invocation } = admitted;
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    applyLimits({ ...defaultExecutionLimits, ...invocation.executionLimits });
     const { runGitQualification } = await import("./qualification.js");
-    if (!/^[a-f0-9]{40}$/u.test(values["workflow-commit-id"] ?? ""))
-      throw new Error(
-        "Qualification requires the producer workflow's immutable commit ID.",
-      );
+    deadline.remaining();
+    let observation;
     const report = await runGitQualification(
       {
         candidateRoot: values["candidate-root"],
@@ -57,40 +91,57 @@ export async function main(args = process.argv.slice(2)) {
       },
       {
         analyzerLimits: invocation.analyzerLimits,
-        profileObserved(profile) {
-          failureDelivery = {
-            cleanupTimeoutMs: profile.cleanupTimeoutMs,
-            maxOutputBytes: profile.maxOutputBytes,
-          };
+        profileObserved: applyLimits,
+        signal: controller.signal,
+        checkpoint: () => deadline.remaining(),
+        evidenceObserved(value) {
+          observation = value;
         },
       },
     );
-    const deliveryError = await writeFailure(
-      JSON.stringify({
-        passed: report.passed,
-        failure: report.failure,
-        profileSha256: report.profileSha256,
-      }) + "\n",
-      failureDelivery,
-      process.stdout,
-    );
-    if (deliveryError) throw deliveryError;
+    const { commandEvents } = await import("./cli-events.js");
+    deadline.remaining();
+    const events = commandEvents({ requestId, admitted, ...observation });
+    delivery = createDelivery(failureDelivery);
+    startedOutput = true;
+    await delivery.records(events.prefix());
+    deadline.remaining();
+    delivery.checkpoint();
+    await delivery.records([events.terminal()]);
     process.exitCode = report.passed ? 0 : 1;
   } catch (error) {
-    const input =
-      error.code === "CLI_INPUT" ||
-      String(error.code).startsWith("ERR_PARSE_ARGS");
-    await writeFailure(
-      (input ? "CLI_INPUT" : (error.code ?? "QUALIFICATION_FAILED")) +
-        ": " +
-        (input
-          ? JSON.stringify(error.message).slice(1, -1)
-          : "trusted qualification failed.") +
-        "\n" +
-        (input ? usage(null, true) : ""),
-      failureDelivery,
-    );
     process.exitCode = 2;
+    if (startedOutput) return;
+    delivery ??= createDelivery(failureDelivery);
+    if (!admitted) {
+      await delivery.failure(
+        "CLI_INPUT: " +
+          JSON.stringify(error.message).slice(1, -1) +
+          "\n" +
+          usage(null, true),
+      );
+    } else {
+      const code =
+        controller.signal.reason?.code ?? error.code ?? "QUALIFICATION_FAILED";
+      const failure = earlyFailure(
+        requestId,
+        admitted.command,
+        admitted,
+        code,
+        "analysis",
+      );
+      await delivery.failure(JSON.stringify(failure) + "\n", process.stdout);
+    }
+  } finally {
+    try {
+      await delivery?.close();
+    } catch {
+      process.exitCode = 2;
+    }
+    if (controller.signal.aborted) process.exitCode = 2;
+    deadline?.dispose();
+    process.removeListener("SIGINT", cancel);
+    process.removeListener("SIGTERM", cancel);
   }
 }
 if (isEntrypoint(import.meta.url)) await main();

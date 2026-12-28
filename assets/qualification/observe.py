@@ -315,7 +315,7 @@ def run():
                 raise RuntimeError("Frozen inputs or checker result changed")
             identities = identity
             samples.append({"index": index, "receiptSha256": hashlib.sha256(receipt_bytes).hexdigest(), "receiptPath": f"sample-{index}/receipt.json", "checkerElapsedMs": receipt["checkerElapsedMs"], "outerElapsedMsIncludingStaging": elapsed, "peakObservedMemoryBytes": peak, "exitCode": child.returncode, "activeDescendants": active, "observationPollCount": polls})
-            if child.returncode != 0 or receipt["result"]["exitCode"] != 0 or receipt["result"]["errors"] or receipt["result"]["writtenPaths"] or receipt["result"]["operation"] != "check" or exceeds(receipt["checkerElapsedMs"], profile["executionTimeoutMs"]) or exceeds(elapsed, profile["sampleTimeoutMs"]) or exceeds(peak, profile["maxObservedMemoryBytes"]):
+            if child.returncode not in (0, 1) or receipt["result"]["exitCode"] != child.returncode or receipt["result"]["operationStatus"] != "completed" or receipt["result"]["errors"] or receipt["result"]["writtenPaths"] or receipt["result"]["operation"] != "check" or exceeds(receipt["checkerElapsedMs"], profile["executionTimeoutMs"]) or exceeds(elapsed, profile["sampleTimeoutMs"]) or exceeds(peak, profile["maxObservedMemoryBytes"]):
                 raise RuntimeError("Checker admission, latency or memory budget failed")
     except BaseException as error:
         failure = f"{type(error).__name__}: {error}"
@@ -344,7 +344,7 @@ def run():
                 cleanup = "quiescent" if not linux_members(child.pid) else "not-quiescent"
             except (OSError, subprocess.TimeoutExpired):
                 cleanup = "unknown-group-state"
-    report = {"schemaVersion": 4, "engine": request["engine"], "producer": producer, "passed": failure is None, "failure": failure, "failureCleanup": cleanup, "requiredConsecutiveSamples": profile["requiredConsecutiveSamples"], "profileSha256": profile["profileSha256"], "enforcedProfile": profile, "samples": samples, "maxObservedCheckDurationMs": max((sample["checkerElapsedMs"] for sample in samples), default=None) if len(samples) == profile["requiredConsecutiveSamples"] else None, "resourceLimitMode": profile["resourceLimitMode"], "memoryMetric": "Windows Job peak committed bytes including Python; cumulative across the window" if windows else "Sampled sum of dedicated process-group smaps_rollup RSS; excludes Python and counts shared pages per process", "observerSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "pythonVersionDetails": sys.version, "limitations": "Observed sample window, not statistical tail assurance. Linux scans every 50ms plus overhead; short-lived peaks can be missed. Trusted checker descendants must remain in the owned Job/group. Hosted check/job identity and owner acceptance are separate."}
+    report = {"schemaVersion": 4, "engine": request["engine"], "producer": producer, "passed": failure is None and child.returncode == 0, "failure": failure, "failureCleanup": cleanup, "requiredConsecutiveSamples": profile["requiredConsecutiveSamples"], "profileSha256": profile["profileSha256"], "enforcedProfile": profile, "samples": samples, "maxObservedCheckDurationMs": max((sample["checkerElapsedMs"] for sample in samples), default=None) if len(samples) == profile["requiredConsecutiveSamples"] else None, "resourceLimitMode": profile["resourceLimitMode"], "memoryMetric": "Windows Job peak committed bytes including Python; cumulative across the window" if windows else "Sampled sum of dedicated process-group smaps_rollup RSS; excludes Python and counts shared pages per process", "observerSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "pythonVersionDetails": sys.version, "limitations": "Observed sample window, not statistical tail assurance. Linux scans every 50ms plus overhead; short-lived peaks can be missed. Trusted checker descendants must remain in the owned Job/group. Hosted check/job identity and owner acceptance are separate."}
     encoded = (json.dumps(report, indent=2) + "\n").encode("utf-8")
     if exceeds(len(encoded), profile["maxOutputBytes"]):
         # Complete per-sample receipts remain retained; never emit an oversized
@@ -354,7 +354,7 @@ def run():
         window.write(encoded)
     if needs_abort:
         abort()
-    return 0 if report["passed"] else 1
+    return 2 if failure is not None else child.returncode
 
 
 def inspect_core_archive(maximum_bytes, maximum_entries):
@@ -409,4 +409,9 @@ def inspect_core_archive(maximum_bytes, maximum_entries):
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "--inspect-core":
         sys.exit(inspect_core_archive(*(json.loads(value) for value in sys.argv[2:])))
-    sys.exit(run())
+    try:
+        status = run()
+    except Exception as error:
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
+        status = 2
+    sys.exit(status)

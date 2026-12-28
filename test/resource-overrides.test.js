@@ -19,6 +19,33 @@ const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
 const qualifier = fileURLToPath(
   new URL("../src/qualify-git-cli.js", import.meta.url),
 );
+const requiredQualification = [
+  "--trusted-commit-id",
+  "b".repeat(64),
+  "--candidate-commit-id",
+  "c".repeat(40),
+  "--git-executable-path",
+  process.execPath,
+  "--python-executable-path",
+  process.execPath,
+];
+const qualificationArgs = [
+  ...requiredQualification,
+  "--trusted-root",
+  "trusted",
+  "--candidate-root",
+  "candidate",
+  "--profile",
+  "policy.json",
+  "--workflow-commit-id",
+  "a".repeat(40),
+  "--producer-commit-id",
+  "a".repeat(40),
+  "--core-archive-sha256",
+  "a".repeat(64),
+  "--output-root",
+  "out",
+];
 const run = (bin, args) =>
   spawnSync(process.execPath, [bin, ...args], {
     encoding: "utf8",
@@ -93,7 +120,7 @@ test("independent CLI resource controls agree with the owning resolver and rejec
       cleanupTimeoutMs: expected.cleanupTimeoutMs,
       maxOutputBytes: expected.maxOutputBytes,
     });
-    admitCli([...args], true);
+    admitCli([...qualificationArgs, ...args], true);
   }
   for (const args of [
     ["--cleanup-timeout-ms", "0"],
@@ -149,6 +176,9 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
   await assert.rejects(qualifyGitMarkdown(options), { code: "PROFILE_LIMIT" });
   assert.equal(existsSync(options.outputRoot), false);
   const args = [
+    ...requiredQualification,
+    "--request-id",
+    "bootstrap",
     "--candidate-root",
     fixture.candidateRoot,
     "--trusted-root",
@@ -164,15 +194,68 @@ test("public qualifier bootstrap admits raised and null caller ceilings but neve
     "--core-archive-sha256",
     fixture.producer.coreArchiveSha256,
   ];
-  assert.match(run(qualifier, args).stderr, /PROFILE_LIMIT/u);
+  function failure(child, code) {
+    assert.equal(child.status, 2);
+    assert.equal(child.stderr, "");
+    const [record] = readEvents({
+      ...child,
+      stdout: Buffer.from(child.stdout),
+    });
+    assert.equal(record.requestId, "bootstrap");
+    assert.equal(record.operation, "qualify-git");
+    assert.equal(record.code, code);
+  }
+  failure(run(qualifier, args), "PROFILE_LIMIT");
   const raised = run(qualifier, [...args, "--max-profile-bytes", "null"]);
   assert.equal(raised.status, 2);
-  assert.match(raised.stderr, /RUNTIME_MISMATCH/u);
+  failure(raised, "RUNTIME_MISMATCH");
   value.requiredConsecutiveSamples = 2;
   writeFileSync(fixture.profilePath, JSON.stringify(value));
   const limited = run(qualifier, [...args, "--max-qualification-samples", "1"]);
   assert.equal(limited.status, 2);
-  assert.match(limited.stderr, /INVALID_PROFILE/u);
+  failure(limited, "INVALID_PROFILE");
+  const wrongWorkflow = [...args];
+  wrongWorkflow[args.indexOf("--workflow-commit-id") + 1] = "0".repeat(40);
+  failure(run(qualifier, wrongWorkflow), "PRODUCER_IDENTITY");
+  failure(
+    run(qualifier, [...args, "--max-check-time-ms", "1"]),
+    "EXECUTION_TIMEOUT",
+  );
+  const tooLong = run(qualifier, [
+    ...args,
+    "--max-request-id-code-points",
+    "2",
+  ]);
+  assert.equal(tooLong.status, 2);
+  assert.equal(tooLong.stdout, "");
+  assert.match(tooLong.stderr, /Request identity exceeds/u);
+  const env = {
+    ...process.env,
+    MARKDOWN_QUALITY_TRUSTED_ROOT: options.outputRoot,
+    MARKDOWN_QUALITY_CANDIDATE_ROOT: fixture.candidateRoot,
+    MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID: "b".repeat(64),
+    MARKDOWN_QUALITY_TRUSTED_COMMIT_ID: "a".repeat(40),
+  };
+  const mixed = args.filter(
+    (_, index) =>
+      ![
+        0,
+        1,
+        2,
+        3,
+        args.indexOf("--candidate-root"),
+        args.indexOf("--candidate-root") + 1,
+      ].includes(index),
+  );
+  failure(
+    spawnSync(process.execPath, [qualifier, ...mixed], {
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: fixtureCommandTimeoutMs,
+    }),
+    "RUNTIME_MISMATCH",
+  );
   assert.equal(existsSync(options.outputRoot), false);
 });
 test("staging reapplies caller overrides and candidate settings cannot relax trusted limits", (t) => {
@@ -572,7 +655,7 @@ test("CLI grouped resources enforce each scalar at the existing resolver and rep
     for (const [key, flag] of Object.entries(mapping)) {
       const { invocation } = admitCli(
         [
-          ...(qualification ? [] : ["check"]),
+          ...(qualification ? qualificationArgs : ["check"]),
           "--no-capacity-limits",
           "--no-runtime-controls",
           "--" + flag,

@@ -4,6 +4,16 @@ import { commands } from "./cli-admission.js";
 
 /** Request facts available before touching a checkout or reading stdin. */
 export function requestFacts({ command, values, stdin, raw, files }) {
+  if (command === "qualify-git")
+    return {
+      operation: command,
+      operationScope: { kind: "immutable-git-markdown" },
+      policyOrigin: "trusted-git",
+      completeRepositoryCheck: false,
+      strict: false,
+      dryRun: false,
+      updateLinks: false,
+    };
   const operationScope = {
     kind: stdin
       ? "stdin"

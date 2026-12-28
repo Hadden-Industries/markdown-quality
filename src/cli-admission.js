@@ -47,12 +47,20 @@ export const commands = [
   "inspect",
   "inspect-profile",
 ];
-export const qualificationFlags = [
-  "profile",
+const identities = [
   "candidate-root",
   "trusted-root",
   "candidate-commit-id",
   "trusted-commit-id",
+];
+// JSON Quality v2.0.0 qualification-cli.js uses the four identity inputs
+// to distinguish discovery from an incomplete operational invocation.
+const identityEnvironment = (name) =>
+  "MARKDOWN_QUALITY_" + name.replaceAll("-", "_").toUpperCase();
+const obsolete = ["candidate-sha", "trusted-sha"];
+export const qualificationFlags = [
+  ...identities,
+  "profile",
   "producer-commit-id",
   "core-archive-sha256",
   "workflow-commit-id",
@@ -73,7 +81,7 @@ export function cliFailureControls(invocation = {}) {
 }
 export function usage(command, qualification = false) {
   if (qualification)
-    return `Usage: markdown-quality-qualify-git ${qualificationFlags.map((flag) => `--${flag} ${flag.endsWith("sha256") ? "HEX" : "VALUE"}`).join(" ")} \n${controlHelp(true)}\nRepeatedly checks immutable Git Markdown under trusted policy. Caller resource overrides apply before trusted profile reads and remain bound through staging and observation. Use markdown-quality inspect-profile for profile inspection.\n`;
+    return `Usage: markdown-quality-qualify-git ${qualificationFlags.map((flag) => (flag === "profile" ? "[--profile VALUE]" : `--${flag} ${flag.endsWith("sha256") ? "HEX" : "VALUE"}`)).join(" ")}\nDiscovery: --help, -h, --version, -v. Operations emit NDJSON. Use --request-id ID for correlation. Flags override ${identities.map(identityEnvironment).join(", ")}.\n${controlHelp(true)}\nRepeatedly checks immutable Git Markdown under trusted policy. Caller resource overrides apply before trusted profile reads and remain bound through staging and observation. Use markdown-quality inspect-profile for profile inspection.\n`;
   const operation = commands.includes(command)
     ? command
     : "<check|format|normalize|inspect|inspect-profile>";
@@ -124,7 +132,7 @@ const booleans = [
 function tokenize(args, qualification) {
   const options = Object.fromEntries([
     ...(qualification
-      ? [...qualificationFlags, ...scalarFlags(true)]
+      ? [...qualificationFlags, "request-id", ...scalarFlags(true)]
       : strings
     ).map((name) => [name, { type: "string" }]),
     ...(qualification ? groupFlags : booleans).map((name) => [
@@ -162,12 +170,17 @@ function literalPath(input) {
 
 /** Admit scope and effects before loading any project inputs. */
 export function admitCli(args, qualification = false, delivery = {}) {
-  if (!args.length || (args.length === 1 && ["--help", "-h"].includes(args[0])))
-    return { discovery: usage(null, qualification) };
+  const ambientIdentity =
+    qualification &&
+    [...identities, ...obsolete].some(
+      (name) => process.env[identityEnvironment(name)] !== undefined,
+    );
   if (
-    args.length === 1 &&
-    (args[0] === "--version" || (!qualification && args[0] === "-v"))
+    (!args.length && !ambientIdentity) ||
+    (args.length === 1 && ["--help", "-h"].includes(args[0]))
   )
+    return { discovery: usage(null, qualification) };
+  if (args.length === 1 && (args[0] === "--version" || args[0] === "-v"))
     return { version: true };
   if (
     !qualification &&
@@ -213,12 +226,50 @@ export function admitCli(args, qualification = false, delivery = {}) {
     )
       bad(`Supply a value for ${rawName}. Use = for a leading hyphen.`);
   }
+  if (Object.hasOwn(values, "request-id") && !values["request-id"].trim())
+    bad("Supply a nonblank request ID.");
   if (qualification) {
     if (parsed.positionals.length || terminator)
       bad(
         "markdown-quality-qualify-git accepts flags only; the consumer token was removed.",
       );
-    return { values, invocation };
+    if (
+      obsolete.some(
+        (name) => process.env[identityEnvironment(name)] !== undefined,
+      )
+    )
+      bad(
+        "Use MARKDOWN_QUALITY_TRUSTED_COMMIT_ID and MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID.",
+      );
+    for (const name of identities)
+      values[name] ??= process.env[identityEnvironment(name)];
+    for (const name of qualificationFlags) {
+      if (name === "profile" && values.profile === undefined) continue;
+      if (!values[name]?.trim() || !values[name].isWellFormed())
+        bad("Supply --" + name + ".");
+    }
+    for (const name of [
+      "candidate-commit-id",
+      "trusted-commit-id",
+      "workflow-commit-id",
+      "producer-commit-id",
+      "core-archive-sha256",
+    ]) {
+      const pattern =
+        name === "core-archive-sha256"
+          ? /^[a-f0-9]{64}$/u
+          : identities.includes(name)
+            ? /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u
+            : /^[a-f0-9]{40}$/u;
+      if (!pattern.test(values[name])) bad("Invalid --" + name + ".");
+    }
+    return {
+      command: "qualify-git",
+      values,
+      invocation,
+      controlOrigins,
+      admission,
+    };
   }
   const positionals = parsed.positionals.slice(1);
   if (!commands.includes(command))
@@ -272,8 +323,6 @@ export function admitCli(args, qualification = false, delivery = {}) {
     bad(
       "inspect-profile accepts only root, execution-profile, resource controls, request-id and ndjson.",
     );
-  if (has("request-id") && !values["request-id"].trim())
-    bad("Supply a nonblank request ID.");
   if (values.ndjson && (values.quiet || has("diagnostic-display-level")))
     bad("Human display options conflict with --ndjson.");
   if (!repair && (has("write") || has("dry-run")))

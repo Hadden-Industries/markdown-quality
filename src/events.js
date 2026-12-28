@@ -45,10 +45,12 @@ export function validateMarkdownEvent(event) {
 /** Read the original stdout bytes only after EOF. The caller must attest clean
  * delivery and pass the immediately observed producer status, even on failure.
  * Optional files identify named physical targets, including a named repair
- * with repository preflight. Unknown selection cannot prove target identity. */
+ * with repository preflight. Unknown selection cannot prove target identity.
+ * For qualification, supply expected candidateCommitId and trustedCommitId
+ * together with any additional independently known qualification fields. */
 export function validateMarkdownStream(
   bytes,
-  { status, complete, requestId, operation, files } = {},
+  { status, complete, requestId, operation, files, qualification } = {},
 ) {
   requireEvent(
     complete === true && bytes instanceof Uint8Array && bytes.at(-1) === 10,
@@ -65,6 +67,19 @@ export function validateMarkdownStream(
       return validateMarkdownEvent(JSON.parse(line));
     });
   const first = records[0];
+  // Compare expected immutable identities independently of the stream digest.
+  if (qualification !== undefined)
+    requireEvent(
+      first.operation === "qualify-git" &&
+        first.qualification &&
+        qualification?.candidateCommitId &&
+        qualification.trustedCommitId &&
+        Object.entries(qualification).every(
+          ([key, value]) =>
+            Object.hasOwn(first.qualification, key) &&
+            isDeepStrictEqual(first.qualification[key], value),
+        ),
+    );
   if (files !== undefined)
     requireEvent(
       records.length > 1 &&
@@ -85,6 +100,7 @@ export function validateMarkdownStream(
   if (records.length === 1) {
     requireEvent(status === 2 && first.selectedPathCount === null);
     const unknown = first.operationScope === null;
+    requireEvent(!unknown || first.operation !== "qualify-git");
     const write =
       !unknown && requireOperationScope(first).repair && !first.dryRun;
     requireOperationalFailure(first.code, first.stage, write);

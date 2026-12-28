@@ -10,6 +10,11 @@ import {
   qualifyGitMarkdown,
   validateQualityResult,
 } from "../src/quality.js";
+import { readObservedWindow, checkoutIdentity } from "../src/qualification.js";
+import { directoryIdentity } from "../src/private-directory.js";
+import { commandEvents } from "../src/cli-events.js";
+import { rejectEvidence } from "./event-evidence.js";
+import { validateMarkdownStream } from "../src/events.js";
 import { consumer } from "./helpers.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
 import { engineIdentity } from "../src/engine-identity.js";
@@ -99,8 +104,10 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     resourceInvocation,
     profile,
     producer: fixtureProducer(trustedRoot, capability),
+    workflow: { producerCommitId: capability.trustedProducer.sourceCommitId },
   };
   for (const [name, mutation] of [
+    ["quality", "quality"],
     ["passing", false],
     ["modified", true],
     ["replaced-object", "replacement"],
@@ -126,9 +133,16 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
       ]);
     }
     const output = join(scratch, name);
-    mkdirSync(output);
+    mkdirSync(output, { mode: 0o700 });
     const requestPath = join(output, "request.json");
-    writeFileSync(requestPath, JSON.stringify(request));
+    const input = { ...request };
+    if (mutation === "quality") {
+      input.candidateRoot = consumer(t, {
+        "README.md": "# Heading\n\n# Heading\n",
+      });
+      input.candidateCommitId = freeze(input.candidateRoot);
+    }
+    writeFileSync(requestPath, JSON.stringify(input));
     const execution = spawnSync(
       python,
       [
@@ -154,7 +168,139 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         readFileSync(join(output, "sample-1", "stderr.txt"), "utf8") +
         (report.failure ?? ""),
     );
-    if (!mutation) {
+    if (!mutation || mutation === "quality") {
+      const expectedStatus = mutation ? 1 : 0;
+      const observation = {
+        outputRoot: output,
+        outputIdentity: directoryIdentity(output),
+        status: execution.status,
+        profile,
+        verifiedProducer: request.producer,
+        workflow: input.workflow,
+        candidate: checkoutIdentity(
+          input.candidateRoot,
+          git,
+          input.candidateCommitId,
+          profile,
+        ),
+        trusted: checkoutIdentity(trustedRoot, git, trustedCommitId, profile),
+        observer: "assets/qualification/observe.py",
+        gitExecutablePath: git,
+      };
+      let observed;
+      const read = (overrides = {}) =>
+        readObservedWindow({ ...observation, ...overrides }, (value) => {
+          observed = value;
+        });
+      assert.deepEqual(read(), report);
+      assert.throws(() => read({ status: 2 }), { code: "INVALID_RESULT" });
+      const requestId = "observed";
+      const operation = "qualify-git";
+      const events = [
+        ...commandEvents({
+          requestId,
+          admitted: {
+            command: operation,
+            values: {},
+            admission: { maxRequestIdCodePoints: 1024 },
+            controlOrigins: {},
+          },
+          ...observed,
+        }),
+      ];
+      const encode = (items) =>
+        Buffer.from(items.map((item) => JSON.stringify(item) + "\n").join(""));
+      const qualification = {
+        candidateCommitId: input.candidateCommitId,
+        trustedCommitId,
+      };
+      const expected = {
+        status: expectedStatus,
+        complete: true,
+        requestId,
+        operation,
+        qualification,
+      };
+      validateMarkdownStream(encode(events), expected);
+      const open = events[0],
+        final = events.at(-1);
+      assert.equal(open.operationScope.kind, "immutable-git-markdown");
+      assert.equal(open.policyOrigin, "trusted-git");
+      assert.equal(open.profile.kind, "trusted-request");
+      assert.equal(
+        open.qualification.windowSha256,
+        digest(readFileSync(join(output, "window.json"))),
+      );
+      assert.deepEqual(
+        open.qualification.receiptSha256,
+        report.samples.map((sample) => sample.receiptSha256),
+      );
+      assert.equal(
+        events.find((record) => record.type === "source").sha256,
+        digest(readFileSync(join(input.candidateRoot, "README.md"))),
+      );
+      assert.equal(final.type, "execution-terminal");
+      assert.equal(final.completeRepositoryCheck, false);
+      assert.equal(final.qualityPassed, !mutation);
+      for (const patch of [
+        { workflowCommitId: "0".repeat(40) },
+        { profileSha256: "0".repeat(64) },
+        { engineSha256: "0".repeat(64) },
+        { requiredConsecutiveSamples: "1" },
+        { exitCode: 1 - expectedStatus },
+      ])
+        rejectEvidence(events, expectedStatus, (stream) => {
+          for (const record of [stream[0], stream.at(-1)])
+            Object.assign(record.qualification, patch);
+        });
+      rejectEvidence(events, expectedStatus, (stream) => {
+        stream.at(-1).qualification = {
+          ...stream.at(-1).qualification,
+          candidateCommitId: trustedCommitId,
+        };
+      });
+      rejectEvidence(events, expectedStatus, (stream) => {
+        stream[0].completeRepositoryCheck = true;
+        stream.at(-1).completeRepositoryCheck = true;
+      });
+      assert.throws(
+        () =>
+          validateMarkdownStream(encode(events), {
+            ...expected,
+            qualification: {
+              candidateCommitId: trustedCommitId,
+              trustedCommitId: input.candidateCommitId,
+            },
+          }),
+        { code: "INVALID_EVENT" },
+      );
+      assert.throws(
+        () => validateMarkdownStream(encode(events.slice(0, -1)), expected),
+        { code: "INVALID_EVENT" },
+      );
+      if (mutation) {
+        const receipt = join(output, report.samples[1].receiptPath);
+        const original = readFileSync(receipt);
+        writeFileSync(receipt, "{}");
+        assert.throws(() => read(), { code: "INVALID_RESULT" });
+        writeFileSync(receipt, original);
+      }
+    }
+    if (mutation === "quality") {
+      assert.equal(execution.status, 1, report.failure);
+      assert.equal(report.failure, null);
+      assert.equal(report.samples.length, 2);
+      for (const sample of report.samples) {
+        const { result } = JSON.parse(
+          readFileSync(join(output, sample.receiptPath)),
+        );
+        assert.equal(result.operationStatus, "completed");
+        assert.equal(result.exitCode, 1);
+        assert.equal(sample.exitCode, 1);
+        assert.equal(sample.activeDescendants, 0);
+        validateQualityResult(result);
+      }
+    } else if (!mutation) {
       assert.equal(execution.status, 0);
       assert.equal(report.schemaVersion, 4);
       assert.deepEqual(report.engine, engineIdentity);
@@ -281,7 +427,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         ],
         { timeout: 10000, encoding: "utf8", windowsHide: true },
       );
-      assert.equal(attempt.status, 1);
+      assert.equal(attempt.status, 2);
       assert.match(attempt.stderr, /Observation producer identity differs/u);
       const runner = spawnSync(
         process.execPath,
@@ -352,7 +498,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         ],
         { timeout: 10000, encoding: "utf8", windowsHide: true },
       );
-      assert.equal(dirtyObserver.status, 1);
+      assert.equal(dirtyObserver.status, 2);
       assert.match(
         dirtyObserver.stderr,
         /Observation producer identity differs/u,
@@ -389,7 +535,24 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         );
       }
     } else {
-      assert.notEqual(execution.status, 0);
+      assert.equal(execution.status, 2);
+      const diagnostic = {
+        outputRoot: output,
+        outputIdentity: directoryIdentity(output),
+        status: execution.status,
+        profile,
+        verifiedProducer: request.producer,
+        observer: "assets/qualification/observe.py",
+        gitExecutablePath: git,
+      };
+      assert.deepEqual(readObservedWindow(diagnostic), report);
+      assert.throws(
+        () =>
+          readObservedWindow(diagnostic, () =>
+            assert.fail("incomplete sample reached CLI"),
+          ),
+        { code: "INVALID_RESULT" },
+      );
       assert.match(
         readFileSync(join(output, "sample-1", "stderr.txt"), "utf8"),
         /CHECKOUT_CHANGED/u,
@@ -500,7 +663,7 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
   const report = JSON.parse(readFileSync(join(output, "window.json"), "utf8"));
   assert.equal(report.schemaVersion, 4);
   assert.deepEqual(report.engine, engineIdentity);
-  assert.notEqual(execution.status, 0);
+  assert.equal(execution.status, 2);
   assert.equal(report.passed, false);
   assert.match(
     report.failure,
@@ -512,4 +675,98 @@ test("observer refuses delayed descendants and retains attributable cleanup fail
     JSON.stringify(report),
   );
   assert.equal(report.samples.length, 0);
+});
+
+// Adapted from JSON Quality v2.0.0 tests/cli-entry.test.js.
+for (const filename of ["qualify-git-cli.js"]) {
+  test(`discovery ${filename} works outside Git with invalid resource environment`, (t) => {
+    const cwd = consumer(t),
+      entry = fileURLToPath(new URL(`../src/${filename}`, import.meta.url)),
+      version = JSON.parse(
+        readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+      ).version,
+      env = {
+        ...process.env,
+        MARKDOWN_QUALITY_LIMITS: "obsolete",
+        MARKDOWN_QUALITY_CAPACITY_LIMITS: "invalid",
+      };
+    for (const name of [
+      "MARKDOWN_QUALITY_TRUSTED_ROOT",
+      "MARKDOWN_QUALITY_CANDIDATE_ROOT",
+      "MARKDOWN_QUALITY_TRUSTED_COMMIT_ID",
+      "MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID",
+      "MARKDOWN_QUALITY_TRUSTED_SHA",
+      "MARKDOWN_QUALITY_CANDIDATE_SHA",
+    ])
+      delete env[name];
+    const run = (args) =>
+      spawnSync(process.execPath, [entry, ...args], {
+        cwd,
+        env,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 30000,
+      });
+    for (const flag of ["--version", "-v"]) {
+      const result = run([flag]);
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      assert.equal(result.stdout, version + "\n");
+      assert.equal(result.stderr, "");
+    }
+    for (const args of [[], ["--help"], ["-h"]]) {
+      const result = run(args);
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      assert.match(result.stdout, /Usage:/u);
+      assert.equal(result.stderr, "");
+    }
+    for (const args of [
+      ["--version", "--help"],
+      ["-vh"],
+      ["-hv"],
+      ["--help", "--no-runtime-controls"],
+      ["--no-help"],
+      ["--no-version"],
+      ["--max-check-time-ms", "bad", "--help"],
+      ["--help", "--unknown-option"],
+      ["--ndjson"],
+      ["--"],
+      ["file.md"],
+      ["--transform-controls", "{}"],
+    ]) {
+      const result = run(args);
+      assert.equal(result.status, 2, result.stdout + result.stderr);
+      assert.equal(result.stdout, "");
+    }
+  });
+}
+
+test("qualification partial and obsolete environment do not become no-operation help", (t) => {
+  const cwd = consumer(t),
+    entry = fileURLToPath(
+      new URL("../src/qualify-git-cli.js", import.meta.url),
+    );
+  for (const supplied of [
+    { MARKDOWN_QUALITY_TRUSTED_ROOT: cwd },
+    { MARKDOWN_QUALITY_TRUSTED_SHA: "obsolete" },
+  ]) {
+    const env = { ...process.env };
+    for (const name of [
+      "MARKDOWN_QUALITY_TRUSTED_ROOT",
+      "MARKDOWN_QUALITY_CANDIDATE_ROOT",
+      "MARKDOWN_QUALITY_TRUSTED_COMMIT_ID",
+      "MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID",
+      "MARKDOWN_QUALITY_TRUSTED_SHA",
+      "MARKDOWN_QUALITY_CANDIDATE_SHA",
+    ])
+      delete env[name];
+    const result = spawnSync(process.execPath, [entry], {
+      cwd,
+      env: { ...env, ...supplied },
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout, /^Usage:/u);
+  }
 });

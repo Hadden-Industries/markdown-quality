@@ -118,6 +118,48 @@
               "type": "null"
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path",
+            "source"
+          ],
+          "properties": {
+            "kind": {
+              "const": "trusted-snapshot"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "path",
+                "bytesSha256"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "default-absent",
+                    "file"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "bytesSha256": {
+                  "$ref": "#/definitions/configurationBytesSha256"
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -175,7 +217,8 @@
             "format",
             "normalize",
             "inspect",
-            "inspect-profile"
+            "inspect-profile",
+            "qualify-git"
           ]
         },
         "operationScope": {
@@ -198,7 +241,8 @@
             "intrinsic",
             "repository",
             "override",
-            "profile"
+            "profile",
+            "trusted-git"
           ]
         },
         "rootPolicy": {
@@ -397,6 +441,9 @@
               }
             }
           }
+        },
+        "qualification": {
+          "$ref": "#/definitions/qualification"
         }
       }
     },
@@ -1180,7 +1227,8 @@
             "format",
             "normalize",
             "inspect",
-            "inspect-profile"
+            "inspect-profile",
+            "qualify-git"
           ]
         },
         "operationScope": {
@@ -1200,7 +1248,8 @@
             "intrinsic",
             "repository",
             "override",
-            "profile"
+            "profile",
+            "trusted-git"
           ]
         },
         "checkedPhysicalSha256": {
@@ -1327,6 +1376,9 @@
               "minLength": 1
             }
           ]
+        },
+        "qualification": {
+          "$ref": "#/definitions/qualification"
         }
       }
     },
@@ -1371,7 +1423,8 @@
             "normalize",
             "inspect",
             "inspect-profile",
-            "unknown"
+            "unknown",
+            "qualify-git"
           ]
         },
         "operationScope": {
@@ -1394,7 +1447,8 @@
                 "intrinsic",
                 "repository",
                 "override",
-                "profile"
+                "profile",
+                "trusted-git"
               ]
             }
           ]
@@ -1454,6 +1508,87 @@
         },
         "selectedPathCount": {
           "type": "null"
+        }
+      }
+    },
+    "qualification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidateCommitId",
+        "trustedCommitId",
+        "candidateTreeId",
+        "trustedTreeId",
+        "producerCommitId",
+        "workflowCommitId",
+        "coreArchiveSha256",
+        "engineSha256",
+        "profileSha256",
+        "stagedDataSha256",
+        "observerSha256",
+        "windowSha256",
+        "requiredConsecutiveSamples",
+        "receiptSha256",
+        "exitCode"
+      ],
+      "properties": {
+        "candidateCommitId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+        },
+        "trustedCommitId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+        },
+        "candidateTreeId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+        },
+        "trustedTreeId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}(?:[a-f0-9]{24})?$"
+        },
+        "producerCommitId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "workflowCommitId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "coreArchiveSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "engineSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "profileSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "stagedDataSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "observerSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "windowSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "requiredConsecutiveSamples": {
+          "$ref": "#/definitions/count"
+        },
+        "receiptSha256": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/sha256"
+          }
+        },
+        "exitCode": {
+          "enum": [
+            0,
+            1
+          ]
         }
       }
     }

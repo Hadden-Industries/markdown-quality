@@ -40,7 +40,10 @@ import {
   verifyEngineSources,
 } from "./engine-identity.js";
 import { admitCheckEvidence } from "./result-validation.js";
-import { inspectCandidateData } from "./candidate-staging.js";
+import {
+  inspectCandidateData,
+  stagedDataManifest,
+} from "./candidate-staging.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
 
 /** Native metadata-only Git reads; verify committed regular-file bytes without
@@ -271,6 +274,14 @@ export async function runGitQualification(options, internal = {}) {
   });
   // The CLI observes admitted scalar controls, never an unread profile's claims.
   internal.profileObserved?.(structuredClone(profile));
+  if (
+    internal.evidenceObserved &&
+    workflow?.producerCommitId !== profile.trustedProducer.sourceCommitId
+  )
+    fail(
+      "PRODUCER_IDENTITY",
+      "Workflow revision must identify the trusted producer.",
+    );
   if (profile.runtimes.node !== process.versions.node)
     fail(
       "RUNTIME_MISMATCH",
@@ -368,7 +379,7 @@ export async function runGitQualification(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Trusted lock and actual archive bytes disagree with the requested installed tuple.",
     );
-  checkoutIdentity(
+  const candidate = checkoutIdentity(
     candidateRoot,
     gitExecutablePath,
     candidateCommitId,
@@ -418,7 +429,12 @@ export async function runGitQualification(options, internal = {}) {
     );
   resolveEngineTool();
   verifyEngineSources();
-  checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
+  const trusted = checkoutIdentity(
+    trustedRoot,
+    gitExecutablePath,
+    trustedCommitId,
+    profile,
+  );
   const verifiedProducer = {
     ...expected,
     package: packageIdentity,
@@ -429,6 +445,7 @@ export async function runGitQualification(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Installed producer source identity is incomplete.",
     );
+  internal.checkpoint?.();
   const outputIdentity = createPrivateDirectory(
     outputRoot,
     profile.analyzerLimits,
@@ -456,6 +473,7 @@ export async function runGitQualification(options, internal = {}) {
   const runner = fileURLToPath(
     new URL("./qualification-runner.js", import.meta.url),
   );
+  internal.checkpoint?.();
   const child = spawn(
     pythonExecutablePath,
     [
@@ -474,38 +492,101 @@ export async function runGitQualification(options, internal = {}) {
       stdio: ["ignore", "ignore", "pipe"],
     },
   );
+  // SIGTERM lets Linux reap its group. Windows closes the owning Job on exit.
+  // Wait for close, including stderr, before publishing any result.
   let errorBytes = 0;
+  const cancel = () => child.kill();
+  internal.signal?.addEventListener("abort", cancel, { once: true });
   child.stderr.on("data", (bytes) => {
     errorBytes += bytes.length;
-    if (exceeds(errorBytes, profile.maxOutputBytes)) child.kill();
+    if (exceeds(errorBytes, profile.maxOutputBytes)) cancel();
   });
-  const status = await new Promise((done, reject) => {
-    child.on("error", reject);
-    child.on("close", done);
-  });
+  let status;
+  try {
+    status = await new Promise((done, reject) => {
+      child.on("error", reject);
+      child.on("close", done);
+    });
+  } finally {
+    internal.signal?.removeEventListener("abort", cancel);
+  }
+  internal.checkpoint?.();
+  if (exceeds(errorBytes, profile.maxOutputBytes))
+    fail("REPORT_LIMIT", "Observer stderr exceeded its bound.");
+  return readObservedWindow(
+    {
+      outputRoot,
+      outputIdentity,
+      status,
+      profile,
+      verifiedProducer,
+      candidate,
+      trusted,
+      workflow,
+      observer,
+      gitExecutablePath,
+    },
+    internal.evidenceObserved,
+  );
+}
+
+/** Reconcile private window 4 with actual process and checkout identities.
+ * Only the CLI needs document hashes for public events. Keep SDK output intact. */
+export function readObservedWindow(
+  {
+    outputRoot,
+    outputIdentity,
+    status,
+    profile,
+    verifiedProducer,
+    candidate,
+    trusted,
+    workflow,
+    observer,
+    gitExecutablePath,
+  },
+  evidenceObserved,
+) {
   verifyPrivateDirectory(outputRoot, outputIdentity);
   const evidence = (member) =>
     readQualificationFile(outputRoot, member, profile.maxOutputBytes, {
       limitCode: "REPORT_LIMIT",
     }).bytes;
-  const report = JSON.parse(decode(evidence("window.json")));
+  const windowBytes = evidence("window.json");
+  const report = JSON.parse(decode(windowBytes));
+  // The SDK exposes diagnostic windows, even when the observer could not
+  // finish a sample. Such a window never supplies a CLI quality verdict.
+  const diagnostic =
+    !evidenceObserved && status === 2 && typeof report.failure === "string";
   if (
+    (!diagnostic && ![0, 1].includes(status)) ||
     report.schemaVersion !== 4 ||
     !isDeepStrictEqual(report.engine, profile.engine) ||
     !isDeepStrictEqual(report.producer, verifiedProducer) ||
+    !isDeepStrictEqual(report.enforcedProfile, profile) ||
+    report.observerSha256 !== digest(readFileSync(observer)) ||
     report.profileSha256 !== profile.profileSha256 ||
     report.passed !== (status === 0) ||
+    (!diagnostic &&
+      (report.failure !== null || report.failureCleanup !== "quiescent")) ||
     report.requiredConsecutiveSamples !== profile.requiredConsecutiveSamples ||
     !Array.isArray(report.samples) ||
     report.samples.length > profile.requiredConsecutiveSamples ||
-    (report.passed &&
-      (report.samples.length !== profile.requiredConsecutiveSamples ||
-        report.samples.some((sample) => sample.activeDescendants !== 0)))
+    (!diagnostic &&
+      report.samples.length !== profile.requiredConsecutiveSamples)
   )
     fail(
       "INVALID_RESULT",
       "Observer exit/profile/completion evidence is inconsistent.",
     );
+  let first,
+    maximum = 0;
+  const gitSha256 = digest(readFileSync(gitExecutablePath));
+  const matches = (observed, checkout) =>
+    observed?.commitId === checkout.commitId &&
+    observed.treeId === checkout.treeId &&
+    observed.trackedTreeRecordsSha256 === checkout.trackedTreeRecordsSha256;
+  const natural = (value) => Number.isSafeInteger(value) && value >= 0;
   for (const [offset, sample] of report.samples.entries()) {
     const member = qualificationReceiptPath(
       sample,
@@ -516,21 +597,107 @@ export async function runGitQualification(options, internal = {}) {
     const bytes = evidence(member);
     if (digest(bytes) !== sample.receiptSha256)
       fail("INVALID_RESULT", "Sample receipt identity changed.");
-    const receipt = JSON.parse(decode(bytes));
+    const { checkerElapsedMs, ...receipt } = JSON.parse(decode(bytes));
+    const { result, staging } = receipt;
     if (
       receipt.schemaVersion !== 4 ||
       !isDeepStrictEqual(receipt.engine, profile.engine) ||
       !isDeepStrictEqual(receipt.producer, verifiedProducer) ||
-      !isDeepStrictEqual(receipt.result?.engine, expected.engine)
+      !isDeepStrictEqual(result?.engine, profile.engine)
     )
       fail(
         "INVALID_RESULT",
-        "Sample receipt differs from the trusted first-party producer or schema.",
+        "Sample receipt differs from the trusted producer.",
       );
-    // Qualification evidence is a complete check; repair receipts never qualify.
-    admitCheckEvidence(receipt.result, {
-      exitCode: sample.exitCode,
+    if (diagnostic) {
+      admitCheckEvidence(result, {
+        exitCode: sample.exitCode,
+        selectionMode: "full",
+      });
+      continue;
+    }
+    if (
+      sample.exitCode !== status ||
+      sample.activeDescendants !== 0 ||
+      !natural(checkerElapsedMs) ||
+      checkerElapsedMs !== sample.checkerElapsedMs ||
+      !natural(sample.outerElapsedMsIncludingStaging) ||
+      !natural(sample.peakObservedMemoryBytes) ||
+      sample.peakObservedMemoryBytes === 0 ||
+      !natural(sample.observationPollCount) ||
+      sample.observationPollCount === 0 ||
+      exceeds(checkerElapsedMs, profile.executionTimeoutMs) ||
+      exceeds(sample.outerElapsedMsIncludingStaging, profile.sampleTimeoutMs) ||
+      exceeds(sample.peakObservedMemoryBytes, profile.maxObservedMemoryBytes) ||
+      !isDeepStrictEqual(receipt.workflow, workflow ?? null) ||
+      !matches(receipt.candidate, candidate) ||
+      !matches(receipt.trusted, trusted) ||
+      receipt.gitExecutableSha256 !== gitSha256 ||
+      !isDeepStrictEqual(staging?.profile, profile) ||
+      !isDeepStrictEqual(result.resourcePolicy?.executionProfile, {
+        kind: "trusted-request",
+        path: profile.profilePath,
+        bytesSha256: profile.profileSha256,
+      }) ||
+      !isDeepStrictEqual(result.configurationOrigin, {
+        kind: "trusted-snapshot",
+        path: staging.configPath,
+        source: staging.configurationSource,
+      }) ||
+      (first && !isDeepStrictEqual(receipt, first))
+    )
+      fail(
+        "INVALID_RESULT",
+        "Sample receipt differs from the trusted observation.",
+      );
+    admitCheckEvidence(result, {
+      exitCode: status,
       selectionMode: "full",
+      configurationBytesSha256: staging.trustedConfigurationSnapshotSha256,
+    });
+    first ??= receipt;
+    maximum = Math.max(maximum, checkerElapsedMs);
+  }
+  if (!diagnostic && report.maxObservedCheckDurationMs !== maximum)
+    fail("INVALID_RESULT", "Sample durations differ from the observed window.");
+  if (evidenceObserved) {
+    const { result, staging } = first;
+    const manifest = stagedDataManifest(
+      safePath(outputRoot, "sample-1/data"),
+      profile,
+    );
+    if (manifest.stagedDataSha256 !== staging.stagedDataSha256)
+      fail(
+        "STAGED_DATA_CHANGED",
+        "Staged data differs from the observed receipt.",
+      );
+    const inputs = manifest.records
+      .filter((item) => item.type === "file")
+      .map(({ path, size, sha256 }) => ({ path, byteLength: size, sha256 }));
+    const qualification = {
+      candidateCommitId: candidate.commitId,
+      trustedCommitId: trusted.commitId,
+      candidateTreeId: candidate.treeId,
+      trustedTreeId: trusted.treeId,
+      producerCommitId: verifiedProducer.sourceCommitId,
+      coreArchiveSha256: verifiedProducer.coreArchiveSha256,
+      workflowCommitId: workflow.producerCommitId,
+      engineSha256: profile.engine.sourceSha256,
+      profileSha256: profile.profileSha256,
+      stagedDataSha256: manifest.stagedDataSha256,
+      observerSha256: report.observerSha256,
+      windowSha256: digest(windowBytes),
+      requiredConsecutiveSamples: String(profile.requiredConsecutiveSamples),
+      receiptSha256: report.samples.map((sample) => sample.receiptSha256),
+      exitCode: status,
+    };
+    evidenceObserved({
+      result,
+      trusted: {
+        inputs,
+        qualification,
+        profileSnapshot: { origin: result.resourcePolicy.executionProfile },
+      },
     });
   }
   return report;
