@@ -305,14 +305,17 @@ test("paired driver selects the admitted SDK and rejects a different direct sour
 
 test("generated check keeps the ordinary refusal separate from the canonical override", (t) => {
   const config = ".markdown-quality-trusted-inputs/policy.json";
-  const root = consumer(t, {
-    "docs/a.md": ("x".repeat(121) + "\n\n").repeat(1001).trimEnd() + "\n",
-    [config]: JSON.stringify({
+  // A temporary data root may be inside a checkout. Any Git probe here fails.
+  const parent = consumer(t, {
+    ".git": "invalid gitfile\n",
+    "data/docs/a.md": ("x".repeat(121) + "\n\n").repeat(1001).trimEnd() + "\n",
+    ["data/" + config]: JSON.stringify({
       schemaVersion: 4,
       preset: "authored-gfm@2",
       include: ["docs/**/*.md"],
     }),
   });
+  const root = join(parent, "data");
   const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
   const ordinary = spawnSync(
     process.execPath,
@@ -323,7 +326,7 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
       cli,
       root,
       "{}",
-      "git",
+      "",
       config,
     ],
     { encoding: "utf8", timeout: 30000, windowsHide: true },
@@ -376,6 +379,18 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
   assert.ok(!Object.hasOwn(report, "elapsedMs"));
   assert.ok(!Object.hasOwn(report, "peakTreeBytes"));
   for (const [modify, reason] of [
+    [
+      (copy) => {
+        copy.defaultConfigurationSha256 = "0".repeat(64);
+      },
+      /defaultConfigurationSha256/u,
+    ],
+    [
+      (copy) => {
+        copy.policyResolverInputsSha256 = "0".repeat(64);
+      },
+      /policyResolverInputsSha256/u,
+    ],
     [
       (copy) => {
         copy.resourcePolicy.executionLimits.maxOutputBytes = null;

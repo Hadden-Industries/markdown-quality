@@ -4,10 +4,13 @@ import gzip
 import importlib.util
 import inspect
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -70,6 +73,10 @@ class GeneratedTests(unittest.TestCase):
                 self.assertEqual(command[5], str(case.root))
                 self.assertEqual(command[2], "--observe-correctness" if correctness else "--observe")
                 self.attempts.append(prefix)
+                if change == "term":
+                    handler = signal.getsignal(signal.SIGTERM)
+                    self.assertTrue(callable(handler))
+                    handler(signal.SIGTERM, None)
                 result = dict(json.loads(json.dumps(case.expected)), package=identity, engine=dict(engine),
                               runtime=dict(node="26.15.0"), preset="authored-gfm@2", configuration=config,
                               configurationOrigin=dict(kind="file", path=POLICY_PATH, source=None),
@@ -97,15 +104,16 @@ class GeneratedTests(unittest.TestCase):
                                operationStatus="completed", qualityStatus="findings", selected=1,
                                diagnosticCount=2, diagnosticsByRule={"layout": 1, "local-target": 1}, errors=[])
                 if not correctness:
-                    process.update(elapsedMs=30000 + int(change == "slow"),
+                    process.update(elapsedMs=30000 + int(change == "slow" and len(self.attempts) == 3),
                                    peakTreeBytes=536870912 + int(change == "memory"),
                                    userCpuMsIncludingDriver=20, kernelCpuMsIncludingDriver=10,
                                    cpuIncludesUnreapedDescendants=sys.platform == "win32",
                                    memoryMetric=qualifier.MEMORY_METRICS[sys.platform])
+                    contributors = 1 if change == "driver" else 2
                     if sys.platform == "win32":
-                        process.update(processesIncludingDriver=2)
+                        process.update(processesIncludingDriver=contributors)
                     else:
-                        process.update(sampledProcessesIncludingDriver=2, memorySamples=3)
+                        process.update(sampledProcessesIncludingDriver=contributors, memorySamples=3)
                     workers = b'{"workers":1}\n'
                     prefix.with_suffix(".workers.json").write_bytes(b"{}" if change == "workers" else workers)
                     receipt.update(workerCount=1, workerCountSha256=qualifier.digest(workers))
@@ -127,6 +135,20 @@ class GeneratedTests(unittest.TestCase):
                     self.assertTrue(all(not case.root.exists() for case in staged.values()))
                     if change:
                         self.assertFalse((root / "output/qualification.json").exists())
+                        failure = json.loads((root / "output/failure.json").read_bytes())
+                        self.assertEqual(failure["source"], source)
+                        self.assertEqual(failure["engine"], engine)
+                        self.assertEqual(failure["package"], identity)
+                        self.assertEqual(failure["platform"], qualifier.sys.platform)
+                        self.assertEqual(failure["workload"], "large-document")
+                        self.assertEqual(failure["definitionSha256"], staged["large-document"].manifest["definitionSha256"])
+                        self.assertEqual(failure["observation"], len(self.attempts))
+                        self.assertEqual(failure["lastCompleteObservation"], len(self.attempts) - 1)
+                        phase = ("observer" if change in ("killed", "term") else
+                                 "staging" if change == "staging" else "verification")
+                        self.assertEqual(failure["phase"], phase)
+                        self.assertTrue(failure["error"])
+            self.assertFalse((root / "output/failure.json").exists())
             report = json.loads((root / "output/qualification.json").read_bytes())
             self.assertEqual(report["schemaVersion"], 2)
             self.assertEqual(report["source"], source)
@@ -154,6 +176,57 @@ class GeneratedTests(unittest.TestCase):
         self.exercise()
         self.exercise(correctness=True)
 
+    def test_callable_owner_restores_handler(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        linux = SimpleNamespace(platform="linux", version_info=sys.version_info, executable=sys.executable)
+        with patch.object(qualifier, "sys", linux):
+            self.exercise(correctness=True)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+            with self.assertRaises(InterruptedError):
+                self.exercise(change="term")
+            self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_only_positive_rss_contributes_to_sample(self):
+        members = {os.getpid(): 1, 21: 2, 22: 3, 23: 4}
+        with (patch.object(qualifier, "linux_processes", return_value={}),
+              patch.object(qualifier, "scope_members", return_value=members),
+              patch.object(Path, "read_text", side_effect=["VmRSS: 4 kB", FileNotFoundError(),
+                                                         "VmRSS: 0 kB", "VmRSS: 5 kB"])):
+            self.assertEqual(qualifier.linux_tree(contributors_only=True), ({os.getpid(): 1, 23: 4}, 9216))
+
+    def test_bounded_generated_process_retains_failed_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for out, err in ((1, 0), (0, 1), (1, 1), (0, 0)):
+                prefix = root / f"capture-{out}-{err}"
+                limit = qualifier.OUTPUT_LIMIT
+                command = [sys.executable, "-B", "-c",
+                           f"import sys; sys.stdout.buffer.write(b'x'*{limit + out}); "
+                           f"sys.stderr.buffer.write(b'y'*{limit + err}); sys.exit(3)"]
+                with (self.subTest(out=out, err=err),
+                      patch.object(qualifier, "performance_driver_command", return_value=command),
+                      patch.object(qualifier, "sys", SimpleNamespace(platform="win32")),
+                      patch.object(qualifier, "windows_job", return_value=lambda: dict(activeDescendants=0,
+                                                                                      peakTreeBytes=1234)),
+                      patch.object(qualifier, "_generated_summary") as summary):
+                    with self.assertRaisesRegex(ValueError, "exceeded" if out or err else "Expecting value"):
+                        qualifier.observe_owned("node", root / "cli", root, prefix, POLICY_PATH,
+                                                True, (root, "5.0.0"), "large-document")
+                    summary.assert_not_called()
+                    receipt = json.loads(prefix.with_suffix(".process.json").read_bytes())
+                    self.assertEqual(receipt["exitCode"], 3)
+                    self.assertEqual(receipt["peakTreeBytes"], 1234)
+                    self.assertFalse(receipt["timedOut"])
+                    self.assertEqual(receipt["activeDescendants"], 0)
+                    self.assertGreater(receipt["elapsedMs"], 0)
+                    self.assertEqual(receipt.get("truncatedStreams", []),
+                                     [key for key, extra in (("stdout", out), ("stderr", err)) if extra])
+                    for suffix, key, byte in ((".stdout.json", "resultSha256", b"x"),
+                                              (".stderr.txt", "stderrSha256", b"y")):
+                        data = prefix.with_suffix(suffix).read_bytes()
+                        self.assertEqual(len(data), limit)
+                        self.assertEqual(receipt[key], qualifier.digest(byte * limit))
+
     def test_interrupted_driver_is_reaped_without_losing_partial_output(self):
         processes = []
         class ShortDeadline(subprocess.Popen):
@@ -175,14 +248,15 @@ class GeneratedTests(unittest.TestCase):
             self.assertEqual(prefix.with_suffix(".driver.stderr.txt").read_bytes(), b"")
 
     def test_generated_refusals(self):
-        for change, reason in (("slow", "30000"), ("memory", "536870912"), ("order", "diagnostics"),
+        for change, reason in (("slow", "30000"), ("driver", "non-driver"),
+                               ("memory", "536870912"), ("order", "diagnostics"),
                                ("engine", "engine"), ("live", "descendants"), ("staging", "extra"),
                                ("stderr", "stderr"), ("process", "process"), ("workers", "workers"),
                                ("missing", "resources"), ("repeat", "between observations")):
             with self.subTest(change=change):
                 with self.assertRaisesRegex(ValueError, reason):
                     self.exercise(change=change)
-                self.assertEqual(len(self.attempts), 2 if change == "repeat" else 1)
+                self.assertEqual(len(self.attempts), {"repeat": 2, "slow": 3}.get(change, 1))
         with self.assertRaises(subprocess.TimeoutExpired):
             self.exercise(change="killed", correctness=True)
         self.assertEqual(len(self.attempts), 1)
@@ -265,8 +339,9 @@ class QualificationTests(unittest.TestCase):
             (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
             entry, admitted = qualifier.measurement_cli(cli)
             measured = []
-            def observe(command, _cwd, _environment, stdout, stderr, *, measure):
+            def observe(command, _cwd, _environment, stdout, stderr, *, measure, generated):
                 self.assertTrue(measure)
+                self.assertFalse(generated)
                 measured.append(command)
                 stdout.write_text(json.dumps({
                     "schemaVersion": 7, "package": {"version": "5.0.0"}, "tools": {},

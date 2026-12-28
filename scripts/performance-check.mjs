@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
   performanceEntry,
@@ -70,6 +72,21 @@ if (root === "--validate-result") {
   if (config && backend === "first-party" && owner.version.startsWith("5.")) {
     // Generated checks have one invocation override and no execution profile.
     // Resolve the trusted defaults outside the measured package process.
+    const { entry: configuration } = performanceEntry(
+      join(owner.directory, "src", "configuration.js"),
+      owner,
+      "Resolved configuration",
+    );
+    const identities = await import(pathToFileURL(configuration));
+    for (const key of [
+      "defaultConfigurationSha256",
+      "policyResolverInputsSha256",
+    ])
+      if (
+        typeof identities[key] !== "string" ||
+        result[key] !== identities[key]
+      )
+        throw new Error(`Generated ${key} differs from the installed package.`);
     const { reportedResourcePolicy, resolveResourcePolicy } =
       await import("../src/resource-controls.js");
     const { effectivePolicy } = await import("../src/preset.js");
@@ -120,7 +137,11 @@ if (root === "--validate-result") {
     mode: "check",
     analyzerLimits,
     ...(config ? { config } : {}),
-    gitExecutablePath,
+    // Generated roots have no tracked inventory, even under a Git checkout.
+    // Historical corpora supply an admitted absolute Git executable.
+    ...(gitExecutablePath === "" && config && backend === "first-party"
+      ? { reconciliationInventory: [] }
+      : { gitExecutablePath }),
   });
   if (workerPath)
     writeFileSync(workerPath, JSON.stringify({ workers }) + "\n", {
