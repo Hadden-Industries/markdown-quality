@@ -243,6 +243,7 @@ export function commandEvents({
     );
   }
   return {
+    checkDelivery: state.checkDelivery,
     prefix,
     written,
     terminal,

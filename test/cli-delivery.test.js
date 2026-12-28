@@ -492,10 +492,15 @@ for (const ack of [1, 2])
     },
   );
 test("human ambiguous rename identifies uncertain destination and pending count", (t) => {
-  const root = consumer(t, original);
+  const root = consumer(t, {
+    "0\u2028.md": "_first_\n",
+    "1\u202ea.md": "_a_\n",
+    "b.md": "_b_\n",
+  });
   const path = driver(
     root,
     'throw Object.assign(new Error("lost"),{code:"EIO"});',
+    ["format", "--write", "0\u2028.md", "1\u202ea.md", "b.md"],
   );
   writeFileSync(
     path,
@@ -511,8 +516,12 @@ test("human ambiguous rename identifies uncertain destination and pending count"
   });
   assert.ifError(child.error);
   assert.equal(child.status, 2);
-  verify(root, "*a*\n");
-  assert.match(child.stderr.toString(), /Uncertain: "a\.md"/u);
+  assert.equal(readFileSync(join(root, "0\u2028.md"), "utf8"), "*first*\n");
+  assert.equal(readFileSync(join(root, "1\u202ea.md"), "utf8"), "*a*\n");
+  assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_b_\n");
+  assert.match(child.stderr.toString(), /Uncertain: "1\\u202ea\.md"/u);
+  assert.match(child.stderr.toString(), /Confirmed: \["0\\u2028\.md"\]/u);
+  assert.doesNotMatch(child.stderr.toString(), /[\u2028\u202e]/u);
   assert.match(child.stderr.toString(), /Pending: 1/u);
 });
 // Adapted from JSON Quality v2.0.0 tests/cli-failure-resources.test.js.

@@ -27,15 +27,16 @@ export async function main(args = process.argv.slice(2)) {
     stage = "admission";
   let failureCommand = null;
   let cancel;
-  function effectSummary() {
+  async function effectSummary() {
     let effects = "";
     if (result && (result.writtenPaths.length || trusted?.uncertainPath)) {
+      const { terminalText } = await import("./contracts.js");
       const pending = result.documentResults.filter(
         (record) =>
           record.writeStatus === "pending" &&
           record.path !== trusted.uncertainPath,
       ).length;
-      effects = `Filesystem effects. Pending: ${pending}. Uncertain: ${JSON.stringify(trusted.uncertainPath ?? null)}. Confirmed: ${JSON.stringify(result.writtenPaths)}.\n`;
+      effects = `Filesystem effects. Pending: ${pending}. Uncertain: ${terminalText(JSON.stringify(trusted.uncertainPath ?? null))}. Confirmed: ${terminalText(JSON.stringify(result.writtenPaths))}.\n`;
     }
     return effects;
   }
@@ -154,7 +155,6 @@ export async function main(args = process.argv.slice(2)) {
       return commandEvents({ requestId, admitted, resources, ...context });
     }
     function reserve(records, receipt = false) {
-      if (delivery.remaining === null) return;
       // Measure one record at a time without retaining a second encoded report.
       let size = 0;
       for (const record of records) {
@@ -163,11 +163,12 @@ export async function main(args = process.argv.slice(2)) {
         size += Buffer.byteLength(JSON.stringify(record)) + 1;
         delivery.check(size);
       }
+      records.checkDelivery?.(size);
     }
     async function sendEvents(context, receipt = false) {
       // Like JSON Quality v2.0.0 cli-failure.js, account for the complete
       // encoding before touching the sink, even after execution has expired.
-      if (delivery.remaining !== null) reserve(events(context), receipt);
+      reserve(events(context), receipt);
       outputStarted = true;
       await delivery.records(events(context), receipt);
     }
@@ -344,7 +345,9 @@ export async function main(args = process.argv.slice(2)) {
       trusted.beforeWrites = async (provisional) => {
         const context = { result: provisional, trusted, request };
         try {
-          if (delivery.remaining !== null) {
+          // Validate the entire prospective receipt before exposing a prefix
+          // or authorizing a replacement, including with unlimited output.
+          if (ndjson || delivery.remaining !== null) {
             const planned = provisional.documentResults
               .filter((record) => record.writeStatus === "pending")
               .map((record) => record.path);
@@ -448,7 +451,7 @@ export async function main(args = process.argv.slice(2)) {
       await deliver(
         process.stderr,
         humanSummary(result) +
-          (physicalWrite && result.exitCode === 2 ? effectSummary() : ""),
+          (physicalWrite && result.exitCode === 2 ? await effectSummary() : ""),
       );
     process.exitCode = result.exitCode;
   } catch (error) {
@@ -483,7 +486,7 @@ export async function main(args = process.argv.slice(2)) {
       } else {
         // Never mix an error report into a source stream or a partial JSON report.
         const { terminalText } = await import("./contracts.js");
-        const effects = effectSummary();
+        const effects = await effectSummary();
         await delivery.failure(
           `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(failureCommand) : ""}${effects}`,
         );
@@ -501,7 +504,7 @@ export async function main(args = process.argv.slice(2)) {
     } catch {
       if (ndjson && result?.writtenPaths.length && process.exitCode !== 2)
         await writeFailure(
-          "OUTPUT_FAILED: Writer shutdown failed.\n" + effectSummary(),
+          "OUTPUT_FAILED: Writer shutdown failed.\n" + (await effectSummary()),
           { ...failureDelivery, maxOutputBytes: delivery.remaining },
         );
       process.exitCode = 2;

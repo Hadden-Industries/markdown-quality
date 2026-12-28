@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { canonicalJson, digest, residualAllowed } from "./contracts.js";
 import { isCanonicalRelativePath } from "./canonical-path.js";
+import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
 
 export function requireEvent(condition) {
@@ -86,10 +87,65 @@ export function requireOperationalFailure(code, stage, physicalWrite) {
   );
 }
 
+function validateOpening(open) {
+  const expected = new Set(inventory(false).map((item) => item.name));
+  if (open.operationScope?.selectionBasis)
+    for (const key of [
+      "maximumSourceBytes",
+      "maximumOutputBytes",
+      "maximumNormalizationChanges",
+      "maximumWritePaths",
+    ])
+      expected.add(key);
+  for (const item of open.limits) {
+    if (item.name === "maxRequestIdCodePoints" && item.value !== null)
+      requireEvent(Array.from(open.requestId).length <= Number(item.value));
+    requireEvent(
+      expected.delete(item.name) &&
+        item.value !== "0" &&
+        Number.isSafeInteger(Number(item.value)),
+    );
+  }
+  requireEvent(!expected.size);
+  // A file observed in more than one opening role still has one byte identity.
+  const identities = new Map();
+  function member(path, sha) {
+    if (!isCanonicalRelativePath(path) || !path.isWellFormed()) return false;
+    if (identities.has(path)) return identities.get(path) === sha;
+    identities.set(path, sha);
+    return true;
+  }
+  const policy = ({
+    configurationOrigin: origin,
+    configurationBytesSha256: sha,
+  }) =>
+    origin &&
+    member(origin.path, sha) &&
+    (origin.kind === "file") === (sha !== null);
+  requireEvent(
+    (["intrinsic", "profile"].includes(open.policyOrigin)
+      ? open.configurationOrigin === null &&
+        open.configurationBytesSha256 === null
+      : policy(open)) &&
+      (open.policyOrigin === "override"
+        ? open.configurationOrigin.kind === "file" &&
+          open.rootPolicy &&
+          policy(open.rootPolicy)
+        : open.rootPolicy === null) &&
+      (open.policyOrigin === "profile") ===
+        (open.effectiveConfigurationSha256 === null) &&
+      (["absent", "file"].includes(open.profile.kind)
+        ? member(open.profile.path, open.profile.bytesSha256)
+        : open.profile.path === null) &&
+      (open.profile.kind === "file") === (open.profile.bytesSha256 !== null),
+  );
+}
+
 /** Command-local ledger. Inputs and proposed effects are never inferred from
  * terminal counts. The same counters bind the writer's prefix and the reader's
  * observations, including after a partially successful replacement batch. */
 export function eventState(open) {
+  validateOpening(open);
   const {
     requestId,
     operation,
@@ -126,6 +182,7 @@ export function eventState(open) {
   // operation.js admits input (including dependencies) and output batches
   // separately. An input read that failed admission can still have a digest.
   let inputBytes = 0n,
+    possibleCrossing = 0n,
     outputBytes = 0n,
     diagnosticBytes = 2n;
   const documentFindings = new Map();
@@ -148,6 +205,7 @@ export function eventState(open) {
     events = hash();
   let assessed = 0,
     targetRead = false,
+    unread = false,
     skipped = 0,
     findings = 0,
     changes = 0,
@@ -155,6 +213,8 @@ export function eventState(open) {
     firstAnchor,
     lastOrdinal,
     refusalPhase,
+    needsMerge = false,
+    merged = false,
     refusals = 0,
     profileSeen = false,
     blocked = false,
@@ -186,9 +246,16 @@ export function eventState(open) {
   // known census even when a later operation fails. Untracked paths need
   // no Git decision and repository omissions need not be named targets.
   function reconcile(failed) {
-    // Dependencies may include the read that crossed the batch limit.
-    // Candidate publication follows successful graph resolution.
-    if (!failed || candidates.size) within("maxTotalSourceBytes", inputBytes);
+    // Like JSON Quality v2.0.0 command-result.js, a known stdin selection
+    // always denotes one buffer. Unknown populations use a compact failure.
+    if (stdin) requireEvent(sources.size === 1);
+    // Each digest is observed before aggregate admission. At most one read
+    // can cross the limit. Graph completion (and thus any candidate) proves
+    // all reads were admitted, even if a later publication fails.
+    within(
+      "maxTotalSourceBytes",
+      inputBytes - (failed && !candidates.size ? possibleCrossing : 0n),
+    );
     if (namedPreflight) requireEvent(sources.size > skipped);
     within("maxTotalSourceBytes", outputBytes);
     for (const [path, decision] of decisions)
@@ -257,8 +324,10 @@ export function eventState(open) {
         return "prose";
       case "STRUCTURE_CHANGED":
       case "OVERLAPPING_EDITS":
-        // These can occur in either the prose pass or the fragment merge.
-        requireEvent(target);
+        // Failed prose planning retains the original. A failed fragment
+        // merge retains only the prose candidate, after reverse inventory.
+        requireEvent(target && !edits.get(path)?.fragment);
+        needsMerge ||= changed.has(path);
         return "edit";
       default:
         requireEvent(false);
@@ -319,17 +388,21 @@ export function eventState(open) {
               (event.analysisStatus === "not-requested" &&
                 event.sha256 === null)) &&
             (!event.peerReason || (repair && full)) &&
+            (event.peerReason !== "git-ignored" || !decisions.has(path)) &&
             (event.peerReason !== "preflight" || namedPreflight) &&
             (!event.outsideDiscovery || (namedPreflight && !event.peerReason)),
         );
-        // The per-document check precedes the digest. A completed assessment
-        // also proves batch admission, even if a later read failed.
-        if (event.sha256) within("maxSourceBytes", event.byteLength);
-        if (event.analysisStatus === "completed") {
-          assessed++;
-          inputBytes += BigInt(event.byteLength);
-          within("maxTotalSourceBytes", inputBytes);
-        }
+        // Physical sources are read in the emitted UTF-8 order. Only
+        // the last observed incomplete one could have failed admission.
+        // Stdin already passed both byte checks before analysis.
+        if (event.sha256) {
+          requireEvent(!unread);
+          const bytes = documentBytes(event.byteLength);
+          inputBytes += bytes;
+          possibleCrossing =
+            !stdin && event.analysisStatus === "incomplete" ? bytes : 0n;
+        } else unread = true;
+        if (event.analysisStatus === "completed") assessed++;
         if (event.peerReason) skipped++;
         if (event.sha256 && !stdin) {
           physical(checked, event);
@@ -341,14 +414,24 @@ export function eventState(open) {
         }
         sources.set(path, event);
         break;
-      case "dependency":
-        requireEvent(!raw && !inspect && !source && !dependencies.has(path));
+      case "dependency": {
+        requireEvent(
+          !raw && !inspect && !unread && !source && !dependencies.has(path),
+        );
         dependencies.add(path);
         within("maxReadDependencyDocuments", dependencies.size);
-        inputBytes += documentBytes(event.byteLength);
+        // Dependencies follow all source reads but are published sorted,
+        // not in read order. The largest possible final read gives the
+        // observable lower bound without guessing graph traversal order.
+        const bytes = documentBytes(event.byteLength);
+        inputBytes += bytes;
+        if (dependencies.size === 1 || bytes > possibleCrossing)
+          possibleCrossing = bytes;
+        if (path.endsWith(".md")) reverseDependencies.add(path);
         break;
+      }
       case "diagnostic": {
-        requireEvent(!inspect && source);
+        requireEvent(!inspect && source?.sha256);
         const blocking =
           event.severity === "error" ||
           (strict && event.severity === "warning");
@@ -395,6 +478,7 @@ export function eventState(open) {
       case "normalization-preview-change": {
         if (event.kind === "local-fragment") {
           requireEvent(open.updateLinks);
+          merged = true;
           fragments.add(event.afterByteLength + ":" + event.afterSha256);
         }
         requireEvent(
@@ -419,7 +503,18 @@ export function eventState(open) {
             event.sourceLine !== "0" &&
             event.sourceColumn !== "0",
         );
+        // A whole-source replacement leaves no other bytes or edit spans.
+        if (start === 0n && end === BigInt(source.byteLength)) {
+          const candidate = changed.get(path);
+          requireEvent(
+            event.beforeSha256 === source.sha256 &&
+              event.afterSha256 === candidate.candidateSha256 &&
+              event.afterByteLength === candidate.candidateByteLength,
+          );
+        }
         edits.set(path, {
+          prose: edit.prose || event.kind === "prose-nfc",
+          fragment: edit.fragment || event.kind === "local-fragment",
           end,
           size: edit.size + BigInt(event.afterByteLength) - (end - start),
         });
@@ -448,7 +543,7 @@ export function eventState(open) {
         const ordinal = positiveInteger(event.headingOrdinal);
         requireEvent(
           operation === "normalize" &&
-            changed.has(path) &&
+            edits.get(path)?.prose &&
             (previous === undefined ||
               (previous === path
                 ? ordinal > lastOrdinal
@@ -548,6 +643,14 @@ export function eventState(open) {
     // preflight is observed, a later write error cannot erase the inventory.
     if (!failed || preflight || refusalPhase === "reference")
       requireEvent(Boolean(firstAnchor) === (backlinkCoverage !== null));
+    // A reference or prose refusal stops the batch before fragment merges.
+    // The edit list may itself be interrupted before anchors are published.
+    if (needsMerge || (merged && (!failed || firstAnchor || refusals)))
+      requireEvent(
+        (!refusals || refusalPhase === "edit") &&
+          backlinkCoverage &&
+          backlinkCoverage.inventoriedDocuments !== "0",
+      );
     if (backlinkCoverage) {
       const count = BigInt(backlinkCoverage.inventoriedDocuments);
       within("maxPathsPerSelectionStage", count);
@@ -569,7 +672,6 @@ export function eventState(open) {
           (inspect || disabled || assessed === sources.size) &&
           (full || sources.size > 0) &&
           (full || !omitted.size) &&
-          (!stdin || sources.size === 1) &&
           preflight === (repair && !blocked) &&
           (dryRun || blocked || written === changed.size),
       );
@@ -645,5 +747,10 @@ export function eventState(open) {
     observe(final);
     return { ...final, eventsSha256: events.digest("hex") };
   }
-  return { accept, preflightEvent, finish };
+  return {
+    accept,
+    preflightEvent,
+    finish,
+    checkDelivery: (bytes) => within("maxToolOutputBytes", bytes),
+  };
 }

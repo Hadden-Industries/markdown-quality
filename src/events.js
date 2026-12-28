@@ -9,7 +9,6 @@ import {
   requireOperationalFailure,
 } from "./event-state.js";
 import { isCanonicalRelativePath } from "./canonical-path.js";
-import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
 
 const schema = JSON.parse(
@@ -43,49 +42,6 @@ export function validateMarkdownEvent(event) {
   );
   return event;
 }
-function validateOpening(open, deliveredBytes) {
-  const expected = new Set(inventory(false).map((item) => item.name));
-  if (open.operationScope?.selectionBasis)
-    for (const key of [
-      "maximumSourceBytes",
-      "maximumOutputBytes",
-      "maximumNormalizationChanges",
-      "maximumWritePaths",
-    ])
-      expected.add(key);
-  for (const item of open.limits) {
-    if (item.name === "maxRequestIdCodePoints" && item.value !== null)
-      requireEvent(Array.from(open.requestId).length <= Number(item.value));
-    if (item.name === "maxToolOutputBytes" && item.value !== null)
-      requireEvent(BigInt(deliveredBytes) <= BigInt(item.value));
-    requireEvent(
-      expected.delete(item.name) &&
-        item.value !== "0" &&
-        Number.isSafeInteger(Number(item.value)),
-    );
-  }
-  requireEvent(!expected.size);
-  const policy = ({
-    configurationOrigin: origin,
-    configurationBytesSha256: sha,
-  }) =>
-    origin &&
-    isCanonicalRelativePath(origin.path) &&
-    (origin.kind === "file") === (sha !== null);
-  requireEvent(
-    (["intrinsic", "profile"].includes(open.policyOrigin)
-      ? open.configurationOrigin === null &&
-        open.configurationBytesSha256 === null
-      : policy(open)) &&
-      (open.policyOrigin === "override"
-        ? open.rootPolicy && policy(open.rootPolicy)
-        : open.rootPolicy === null) &&
-      (open.profile.path === null ||
-        isCanonicalRelativePath(open.profile.path)) &&
-      (open.profile.kind === "file") === (open.profile.bytesSha256 !== null),
-  );
-}
-
 /** Read the original stdout bytes only after EOF. The caller must attest clean
  * delivery and pass the immediately observed producer status, even on failure.
  * Optional files identify named physical targets, including a named repair
@@ -145,8 +101,8 @@ export function validateMarkdownStream(
     return records;
   }
   requireEvent(["selection", "execution"].includes(first.type));
-  validateOpening(first, bytes.byteLength);
   const state = eventState(first);
+  state.checkDelivery(bytes.byteLength);
   for (let i = 1; i < records.length - 1; i++) state.accept(records[i]);
   const final = records.at(-1);
   requireEvent(

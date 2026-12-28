@@ -224,6 +224,7 @@ test("NFC preview records original byte spans, replacement hashes, and residual 
 test("repository preflight binds peers separately and refuses an untouched failing document", (t) => {
   const root = consumer(t, { "a.md": "_text_\n", "b.md": "_peer_\n" });
   fixtureGit(root, "init", "-q");
+  fixtureGit(root, "add", "--", "b.md");
   const records = receive(
     root,
     ["format", "--write", "--preflight=repository", "a.md"],
@@ -233,6 +234,13 @@ test("repository preflight binds peers separately and refuses an untouched faili
   assert.equal(last.type, "write-failure");
   assert.equal(last.code, "REPAIR_REFUSED");
   assert.equal(last.writtenPathCount, "0");
+  assert.ok(
+    records.some((e) => e.type === "reconciliation" && e.path === "b.md"),
+  );
+  rejectEvidence(records, 1, (stream) => {
+    stream.find((e) => e.type === "source" && e.path === "b.md").peerReason =
+      "git-ignored";
+  });
   assert.equal(last.skippedPathCount, "1");
   assert.equal(last.selectedPathCount, "1");
   assert.equal(last.assessedPathCount, "2");
@@ -373,6 +381,28 @@ test("the private CLI reader refuses missing or contradictory observations", asy
     ["a.md", "b.md"],
   );
   validateCliOutcome(frame, request, 0, policy);
+  // Supply the literal POSIX profile observation on every host, including
+  // Windows where a backslash in a filename cannot be created on disk.
+  const { commandEvents } = await import("../src/cli-events.js");
+  const { admitCli } = await import("../src/cli-admission.js");
+  const admitted = admitCli([
+    "format",
+    "--write",
+    "--ndjson",
+    "--no-capacity-limits",
+    "a.md",
+  ]);
+  const origin = { kind: "file", path: "p\\one.json", bytesSha256: sha("{}") };
+  assert.throws(
+    () =>
+      commandEvents({
+        requestId: "proof",
+        admitted,
+        result: frame.result,
+        trusted: { ...internal, profileSnapshot: { origin } },
+      }),
+    { code: "INVALID_EVENT" },
+  );
   for (const mutate of [
     (f) => (f.selectionComplete = false),
     (f) => f.inputs.pop(),
@@ -726,6 +756,10 @@ test("completed analysis binds distinct input, dependency, diagnostic and delive
   );
   assert.equal(dependencyFailure.at(-1).code, "BATCH_LIMIT");
   assert.equal(dependencyFailure.at(-1).dependencyCount, "1");
+  rejectEvidence(dependencyFailure, 2, (stream) => {
+    stream[0].limits.find((x) => x.name === "maxTotalSourceBytes").value =
+      String(sizes[0] - 1);
+  });
   const failed = receive(
     root,
     [
@@ -802,6 +836,9 @@ test("fragment identities match raw and encoded spellings of a changed anchor", 
     fragments.map((e) => e.afterSha256),
     [sha("café"), sha("caf%C3%A9")],
   );
+  rejectEvidence(records, 0, (stream) => {
+    stream.find((e) => e.type === "anchor-change").path = "b.md";
+  });
   for (const fragment of fragments)
     rejectEvidence(records, 0, (stream) => {
       stream[records.indexOf(fragment)].afterSha256 = sha("other");
@@ -983,6 +1020,13 @@ test("policy and prose refusals precede backlink inventory", (t) => {
     "UNREPAIRABLE_NORMALIZATION_BOUNDARY",
   );
   assert.equal(prose.at(-1).backlinkCoverage.inventoriedDocuments, "0");
+  for (const code of ["STRUCTURE_CHANGED", "OVERLAPPING_EDITS"])
+    rejectEvidence(prose, 1, (stream) => {
+      Object.assign(
+        stream.find((e) => e.type === "refusal"),
+        { code, path: "a.md" },
+      );
+    });
   rejectEvidence(prose, 1, (stream) => {
     stream.find((e) => e.type === "refusal").path = "a.md";
   });
@@ -1127,4 +1171,144 @@ test("profile sample admission follows ordinary disabled and scalar capacity con
         });
     }
   }
+});
+
+test("opening admission binds policy files, profile members and limits before preflight", (t) => {
+  const root = consumer(t, { "a.md": "Fine.\n" });
+  const stream = receive(
+    root,
+    ["format", "--dry-run", "--config", ".markdown-quality.json", "a.md"],
+    0,
+  );
+  const opening = stream[0];
+  assert.equal(
+    opening.rootPolicy.configurationBytesSha256,
+    sha(readFileSync(join(root, ".markdown-quality.json"))),
+  );
+  for (const change of [
+    (open) => {
+      open.rootPolicy.configurationBytesSha256 = sha("other");
+    },
+    (open) => {
+      open.profile = {
+        kind: "file",
+        path: "p\\one.json",
+        bytesSha256: sha("{}"),
+      };
+    },
+    (open) => {
+      open.limits.find((x) => x.name === "maxRequestIdCodePoints").value = "4";
+    },
+  ]) {
+    rejectEvidence(stream, 0, ([open]) => change(open));
+    const changed = structuredClone(opening);
+    change(changed);
+    assert.throws(() => eventState(changed), { code: "INVALID_EVENT" });
+  }
+});
+test(
+  "literal backslash profile cannot authorize a replacement",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const path = "p\\one.json";
+    const root = consumer(t, {
+      "a.md": "_a_\n",
+      [path]: '{"schemaVersion":4}',
+    });
+    for (const options of [[], ["--no-capacity-limits"]]) {
+      const failure = receive(
+        root,
+        ["format", "--write", "--execution-profile", path, ...options, "a.md"],
+        2,
+      );
+      assert.equal(failure.length, 1);
+      assert.equal(failure[0].writtenPathCount, "0");
+      assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+    }
+  },
+);
+test("completed backlink inventory includes even unrelated Markdown reads", (t) => {
+  const root = consumer(t, {
+    "a.md": "# Cafe\u0301\n",
+    "b.md": "Unrelated.\n",
+  });
+  const records = receive(
+    root,
+    ["normalize", "--dry-run", "--update-links", "a.md"],
+    0,
+  );
+  assert.equal(records.find((e) => e.type === "dependency").path, "b.md");
+  assert.equal(records.at(-1).backlinkCoverage.inventoriedDocuments, "2");
+  rejectEvidence(records, 0, (stream) => {
+    stream.at(-1).backlinkCoverage.inventoriedDocuments = "1";
+  });
+});
+test("failed batch accounts for earlier incomplete sources before the crossing read", (t) => {
+  const root = consumer(t, {
+    "a.md": "Hello.\n",
+    "b.md": Buffer.alloc(7, 255),
+  });
+  const args = ["normalize", "--dry-run", "a.md", "b.md"];
+  const records = receive(root, args, 2);
+  assert.deepEqual(
+    records
+      .filter((e) => e.type === "source")
+      .map((e) => [e.analysisStatus, e.byteLength]),
+    [
+      ["incomplete", "7"],
+      ["incomplete", "7"],
+    ],
+  );
+  rejectEvidence(records, 2, (stream) => {
+    stream[0].limits.find((x) => x.name === "maxTotalSourceBytes").value = "6";
+  });
+  const crossed = receive(root, [...args, "--max-total-source-bytes", "7"], 2);
+  assert.equal(crossed.at(-1).code, "BATCH_LIMIT");
+  assert.equal(
+    crossed.find((e) => e.path === "b.md").sha256,
+    sha(Buffer.alloc(7, 255)),
+  );
+});
+test("whole-document NFC edit binds both byte identities", (t) => {
+  const root = consumer(t, { "a.md": "e\u0301" });
+  const records = receive(root, ["normalize", "--dry-run", "a.md"], 0);
+  const edit = records.find((e) => e.type === "normalization-preview-change");
+  assert.deepEqual(
+    [edit.beforeSha256, edit.afterSha256],
+    [sha("e\u0301"), sha("\u00e9")],
+  );
+  for (const key of ["beforeSha256", "afterSha256"])
+    rejectEvidence(records, 0, (stream) => {
+      stream[records.indexOf(edit)][key] = sha("other");
+    });
+});
+test("failed stdin assessment still names only one input", (t) => {
+  const root = consumer(t, { "z.md": Buffer.of(255) });
+  const records = receive(
+    root,
+    ["check", "--stdin", "--stdin-filepath", "a.md"],
+    2,
+    "[Z](z.md#z)\n",
+  );
+  assert.equal(records.at(-1).selectedPathCount, "1");
+  rejectEvidence(records, 2, (stream) => {
+    const i = stream.findIndex((e) => e.type === "source");
+    stream.splice(i + 1, 0, { ...stream[i], path: "b.md" });
+    stream.at(-1).selectedPathCount = "2";
+    stream.at(-1).assessedPathCount = String(
+      2 * Number(stream.at(-1).assessedPathCount),
+    );
+  });
+});
+test("unread sources cannot have layout findings", (t) => {
+  const root = consumer(t, { "a.md": Buffer.of(255), "b.md": "_b_\n" });
+  const diagnostic = receive(root, ["check", "b.md"], 1).find(
+    (e) => e.type === "diagnostic" && e.rule === "layout",
+  );
+  const records = receive(root, ["check", "a.md", "b.md"], 2);
+  assert.equal(records.find((e) => e.path === "b.md").sha256, null);
+  rejectEvidence(records, 2, (stream) => {
+    stream.splice(-1, 0, diagnostic);
+    stream.at(-1).findingCount = "1";
+  });
 });
