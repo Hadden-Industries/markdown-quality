@@ -79,26 +79,91 @@ export function cliFailureControls(invocation = {}) {
     ]),
   );
 }
+const isRepair = (command) => ["format", "normalize"].includes(command);
 export function usage(command, qualification = false) {
   if (qualification)
     return `Usage: markdown-quality-qualify-git ${qualificationFlags.map((flag) => (flag === "profile" ? "[--profile VALUE]" : `--${flag} ${flag.endsWith("sha256") ? "HEX" : "VALUE"}`)).join(" ")}\nDiscovery: --help, -h, --version, -v. Operations emit NDJSON. Use --request-id ID for correlation. Flags override ${identities.map(identityEnvironment).join(", ")}.\n${controlHelp(true)}\nRepeatedly checks immutable Git Markdown under trusted policy. Caller resource overrides apply before trusted profile reads and remain bound through staging and observation. Use markdown-quality inspect-profile for profile inspection.\n`;
-  const operation = commands.includes(command)
-    ? command
-    : "<check|format|normalize|inspect|inspect-profile>";
-  return `Usage: markdown-quality ${operation} [options] [--all | [--] FILE ...]\n
-Discovery: --help, -h, --version, -v. Command help: markdown-quality ${commands.includes(command) ? command : "check"} --help.
-Repairs: format and normalize require exactly one of --write or --dry-run and either named files or --all for filesystem input. Preview prepares real candidates without writes. Run check for the policy verdict.
-Named repairs: --preflight=repository checks all discovered peers against the proposed changes. Only named files may change. Without it, only selected files and necessary dependencies are read. normalize --update-links also searches local backlinks when anchors change.
-Input: --root PATH, --config PATH. Options may precede the command or appear among root-relative literal names. Use -- before a leading hyphen. Supply at least one name after --. With no names, check and inspect use --all.
-Full discovery requires the Git worktree root and uses include (.md by default). Named reads may check ordinary exclusions. Repairs require .md or a specific root opt-in and permission under both root and override policies. MDX is unsupported. Selected success is not complete-repository acceptance.
-Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
-Root defaults to cwd. Use --root for another directory. Named repairs in Git require the worktree root and refuse ignored untracked files.
-UTF-8 filters: check|format|normalize --stdin [--stdin-filepath docs/a.md]. A named input uses project policy. With no name or with --raw, only intrinsic GFM checks apply. --raw accepts --contract '{"path":"a.md","format":"gfm"}' and rejects project options and --update-links.
-Pipe or redirect input. Transforms emit only source on stdout, reject --ndjson and repair modes, and never write checkout files. Stream check supports --ndjson.
-Output: --ndjson emits versioned events on stdout. Supply --request-id ID for correlation (default ceiling 1024 Unicode code points). Require the decisive record, EOF and producer exit. Human findings and summaries use stderr. --quiet suppresses routine success summaries, never findings or failures. --diagnostic-display-level info|warning|error filters only human presentation. Both display flags conflict with --ndjson. --strict makes warnings block.
-Execution: --concurrency N, --execution-profile PATH, ${controlHelp(false)} Caller overrides also govern early failure delivery. Profile defaults to .markdown-quality-execution.json at the root. Limits include actual JSON/base64 framing and complete result bytes. Unlimited removes package ceilings, not OS/runtime limits.
-inspect-profile reports profile facts without analysis and accepts only root, execution-profile, resource controls, request-id and ndjson.
-Exit: 0 completed operation (preview/repair is not check evidence), 1 completed policy failure or refused repair, 2 invalid input, incomplete operation, cleanup or delivery failure. Discard partial stdout after failure.\n`;
+  // Adapted from JSON Quality v2.0.0 src/commands.js (usage and commandHelp).
+  // Discovery and rejection share the same synopsis without reading project state.
+  const selected = commands.includes(command) ? command : undefined;
+  const operation = selected ?? "<" + commands.join("|") + ">";
+  const repair = !selected || isRepair(selected);
+  const check = !selected || selected === "check";
+  const normalize = !selected || selected === "normalize";
+  const profile = selected === "inspect-profile";
+  const synopsis = profile
+    ? " [options]"
+    : selected && repair
+      ? " (--write | --dry-run) [options] (--all | [--preflight=repository] [--] FILE ...)\n       markdown-quality " +
+        selected +
+        " --stdin [--stdin-filepath A.md] [--raw]"
+      : " [options] [--all | [--] FILE ..." + (check ? " | --stdin" : "") + "]";
+  return (
+    [
+      "Usage: markdown-quality " + operation + synopsis,
+      "Discovery accepts --help (-h), COMMAND --help or --version (-v) alone.",
+      "Root defaults to cwd. Use --root PATH for another directory.",
+      ...(!profile
+        ? [
+            "Use --config PATH for a policy override. Options may precede the command or appear among root-relative literal names. Use -- before a leading hyphen. Supply at least one name after --.",
+            "Full discovery requires the Git worktree root and uses include (.md by default). MDX is unsupported. Selected success is not complete-repository acceptance.",
+            "Use --concurrency N for a positive worker count. --strict makes warnings block. --quiet suppresses routine success summaries. --diagnostic-display-level info|warning|error filters human presentation. Both display flags conflict with --ndjson.",
+          ]
+        : []),
+      ...(!selected || selected === "inspect" || selected === "check"
+        ? [
+            "With no names, " +
+              (selected ?? "check and inspect") +
+              " defaults to --all. Named reads may include ordinary exclusions.",
+            "Example: markdown-quality " +
+              (selected ?? "check") +
+              ' --root . -- "docs/my file.md"',
+          ]
+        : []),
+      ...(check
+        ? [
+            "Physical check allows hard-linked reads by default. Use --reject-hard-linked-document-reads to require single-link documents or --allow-hard-linked-document-reads to explicitly retain the default.",
+          ]
+        : []),
+      ...(repair
+        ? [
+            "Filesystem transforms require --write or --dry-run and exactly one selection, literal files or --all. Preview prepares real candidates without writes. Run check for the policy verdict.",
+            "Repairs require .md or a specific root opt-in and permission under root and override policies. Named repairs in Git require the worktree root and refuse ignored untracked files.",
+            "--preflight=repository checks all discovered peers against proposed changes. Only named files may change. Otherwise only selected files and necessary dependencies are read.",
+            "Example: markdown-quality " +
+              (selected ?? "format") +
+              " --dry-run -- docs/a.md",
+          ]
+        : []),
+      ...(normalize
+        ? [
+            "normalize --update-links also searches local backlinks when anchors change. Raw input rejects --update-links.",
+          ]
+        : []),
+      ...(check || repair
+        ? [
+            "Pipe or redirect UTF-8 to --stdin [--stdin-filepath docs/a.md]. A named input uses project policy. With no name or with --raw, only intrinsic GFM checks apply.",
+            '--raw accepts --contract \'{"path":"a.md","format":"gfm"}\' and rejects project options.',
+            ...(repair
+              ? [
+                  "Stream transforms emit only source on stdout, reject --ndjson and repair modes, and never write checkout files.",
+                ]
+              : []),
+            ...(check ? ["Stream check supports --ndjson."] : []),
+          ]
+        : []),
+      ...(!selected || profile
+        ? [
+            "inspect-profile reports profile facts without analysis or file selection.",
+          ]
+        : []),
+      "--ndjson emits versioned events on stdout. Supply --request-id ID for correlation (default ceiling 1024 Unicode code points). Require the decisive record, EOF and producer exit. Human findings and summaries use stderr.",
+      "Use --execution-profile PATH to override .markdown-quality-execution.json at the root. " +
+        controlHelp(false, repair),
+      "Caller overrides also govern early failure delivery. Limits include JSON/base64 framing and complete result bytes. Unlimited removes package ceilings, not OS/runtime limits.",
+      "Exit 0 means completion. Exit 1 means policy failure or refused repair. Exit 2 means invalid input, incomplete operation, cleanup or delivery failure. Discard partial stdout after failure.",
+    ].join("\n") + "\n"
+  );
 }
 const strings = [
   "request-id",
@@ -292,7 +357,7 @@ export function admitCli(args, qualification = false, delivery = {}) {
     )
       bad("Specify only one hard-linked document read flag.");
   }
-  const repair = ["format", "normalize"].includes(command);
+  const repair = isRepair(command);
   const stdin = values.stdin === true;
   let inputPath = values["stdin-filepath"];
   const raw = stdin && (values.raw === true || inputPath === undefined);

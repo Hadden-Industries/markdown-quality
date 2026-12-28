@@ -18,6 +18,11 @@ import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
 import { resultSchemaVersion } from "../src/result-construction.js";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
+import {
+  readInstalledLayoutEvidence,
+  verifyInstalledCommands,
+} from "../scripts/installed-layout-evidence.js";
+import { installedFixture } from "./release-payload-fixture.js";
 import { verifyCoreTree } from "../scripts/qualify-distribution-sbom.js";
 import {
   expectedResultVersion,
@@ -59,6 +64,100 @@ test("consumer results follow the installed artifact contract for either acquisi
     expectedResultVersion(metadata.version, read("published/4.0.1")),
   );
   assert.equal(expectedResultVersion("3.0.1"), 5);
+});
+
+test("installed readback requires current commands and exits even when the receipt count is unchanged", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "markdown-quality-readback-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const context = {
+    directory,
+    node: process.version,
+    platform: process.platform + "-x64",
+    qualificationFormat: 4,
+    engine: engineIdentity,
+    core: {
+      package: metadata.name,
+      files: [],
+      sha256: "a".repeat(64),
+      integrity: "sha512-test",
+    },
+    receipt: { lockSha256: "b".repeat(64), manifestSha256: "c".repeat(64) },
+    release: { version: "5.0.0", source: { head: "d".repeat(40) } },
+  };
+  for (const layout of ["root", "isolated"]) {
+    const historical = installedFixture(layout, {
+      ...context,
+      qualificationFormat: 3,
+      release: { ...context.release, version: "4.0.1" },
+      engine: { backend: "wasm" },
+    });
+    assert.equal(historical.cli.receipts.length, 6);
+    const proof = installedFixture(layout, context);
+    assert.equal(proof.cli.receipts.length, 6);
+    const path = join(
+      directory,
+      context.platform,
+      process.versions.node,
+      layout,
+      "package/installed.json",
+    );
+    const original = JSON.parse(readFileSync(path));
+    for (const mutate of [
+      (cases) =>
+        cases.fill({
+          command: ["markdown-quality", "check", "--json"],
+          exit: 0,
+        }),
+      (cases) =>
+        cases
+          .find(
+            ({ command }) =>
+              command[1] === "inspect-profile" && command.includes("--ndjson"),
+          )
+          .command.push("--json"),
+      (cases) =>
+        cases
+          .find(
+            ({ command }) =>
+              command[0] === "markdown-quality-qualify-git" &&
+              command[1] === "--version",
+          )
+          .command.shift(),
+      (cases) =>
+        (cases.find(({ command }) => command.includes("--update-links")).exit =
+          0),
+      (cases) =>
+        (cases.find(
+          ({ command }) =>
+            command[1] === "format" && command.includes("--ndjson"),
+        ).command[1] = "normalize"),
+      (cases) =>
+        (cases.find(
+          ({ command }) =>
+            command[1] === "check" && command.includes("--ndjson"),
+        ).command[3] = "wrong-root"),
+      (cases) =>
+        cases
+          .find(
+            ({ command }) =>
+              command[1] === "inspect" && command.includes("--ndjson"),
+          )
+          .command.splice(5, 2),
+      (cases) =>
+        cases.push({
+          command: ["markdown-quality", "check", "--json"],
+          exit: 0,
+        }),
+    ]) {
+      const changed = structuredClone(original);
+      mutate(changed.commands);
+      writeFileSync(path, JSON.stringify(changed));
+      assert.throws(
+        () => readInstalledLayoutEvidence(layout, context),
+        /installed command/iu,
+      );
+    }
+  }
 });
 
 /** Emit live phase boundaries even while a synchronous child command blocks. */
@@ -272,7 +371,7 @@ test(
           }),
         );
         assert.equal(minimal.layout, layout);
-        assert.ok(minimal.commands >= 30, String(minimal.commands));
+        verifyInstalledCommands(layout, minimal.cases);
         assert.deepEqual(
           readFileSync(join(root, toolchain.lockFile)),
           lockBytes,

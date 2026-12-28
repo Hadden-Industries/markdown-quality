@@ -150,6 +150,7 @@ def installed_wrapper(path, archive):
 
 def manifest_version(manifest, backend):
     """Select the native control or a canonical v4 coordinate from the admitted manifest."""
+    ensure(backend in ("native", "wasm"), "Unsupported historical performance backend.")
     version = manifest.get("version")
     if backend == "native":
         ensure(version == NATIVE_VERSION, "Release manifest differs from the frozen native control version.")
@@ -405,8 +406,10 @@ def cli_path(package, metadata=None):
     return str(entry)
 
 
-def observe_package_metadata(package, expected_version):
+def observe_package_metadata(package, backend, expected_version):
+    """The observer is directly callable, so a matching caller pin alone cannot select legacy grammar."""
     reject_retired_version(expected_version)
+    manifest_version({"version": expected_version}, backend)
     limit = 1024 * 1024
     with (Path(package) / "package.json").open("rb") as stream:
         data = stream.read(limit + 1)
@@ -423,7 +426,7 @@ def observe_package_metadata(package, expected_version):
 def observe(node, package, backend, expected_version, spec_path, output, observer, instrument_cli=False):
     """Record an arm and admit its public result only for the parent lane's frozen version."""
     package = Path(package).resolve(strict=True)
-    metadata = observe_package_metadata(package, expected_version)
+    metadata = observe_package_metadata(package, backend, expected_version)
     return observe_admitted(node, package, backend, spec_path, output, observer, instrument_cli, metadata)
 
 
@@ -1229,7 +1232,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
         node, package, backend, expected_version, spec_path, output = sys.argv[2:]
         package = Path(package).resolve(strict=True)
-        metadata = observe_package_metadata(package, expected_version)
+        metadata = observe_package_metadata(package, backend, expected_version)
         observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
         observer["observe_in_owned_scope"](
             observe_admitted, node, package, backend, Path(spec_path), Path(output), observer,

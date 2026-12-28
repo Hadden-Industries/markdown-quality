@@ -538,6 +538,42 @@ class QualificationAdmissionTests(unittest.TestCase):
                 self.assertEqual((output / "stdout.json").is_file(), dispatched)
                 self.assertEqual((output / "process-observation.json").is_file(), dispatched)
 
+    def test_historical_observation_binds_the_package_family_before_loading_the_observer(self):
+        package = self.root / "package"
+        package.mkdir()
+        spec = self.root / "spec.json"
+        spec.write_bytes(encoded({"root": str(self.root), "method": "cli", "inputSha256": {}}))
+        for backend, version, reason in [
+            ("native", "3.0.4", None),
+            ("wasm", "4.0.0", None),
+            ("wasm", "4.2.0-rc.1", None),
+            ("native", "3.0.5", "frozen native"),
+            ("native", "4.0.0", "frozen native"),
+            ("wasm", "3.0.4", "canonical core-only"),
+            ("wasm", "4.0.1", "retired"),
+            ("wasm", "4.00.0", "canonical core-only"),
+            ("wasm", "4.1.0-01", "canonical core-only"),
+            ("wasm", "5.0.0", "canonical core-only"),
+            ("first-party", "5.0.0", "backend"),
+            ("other", "4.0.0", "backend"),
+        ]:
+            (package / "package.json").write_bytes(encoded({
+                "name": "@hadden-industries/markdown-quality", "version": version,
+            }))
+            for action in ("--observe", "--observe-workers"):
+                argv = ["pairs", action, "node", str(package), backend, version, str(spec), str(self.root)]
+                with self.subTest(action=action, backend=backend, version=version), patch.object(sys, "argv", argv), \
+                        patch.object(runpy, "run_path") as load:
+                    if reason is None:
+                        self.assertEqual(PAIRS["main"](), 0)
+                        load.return_value["observe_in_owned_scope"].assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            PAIRS["main"]()
+                        load.assert_not_called()
+                        with self.assertRaisesRegex(ValueError, reason):
+                            PAIRS["observe"]("node", package, backend, version, spec, self.root, {})
+
     def test_paired_cli_and_corpus_refuse_entries_owned_by_a_nested_package(self):
         package = self.root / "package"
         nested = package / "plugins" / "other"

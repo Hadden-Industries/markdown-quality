@@ -2,6 +2,7 @@
 /** Reopen the two actual installed qualification entry points for a candidate layout. */
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
@@ -111,6 +112,95 @@ function verifyWindow(root, label, producer, engine, context) {
   };
 }
 
+/** Check the required v5 npm probes independently of extra cases and their order.
+ * The qualifier's operational evidence is checked separately by verifyWindow.
+ */
+export function verifyInstalledCommands(layout, records) {
+  const root = layout === "root" ? "." : "../..";
+  const seen = [];
+  for (const [index, { command, exit }] of records.entries()) {
+    assert.ok(
+      Array.isArray(command) &&
+        command.every((arg) => typeof arg === "string") &&
+        ["markdown-quality", "markdown-quality-qualify-git"].includes(
+          command[0],
+        ) &&
+        [0, 1, 2].includes(exit),
+      "Invalid installed command record",
+    );
+    const args = [...command];
+    if (exit !== 2) {
+      for (const token of args) {
+        if (token === "--") break;
+        assert.doesNotMatch(
+          token,
+          /^--(?:json|files-json|stdin-request|resource-limit-mode|no-limits)(?:=|$)/u,
+          "Retired installed command",
+        );
+      }
+    }
+    // The dependency-only producer assigns IDs from the zero-based case position.
+    if (args[4] === "--ndjson") {
+      assert.equal(
+        args[5],
+        "--request-id",
+        "Missing installed command request ID",
+      );
+      assert.equal(
+        args[6],
+        "consumer-" + index,
+        "Wrong installed command request ID",
+      );
+      args.splice(5, 2);
+    }
+    seen.push([exit, ...args]);
+  }
+  const requireCase = (exit, ...command) =>
+    assert.ok(
+      seen.some((args) => isDeepStrictEqual(args, [exit, ...command])),
+      "Missing installed command: " + command.join(" "),
+    );
+  const cli = "markdown-quality";
+  for (const bin of [cli, "markdown-quality-qualify-git"])
+    for (const args of [[], ["--help"], ["-h"], ["--version"], ["-v"]])
+      requireCase(0, bin, ...args);
+  for (const command of [
+    "check",
+    "inspect",
+    "inspect-profile",
+    "format",
+    "normalize",
+  ])
+    requireCase(0, cli, command, "--help");
+  const events = (exit, operation, ...args) =>
+    requireCase(exit, cli, operation, "--root", root, "--ndjson", ...args);
+  events(0, "check", "--stdin", "--stdin-filepath", "virtual.md");
+  events(0, "inspect", "--", "README.md", "docs/literal [1].md");
+  events(0, "inspect-profile");
+  for (const operation of ["format", "normalize"]) {
+    events(0, operation, "--dry-run", "--", "a.md");
+    events(0, operation, "--write", "--", "a.md");
+  }
+  events(1, "normalize", "--update-links", "--write", "--", "a.md");
+  requireCase(0, cli, "format", "--stdin");
+  requireCase(0, cli, "normalize", "--stdin", "--raw");
+  requireCase(2, cli, "format", "--write", "--root", root);
+  requireCase(2, cli, "check", "--root", root, "--");
+  for (const exit of [0, 2])
+    requireCase(
+      exit,
+      cli,
+      "format",
+      "--write",
+      "--root",
+      root,
+      "--",
+      "LICENSE",
+    );
+  for (const exit of [0, 1])
+    requireCase(exit, cli, "check", "--root", root, "--", "a.md");
+}
+
 /** Derive compact evidence only from the actual package, SDK and bin test originals. */
 export function readInstalledLayoutEvidence(layout, context) {
   assert.ok(["root", "isolated"].includes(layout));
@@ -137,7 +227,9 @@ export function readInstalledLayoutEvidence(layout, context) {
     packageResult.graph.dependencies[core.package].version,
     release.version,
   );
-  assert.ok(packageResult.commands.length >= 30);
+  if (releaseContract(release.version).backend === "first-party")
+    verifyInstalledCommands(layout, packageResult.commands);
+  else assert.ok(packageResult.commands.length >= 30);
   const producer = {
     packageVersion: release.version,
     sourceCommitId: release.source.head,

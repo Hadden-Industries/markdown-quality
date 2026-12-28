@@ -180,10 +180,34 @@ export function qualifyMinimalConsumer({
     ),
   );
   const { kind, backend } = releaseContract(installed.version);
+  assert.equal(installed.name, packageName);
+  if (expectedEngine) assert.equal(expectedEngine.backend, backend);
   const current = backend === "first-party";
   const identity = expectedEngine ?? engineIdentity;
   if (current) {
     assert.equal(identity.version, installed.version);
+    assert.equal(
+      npmExec(["-v"], { status: 0 }).stdout,
+      installed.version + "\n",
+    );
+    for (const args of [[], ["--help"], ["-h"]]) {
+      const help = npmExec(args, { status: 0 });
+      assert.equal(help.stderr, "");
+      assert.match(help.stdout, /^Usage: markdown-quality </u);
+    }
+    for (const command of [
+      "check",
+      "inspect",
+      "inspect-profile",
+      "format",
+      "normalize",
+    ]) {
+      const help = npmExec([command, "--help"], { status: 0 });
+      assert.ok(
+        help.stdout.startsWith("Usage: markdown-quality " + command + " "),
+      );
+      assert.doesNotMatch(help.stdout, /--json\b|--stdin-request/u);
+    }
     const bin = "markdown-quality-qualify-git";
     assertInstalledBin(install, packageName, bin, "qualify-git-cli.js");
     for (const flag of ["--version", "-v"])
@@ -265,7 +289,7 @@ export function qualifyMinimalConsumer({
     npmExec(["--version"], { status: 0 }).stdout,
     installed.version + "\n",
   );
-  npmExec(["format", "--help"], { status: 0 });
+  if (!current) npmExec(["format", "--help"], { status: 0 });
   scenario({ "a.md": "_text_\n", "peer.md": "```\nbad\n```\n" });
   if (backend === "first-party") {
     npmExec(["format", "--write", "--root", rootArgument], { status: 2 });
@@ -434,6 +458,31 @@ export function qualifyMinimalConsumer({
       status: 0,
     });
     assert.equal(anonymous.stdout, "*anonymous*\n");
+    const normalized = npmExec(["normalize", "--stdin", "--raw"], {
+      input: "Caf" + D + ".\n",
+      status: 0,
+    });
+    assert.equal(normalized.stdout, "Caf" + C + ".\n");
+    // Even broad inclusion cannot authorize an arbitrary extensionless write.
+    scenario({
+      LICENSE: "_legal_\n",
+      ".markdown-quality.json": JSON.stringify({ include: ["**/*"] }),
+    });
+    const named = [
+      "format",
+      "--write",
+      "--root",
+      rootArgument,
+      "--",
+      "LICENSE",
+    ];
+    npmExec(named, { status: 2 });
+    assert.equal(read("LICENSE"), "_legal_\n");
+    writeFixture(root, {
+      ".markdown-quality.json": JSON.stringify({ include: ["LICENSE"] }),
+    });
+    npmExec(named, { status: 0 });
+    assert.equal(read("LICENSE"), "*legal*\n");
   } else {
     // Published pre-v5 artifacts exposed a second CLI envelope.
     const envelope = historicalJson(

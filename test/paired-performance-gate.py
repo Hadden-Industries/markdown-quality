@@ -150,6 +150,16 @@ class PairedGateTests(unittest.TestCase):
 
 
 class FirstPartyPairedGateTests(unittest.TestCase):
+    def test_retired_first_party_observer_never_builds_a_legacy_cli_command(self):
+        observe = FIRST_PARTY["observe"]
+        spec = {"method": "cli", "root": "fixture", "inputSha256": {}, "mode": "check", "files": []}
+        with patch.dict(observe.__globals__, read=lambda _: spec), \
+                patch.dict(observe.__globals__["legacy"], cli_path=Mock(side_effect=AssertionError("CLI lookup"))):
+            for instrument in (False, True):
+                with self.subTest(instrument=instrument), self.assertRaisesRegex(ValueError, "retired"):
+                    observe("node", Path("package"), "first-party", {"version": "5.0.0"},
+                            Path("spec.json"), Path("output"), instrument)
+
     def test_paired_corpus_uses_sdk_validation_after_the_versioned_oracle(self):
         observe = FIRST_PARTY["observe"]
         state = observe.__globals__

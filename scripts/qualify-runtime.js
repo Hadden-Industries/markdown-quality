@@ -1,14 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { validateMarkdownStream } from "../src/events.js";
+import { releaseContract } from "./release-coordinates.js";
+import { corePackage } from "./release-identity.js";
 
 /** Exercise exact output, preservation and failure contracts with the selected Node. */
 export function qualifyRuntime(cli, consumer, environment, engine) {
+  // Select the protocol from the actual executable before importing its SDK or running a probe.
+  const packageRoot = dirname(dirname(realpathSync(cli)));
+  const installed = JSON.parse(readFileSync(join(packageRoot, "package.json")));
+  assert.equal(installed.name, corePackage);
+  assert.equal(
+    realpathSync(join(packageRoot, installed.bin["markdown-quality"])),
+    realpathSync(cli),
+  );
+  const { backend } = releaseContract(installed.version);
+  assert.equal(
+    engine?.backend ?? "native",
+    backend,
+    "Runtime backend differs from installed package",
+  );
+  const current = backend === "first-party";
+  if (current) assert.equal(engine.version, installed.version);
   // Only runtime qualification needs the comparison tool. Resolve it beside
   // this producer even when the candidate also installs another version.
   const schemaComparator = createRequire(import.meta.url).resolve("ajv");
@@ -20,8 +44,6 @@ export function qualifyRuntime(cli, consumer, environment, engine) {
     // Sparse input: package defaults own everything except the scope exception.
     JSON.stringify({ include: ["*.md"] }),
   );
-  // Native releases have no supplied engine. Only first-party releases publish events.
-  const current = engine?.backend === "first-party";
   function run(operation, selection, status, expectedWrites = []) {
     const files = [selection].flat();
     const result = spawnSync(

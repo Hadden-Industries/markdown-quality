@@ -9,7 +9,6 @@ import re
 import runpy
 import subprocess
 import sys
-from urllib.parse import urlencode
 
 from performance_host import LANES, REFERENCE_NODE, UBUNTU, WINDOWS, actual_host_facts, lane_for, pinned_bytes, ubuntu_provenance
 
@@ -251,6 +250,7 @@ def verify_installed_arm(consumer, manifest_path, manifest_sha, lock_sha, backen
 def observe(node, package, backend, identity, spec_path, output, instrument_cli=False):
     """Measure one package operation; validate identity and effects outside the clock."""
     spec = read(spec_path)
+    ensure(spec["method"] != "cli" and not instrument_cli, RETIRED_BASELINE)
     root = Path(spec["root"])
     verify_inputs(spec)
     method = spec["method"]
@@ -258,25 +258,12 @@ def observe(node, package, backend, identity, spec_path, output, instrument_cli=
     stdout = output / "stdout.json"
     stderr = output / "stderr.txt"
     worker_path = output / "worker-count.json"
-    if method == "cli":
-        cli = legacy["cli_path"](package)
-        preload = []
-        if instrument_cli:
-            trace = output / "cli-worker-events.ndjson"
-            with trace.open("xb"):
-                pass
-            preload = ["--import", legacy["CLI_WORKER_TRACE"].as_uri() + "?" + urlencode({
-                "target": str(Path(cli).with_name("execution-worker.js")),
-                "executable": cli, "trace": str(trace),
-            })]
-        command = [node, *preload, cli, spec["mode"], "--root", str(root), "--json", "--", *spec["files"]]
-    elif method == "corpus":
+    if method == "corpus":
         command = observer["performance_command"](node, legacy["cli_path"](package), root,
                                                   spec["config"], backend, str(worker_path))
     else:
         command = [node, str(legacy["DRIVER"]), method, str(package), backend,
                    str(spec_path), str(worker_path)]
-    ensure(not instrument_cli or method == "cli", "Thread probes only support the actual CLI.")
     code, wall, resources = observer["observe_process"](command, root, env, stdout, stderr)
     process = {**resources, "processWallMs": wall, "exitCode": code,
                "stdoutSha256": file_digest(stdout).hexdigest(),
@@ -328,11 +315,6 @@ def observe(node, package, backend, identity, spec_path, output, instrument_cli=
         arm["workerCountSha256"] = file_digest(worker_path).hexdigest()
         if "sdkCallMs" in worker_data:
             arm["sdkCallMs"] = worker_data["sdkCallMs"]
-    if instrument_cli:
-        counts = output / "cli-worker-count.json"
-        write(counts, legacy["cli_worker_counts"](trace.read_bytes()))
-        arm["workerCountSha256"] = file_digest(counts).hexdigest()
-        arm["workerEventsSha256"] = file_digest(trace).hexdigest()
     write(output / "observation.json", arm)
 
 

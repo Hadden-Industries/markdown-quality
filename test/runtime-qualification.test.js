@@ -7,6 +7,15 @@ import { fileURLToPath } from "node:url";
 import { qualifyRuntime } from "../scripts/qualify-runtime.js";
 import { consumer } from "./helpers.js";
 import { engineIdentity } from "../src/engine-identity.js";
+test("runtime cannot select an archived CLI protocol for a current package", (t) => {
+  const root = consumer(t);
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  for (const engine of [undefined, { backend: "wasm" }])
+    assert.throws(
+      () => qualifyRuntime(cli, root, process.env, engine),
+      /Runtime backend differs/u,
+    );
+});
 test("real runtime proves exact formatting, literal preservation, convergence and three exit classes", (t) => {
   const root = consumer(t);
   const report = qualifyRuntime(
@@ -45,7 +54,7 @@ test("installed SDK evidence refuses a different full engine even with the norma
     assert.throws(
       () =>
         qualifyRuntime(
-          join(root, "consumer-entry.js"),
+          join(packageLink, "src", "cli.js"),
           root,
           process.env,
           mismatch,

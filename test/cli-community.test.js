@@ -176,6 +176,57 @@ test("discovery finishes with stdin held open", async (t) => {
     assert.ok(result.stdoutBytes > 0);
   }
 });
+test("command help advertises only applicable scopes and effects", () => {
+  for (const [command, required, rejected] of [
+    [
+      "check",
+      ["--all", "--stdin", "--reject-hard-linked-document-reads"],
+      ["--write", "--preflight", "--transform-controls"],
+    ],
+    [
+      "format",
+      [
+        "--write",
+        "--dry-run",
+        "--stdin",
+        "--preflight",
+        "--transform-controls",
+      ],
+      ["--update-links", "--allow-hard-linked-document-reads"],
+    ],
+    [
+      "normalize",
+      ["--write", "--update-links", "--transform-controls"],
+      ["--reject-hard-linked-document-reads"],
+    ],
+    [
+      "inspect",
+      ["--config", "--all"],
+      ["--stdin", "--contract", "--write", "--transform-controls"],
+    ],
+    [
+      "inspect-profile",
+      ["--execution-profile"],
+      [
+        "--config",
+        "--all",
+        "--stdin",
+        "--write",
+        "--quiet",
+        "--concurrency",
+        "--transform-controls",
+        "FILE",
+      ],
+    ],
+  ]) {
+    const help = admitCli([command, "--help"]).discovery;
+    assert.equal(admitCli([command, "-h"]).discovery, help);
+    for (const flag of [...required, "--root", "--ndjson", "--request-id"])
+      assert.ok(help.includes(flag), command + " missing " + flag);
+    for (const flag of [...rejected, "--json", "--stdin-request"])
+      assert.ok(!help.includes(flag), command + " advertised " + flag);
+  }
+});
 test("command admission refuses effect conflicts before root or stdin admission", () => {
   for (const args of [
     ["check", "--json"],

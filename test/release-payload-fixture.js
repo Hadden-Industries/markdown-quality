@@ -134,9 +134,58 @@ function recipientFixtures(
   return originals;
 }
 
+/** Independent current example of the npm command transcript for both layouts. */
+function currentCommands(layout) {
+  const root = layout === "root" ? "." : "../..";
+  const records = [];
+  const probe = (exit, ...args) =>
+    records.push({ command: ["markdown-quality", ...args], exit });
+  for (const bin of ["markdown-quality", "markdown-quality-qualify-git"])
+    for (const args of [[], ["--help"], ["-h"], ["--version"], ["-v"]])
+      records.push({ command: [bin, ...args], exit: 0 });
+  for (const command of [
+    "check",
+    "inspect",
+    "inspect-profile",
+    "format",
+    "normalize",
+  ])
+    probe(0, command, "--help");
+  function events(exit, command, ...args) {
+    probe(
+      exit,
+      command,
+      "--root",
+      root,
+      "--ndjson",
+      "--request-id",
+      "consumer-" + records.length,
+      ...args,
+    );
+  }
+  events(0, "check", "--stdin", "--stdin-filepath", "virtual.md");
+  events(0, "inspect", "--", "README.md", "docs/literal [1].md");
+  events(0, "inspect-profile");
+  for (const operation of ["format", "normalize"]) {
+    events(0, operation, "--dry-run", "--", "a.md");
+    events(0, operation, "--write", "--", "a.md");
+  }
+  events(1, "normalize", "--update-links", "--write", "--", "a.md");
+  probe(0, "format", "--stdin");
+  probe(0, "normalize", "--stdin", "--raw");
+  probe(2, "format", "--write", "--root", root);
+  probe(2, "check", "--root", root, "--");
+  probe(2, "format", "--write", "--root", root, "--", "LICENSE");
+  probe(0, "format", "--write", "--root", root, "--", "LICENSE");
+  probe(0, "check", "--root", root, "--", "a.md");
+  probe(1, "check", "--root", root, "--", "a.md");
+  return records;
+}
+
 /** Model the provider inputs, then derive the report via the real installed readback. */
-function installedFixture(layout, context) {
+export function installedFixture(layout, context) {
   const { directory, release, core, receipt, engine, node, platform } = context;
+  const schemaVersion = context.qualificationFormat ?? 3;
   const stage = join(directory, platform, node.slice(1), layout);
   const put = (path, value) => {
     const target = join(stage, path);
@@ -154,9 +203,12 @@ function installedFixture(layout, context) {
     runtime: { engine },
     installedFiles: core.files,
     graph: { dependencies: { [core.package]: { version: release.version } } },
-    commands: Array.from({ length: 30 }, (_, index) => ({
-      fixtureObservation: index + 1,
-    })),
+    commands:
+      schemaVersion === 4
+        ? currentCommands(layout)
+        : Array.from({ length: 30 }, (_, index) => ({
+            fixtureObservation: index + 1,
+          })),
   });
   const producer = {
     packageVersion: release.version,
@@ -180,7 +232,7 @@ function installedFixture(layout, context) {
       files.push({ path, sha256, size });
       return sha256;
     };
-    const identity = { schemaVersion: 3, producer, engine };
+    const identity = { schemaVersion, producer, engine };
     member("request.json", {
       ...identity,
       ...ids,
@@ -205,6 +257,7 @@ function installedFixture(layout, context) {
         candidate: { commitId: ids.candidateCommitId },
         trusted: { commitId: ids.trustedCommitId },
         result: {
+          ...(schemaVersion === 4 && { schemaVersion: 7 }),
           engine,
           selection: { files: ["README.md"] },
           writtenPaths: [],
@@ -215,7 +268,7 @@ function installedFixture(layout, context) {
     });
     member("window.json", { ...identity, passed: true, samples });
     put(`${scope}/artifact-index.json`, {
-      schemaVersion: 3,
+      schemaVersion,
       producerBinding: "trusted-profile",
       passed: true,
       problems: [],

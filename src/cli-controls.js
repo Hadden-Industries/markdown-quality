@@ -75,7 +75,7 @@ export function inventory(qualification) {
 export function scalarFlags(qualification) {
   return inventory(qualification).map((item) => item.flag);
 }
-export function controlHelp(qualification) {
+export function controlHelp(qualification, transforms = false) {
   return (
     groupFlags.map((flag) => "--" + flag).join(", ") +
     ". Positive decimal N or null: " +
@@ -83,7 +83,7 @@ export function controlHelp(qualification) {
       .map((flag) => "--" + flag)
       .join(", ") +
     ". MARKDOWN_QUALITY_CAPACITY_LIMITS and MARKDOWN_QUALITY_RUNTIME_CONTROLS accept JSON booleans or objects. Flags take precedence." +
-    (qualification
+    (!transforms
       ? ""
       : " Transform only: --transform-controls JSON replaces MARKDOWN_QUALITY_TRANSFORM_CONTROLS (" +
         transformFields.join(", ") +
