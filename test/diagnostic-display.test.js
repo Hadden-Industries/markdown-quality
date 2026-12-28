@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -20,7 +21,7 @@ function run(root, ...args) {
       ...args.slice(1),
     ],
     {
-      encoding: "utf8",
+      encoding: args.includes("--ndjson") ? "buffer" : "utf8",
       timeout: 30000,
     },
   );
@@ -28,7 +29,7 @@ function run(root, ...args) {
   return child;
 }
 
-test("display thresholds preserve complete JSON results, exit behavior and default output", (t) => {
+test("human display thresholds preserve verdicts and conflict with NDJSON", (t) => {
   const root = consumer(
     t,
     {
@@ -42,10 +43,10 @@ test("display thresholds preserve complete JSON results, exit behavior and defau
       },
     },
   );
-  const complete = run(root, "check", "--json");
+  const complete = run(root, "check", "--ndjson");
   assert.equal(complete.status, 0, complete.stdout);
-  const report = JSON.parse(complete.stdout);
-  assert.deepEqual(report.diagnostics.map((d) => d.severity).sort(), [
+  const report = records(readEvents(complete), "diagnostic");
+  assert.deepEqual(report.map((d) => d.severity).sort(), [
     "info",
     "info",
     "warning",
@@ -55,12 +56,12 @@ test("display thresholds preserve complete JSON results, exit behavior and defau
     const json = run(
       root,
       "check",
-      "--json",
+      "--ndjson",
       "--diagnostic-display-level",
       level,
     );
-    assert.equal(json.status, complete.status, json.stdout);
-    assert.deepEqual(JSON.parse(json.stdout), report);
+    assert.equal(json.status, 2, json.stdout);
+    assert.equal(readEvents(json).at(-1).code, "CLI_INPUT");
     const text = run(root, "check", "--diagnostic-display-level", level);
     assert.equal(text.status, 0, text.stdout);
     assert.equal(
@@ -118,16 +119,25 @@ test("errors and operational failures remain visible and invalid display levels 
   assert.equal(errors.status, 1, errors.stdout);
   assert.match(errors.stderr, /markdown\/fenced-code-language:/u);
   const invalidRoot = consumer(t, { "a.md": "_text_\n" });
+  const invalidText = run(
+    invalidRoot,
+    "format",
+    "--diagnostic-display-level",
+    "silent",
+  );
+  assert.equal(invalidText.status, 2);
+  assert.match(invalidText.stderr, /CLI_INPUT/u);
   const invalid = run(
     invalidRoot,
     "format",
     "--diagnostic-display-level",
     "silent",
-    "--json",
+    "--ndjson",
   );
   assert.equal(invalid.status, 2, invalid.stdout);
-  assert.equal(JSON.parse(invalid.stdout).errors[0].code, "CLI_INPUT");
-  assert.deepEqual(JSON.parse(invalid.stdout).writtenPaths, []);
+  const failure = readEvents(invalid).at(-1);
+  assert.equal(failure.code, "CLI_INPUT");
+  assert.equal(failure.writtenPathCount, "0");
   assert.equal(readFileSync(join(invalidRoot, "a.md"), "utf8"), "_text_\n");
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
   const limitedRoot = consumer(

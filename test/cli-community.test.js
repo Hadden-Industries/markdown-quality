@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import test from "node:test";
 import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
@@ -30,7 +31,7 @@ import {
   validateQualityResult,
   compareCheckReports,
 } from "../src/quality.js";
-import { admitCheckEvidence } from "../src/result-validation.js";
+
 import {
   syncPackageVersions,
   checkPackageVersions,
@@ -42,7 +43,7 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function invoke(root, args, input) {
   const child = spawnSync(process.execPath, [cli, ...args, "--root", root], {
     input,
-    encoding: "utf8",
+    encoding: args.includes("--ndjson") ? null : "utf8",
     timeout: fixtureCommandTimeoutMs,
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
@@ -56,6 +57,7 @@ test("lightweight discovery and imports need no operation, policy, native tool o
   for (const name of [
     "cli.js",
     "cli-admission.js",
+    "event-contract.js",
     "cli-controls.js",
     "analyzer-limits.js",
     "canonical-path.js",
@@ -114,6 +116,7 @@ test("discovery finishes with stdin held open", async (t) => {
 });
 test("command admission refuses effect conflicts before root or stdin admission", () => {
   for (const args of [
+    ["check", "--json"],
     ["format"],
     ["format", "--write", "--dry-run", "a.md"],
     ["normalize", "--dry-run"],
@@ -152,7 +155,7 @@ test("command admission refuses effect conflicts before root or stdin admission"
     ["normalize", "--files-json", "[]"],
     ["check", "--write"],
     ["format", "--stdin", "--root", "."],
-    ["format", "--stdin", "--stdin-filepath", "a.md", "--json"],
+    ["format", "--stdin", "--stdin-filepath", "a.md", "--ndjson"],
     ["check", "--stdin-filepath", "a.md"],
     [
       "check",
@@ -279,14 +282,14 @@ test("virtual checks assess excluded buffers and refuse excluded repairs before 
   );
   const checked = invoke(
     root,
-    ["check", "--stdin", "--stdin-filepath", "virtual.md", "--json"],
+    ["check", "--stdin", "--stdin-filepath", "virtual.md", "--ndjson"],
     "Plain prose.\n",
   );
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
-  const report = JSON.parse(checked.stdout);
-  validateQualityResult(report);
-  assert.equal(report.document.path, "virtual.md");
-  assert.throws(() => admitCheckEvidence(report), /read-only check/u);
+  const report = readEvents(checked);
+  assert.deepEqual(paths(report, "source"), ["virtual.md"]);
+  assert.equal(report.at(-1).type, "selection-terminal");
+  assert.equal(report.at(-1).completeRepositoryCheck, false);
   mkdirSync(join(root, "skip"));
   writeFileSync(join(root, "skip/a.md"), "Plain.\n");
   const args = ["--stdin", "--stdin-filepath", "skip/a.md"];
@@ -840,20 +843,21 @@ test("anonymous streams have no synthetic Markdown identity", (t) => {
   const root = consumer(t, { ".markdown-quality-execution.json": "bad" });
   const child = spawnSync(
     process.execPath,
-    [cli, "check", "--stdin", "--json"],
+    [cli, "check", "--stdin", "--ndjson"],
     {
       cwd: root,
       input: "[Other](stdin.md#missing)\n",
-      encoding: "utf8",
+      encoding: null,
       timeout: fixtureCommandTimeoutMs,
       windowsHide: true,
     },
   );
   assert.equal(child.status, 0, child.stdout + child.stderr);
-  const report = JSON.parse(child.stdout);
-  assert.equal(report.coverage.filesystem, "unassessed");
-  assert.equal(report.result.document.path, null);
-  assert.equal(report.result.configurationOrigin, null);
+  const report = readEvents(child);
+  assert.equal(report[0].operationScope.kind, "stdin");
+  assert.equal(report.at(-1).type, "terminal");
+  assert.deepEqual(paths(report, "source"), [null]);
+  assert.equal(report[0].configurationOrigin, null);
 });
 test("terminal input is refused and an observed profile change during a pipe fails closed", async (t) => {
   const root = consumer(t, { "profile.json": "{}" });
@@ -986,13 +990,13 @@ test("virtual input, internal framing and output retain explicit finite ceilings
       "a.md",
       "--execution-profile",
       "profile.json",
-      "--json",
+      "--ndjson",
     ],
     "Plain.\n",
   );
   assert.equal(output.status, 2);
-  assert.equal(output.stdout, "");
-  assert.match(output.stderr, /OUTPUT_LIMIT/u);
+  assert.equal(output.stdout.length, 0);
+  assert.match(output.stderr.toString(), /OUTPUT_LIMIT/u);
 });
 test("virtual delivery handles a real broken pipe after output begins", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
@@ -1096,7 +1100,7 @@ test("format rechecks every selected preimage after analysis before preview or t
     assert.equal(readFileSync(join(currentRoot, "b.md"), "utf8"), "_second_\n");
   }
 });
-test("quiet retains strict blockers and JSON while suppressing only routine successful summaries", (t) => {
+test("quiet preserves strict blockers and conflicts with machine output", (t) => {
   const root = consumer(
     t,
     { "a.md": "# Title.\n\nPlain prose.\n" },
@@ -1122,17 +1126,16 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   ]);
   assert.equal(strict.status, 1);
   assert.match(strict.stderr, /Strict mode blocked/u);
-  const normal = invoke(root, ["check", "a.md", "--json"]),
-    json = invoke(root, [
-      "check",
-      "a.md",
-      "--json",
-      "--quiet",
-      "--diagnostic-display-level",
-      "error",
-    ]);
-  assert.equal(json.stdout, normal.stdout);
-  assert.equal(json.stderr, "");
+  const normal = invoke(root, ["check", "a.md", "--ndjson"]);
+  assert.equal(normal.status, 0);
+  assert.equal(
+    records(readEvents(normal), "diagnostic")[0].severity,
+    "warning",
+  );
+  const conflict = invoke(root, ["check", "a.md", "--ndjson", "--quiet"]);
+  assert.equal(conflict.status, 2);
+  assert.equal(readEvents(conflict).at(-1).code, "CLI_INPUT");
+  assert.equal(conflict.stderr.length, 0);
 });
 
 test("virtual paths refuse directories and linked ancestors", (t) => {

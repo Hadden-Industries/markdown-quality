@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, paths } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, readFileSync, readdirSync } from "node:fs";
@@ -210,25 +211,24 @@ for (const [mode, first, remaining, expected] of [
     };
     syncBuiltinESMExports();
     const { main } = await import(${JSON.stringify(cli)});
-    await main([${JSON.stringify(mode)}, "--write", "--root", ${JSON.stringify(root)}, "--json","a.md","b.md"]);
+    await main([${JSON.stringify(mode)}, "--write", "--root", ${JSON.stringify(root)}, "--ndjson","a.md","b.md"]);
   `;
     const driver = join(root, "driver.mjs");
     writeFileSync(driver, program);
     const child = spawnSync(process.execPath, [driver], {
-      encoding: "utf8",
+      encoding: "buffer",
       timeout: 20000,
       windowsHide: true,
     });
     assert.ifError(child.error);
     assert.equal(child.status, 2, child.stdout + child.stderr);
-    const report = JSON.parse(child.stdout);
-    assert.equal(report.exitCode, 2);
-    assert.equal(report.errors[0].code, "CANCELLED");
-    assert.deepEqual(report.writtenPaths, ["a.md"]);
-    assert.deepEqual(
-      report.documentResults.map((r) => r.writeStatus),
-      ["written", "pending"],
-    );
+    const events = readEvents(child);
+    const failure = events.at(-1);
+    assert.equal(failure.type, "write-failure");
+    assert.equal(failure.code, "CANCELLED");
+    assert.deepEqual(paths(events, "written"), ["a.md"]);
+    assert.equal(failure.pendingPathCount, "1");
+    assert.deepEqual(paths(events, "candidate"), ["a.md", "b.md"]);
     assert.equal(readFileSync(join(root, "a.md"), "utf8"), expected);
     assert.equal(readFileSync(join(root, "b.md"), "utf8"), remaining);
     assert.ok(!readdirSync(root).some((p) => p.endsWith(".tmp")));
@@ -446,21 +446,21 @@ for (const changed of [".markdown-quality.json", "override.json", "python.txt"])
       };
       syncBuiltinESMExports();
       const { main } = await import(${JSON.stringify(cli)});
-      await main(["format","--config","override.json","--write","--json","a.md","b.md"]);
+      await main(["format","--config","override.json","--write","--ndjson","a.md","b.md"]);
     `,
       );
       const child = spawnSync(process.execPath, [driver], {
         cwd: root,
         windowsHide: true,
-        encoding: "utf8",
+        encoding: "buffer",
         timeout: 20000,
       });
       assert.ifError(child.error);
       assert.equal(child.status, 2, child.stdout + child.stderr);
-      const { result } = JSON.parse(child.stdout);
-      assert.deepEqual(result.writtenPaths, ["a.md"]);
+      const events = readEvents(child);
+      assert.deepEqual(paths(events, "written"), ["a.md"]);
       assert.equal(
-        result.errors[0].code,
+        events.at(-1).code,
         changed === "python.txt" ? "PROFILE_CHANGED" : "CONFIG_CHANGED",
       );
       assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_b_\n");

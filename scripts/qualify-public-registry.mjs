@@ -23,6 +23,7 @@ import {
   readRegistryLatest,
   waitForRegistryIntegrity,
 } from "./wait-registry-integrity.js";
+import { validateMarkdownStream } from "../src/events.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
 import {
@@ -515,19 +516,55 @@ try {
             ...(mode === "format" ? ["--write"] : []),
             "--root",
             consumer,
-            "--json",
-            ...(firstParty ? ["--", "a.md"] : []),
+            ...(firstParty
+              ? ["--ndjson", "--request-id", "registry", "--", "a.md"]
+              : ["--json"]),
           ],
           {
             cwd: temporary,
             env: runtimeEnvironment,
             timeout: 30000,
             maxBuffer: 1048576,
-            encoding: "utf8",
+            encoding: "buffer",
             windowsHide: true,
           },
         );
+        assert.ifError(result.error);
         assert.equal(result.status, 0, result.stdout + result.stderr);
+        if (firstParty) {
+          const events = validateMarkdownStream(result.stdout, {
+            status: result.status,
+            complete: true,
+            requestId: "registry",
+            operation: mode,
+            files: ["a.md"],
+          });
+          const opening = events[0];
+          const final = events.at(-1);
+          assert.equal(opening.engine.version, expected.version);
+          assert.deepEqual(
+            opening.engine,
+            expectedEngine,
+            "CLI engine differs from the transported manifest",
+          );
+          assert.equal(opening.configurationOrigin.kind, "default-absent");
+          assert.equal(opening.completeRepositoryCheck, false);
+          assert.deepEqual(
+            events
+              .filter((e) => e.type === "source")
+              .map((e) => [e.path, e.sha256]),
+            [["a.md", createHash("sha256").update(original).digest("hex")]],
+          );
+          assert.equal(
+            final.type,
+            mode === "format" ? "write-terminal" : "selection-terminal",
+          );
+          assert.equal(final.findingCount, "0");
+          assert.equal(final.writtenPathCount, "0");
+          assert.equal(final.qualityPassed, true);
+          assert.equal(final.contractSatisfied, true);
+          return opening.engine;
+        }
         const report = JSON.parse(result.stdout);
         assert.equal(report.package.version, expected.version);
         assert.equal(report.operationStatus, "completed");
@@ -539,18 +576,21 @@ try {
             expectedEngine,
             "CLI engine differs from the transported manifest",
           );
-        return report;
+        if (mode === "check")
+          assert.deepEqual(report.selection.files, ["a.md"]);
+        else assert.deepEqual(report.writtenPaths, []);
+        return report.engine;
       };
       checkSmokeDocument = () => {
-        const checked = run("check");
-        assert.deepEqual(checked.selection.files, ["a.md"]);
+        const observed = run("check");
         assert.deepEqual(readFileSync(document), Buffer.from(original));
-        return checked;
+        return observed;
       };
-      observedEngine = checkSmokeDocument().engine;
+      observedEngine = checkSmokeDocument();
       run("format");
       assert.equal(readFileSync(document, "utf8"), original);
-      assert.deepEqual(run("format").writtenPaths, []);
+      run("format");
+      assert.equal(readFileSync(document, "utf8"), original);
       runtimeQualification = qualifyRuntime(
         cli,
         consumer,

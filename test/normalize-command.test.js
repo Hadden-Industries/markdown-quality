@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import test from "node:test";
 import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
@@ -256,29 +257,33 @@ test("the CLI exposes normalize, preview and update-links with explicit flag adm
   const run = (...args) =>
     spawnSync(process.execPath, [cli, ...args], {
       cwd: root,
-      encoding: "utf8",
+      encoding: args.includes("--ndjson") ? "buffer" : "utf8",
       timeout: fixtureCommandTimeoutMs,
     });
-  const preview = run("normalize", "--dry-run", "--json", "a.md");
+  const preview = run("normalize", "--dry-run", "--ndjson", "a.md");
   assert.equal(preview.status, 0, preview.stdout);
-  assert.equal(JSON.parse(preview.stdout).operationStatus, "previewed");
-  assert.equal(read(root, "a.md"), `# A\n\nCaf${D}.\n`);
-  const rejected = run("check", "--update-links", "--json");
-  assert.equal(rejected.status, 2);
-  assert.match(
-    JSON.parse(rejected.stdout).errors[0].message,
-    /only to normalize/u,
+  assert.equal(
+    readEvents(preview).at(-1).type,
+    "normalization-preview-terminal",
   );
+  assert.equal(read(root, "a.md"), `# A\n\nCaf${D}.\n`);
+  const rejected = run("check", "--update-links", "--ndjson");
+  assert.equal(rejected.status, 2);
+  assert.equal(readEvents(rejected).at(-1).code, "CLI_INPUT");
+  const invalid = run("check", "--update-links");
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /only to normalize/u);
   const human = run("normalize", "--write", "a.md");
   assert.equal(human.status, 0, human.stdout);
   assert.match(human.stderr, /normalize completed; quality clean \(applied\)/u);
   assert.equal(read(root, "a.md"), `# A\n\nCaf${C}.\n`);
-  const empty = run("normalize", "--write", "--files-json", "[]", "--json");
+  const empty = run("normalize", "--write", "--files-json", "[]", "--ndjson");
   assert.equal(empty.status, 2);
-  assert.equal(JSON.parse(empty.stdout).errors[0].code, "CLI_INPUT");
+  assert.equal(readEvents(empty).at(-1).code, "CLI_INPUT");
   writeFileSync(join(root, "b.md"), `# B\n\nCaf${D}.\n`);
-  const literal = run("normalize", "--write", "--json", "--", "b.md");
-  assert.deepEqual(JSON.parse(literal.stdout).writtenPaths, ["b.md"]);
+  const literal = run("normalize", "--write", "--ndjson", "--", "b.md");
+  assert.equal(literal.status, 0, literal.stdout);
+  assert.deepEqual(paths(readEvents(literal), "written"), ["b.md"]);
   const stdin = spawnSync(
     process.execPath,
     [cli, "normalize", "--stdin", "--stdin-filepath", "generated.md"],
@@ -319,11 +324,11 @@ test("normalize dry-run succeeds and validates under a foreign-realm structuredC
 function normalizeCli(root, status, ...args) {
   const child = spawnSync(
     process.execPath,
-    [cli, "normalize", "--update-links", "--json", ...args],
+    [cli, "normalize", "--update-links", "--ndjson", ...args],
     {
       cwd: root,
       windowsHide: true,
-      encoding: "utf8",
+      encoding: "buffer",
       timeout: fixtureCommandTimeoutMs,
       env: Object.fromEntries(
         Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
@@ -332,10 +337,7 @@ function normalizeCli(root, status, ...args) {
   );
   assert.ifError(child.error);
   assert.equal(child.status, status, child.stdout + child.stderr);
-  const frame = JSON.parse(child.stdout);
-  const result = frame.result ?? frame;
-  assert.equal(result.exitCode, status);
-  return result;
+  return readEvents(child, { operation: "normalize" });
 }
 
 for (const checkout of [true, false])
@@ -353,14 +355,14 @@ for (const checkout of [true, false])
       for (const effect of ["--dry-run", "--write"]) {
         const refusal = normalizeCli(root, 1, effect, "a.md");
         assert.deepEqual(
-          refusal.refusals.map((r) => [r.code, r.path]),
+          records(refusal, "refusal").map((r) => [r.code, r.path]),
           [["OUT_OF_SCOPE_REFERENCE", "LICENSE"]],
         );
-        assert.deepEqual(refusal.backlinkCoverage, {
-          inventoriedDocuments: 3,
+        assert.deepEqual(refusal.at(-1).backlinkCoverage, {
+          inventoriedDocuments: "3",
           externalReferences: "unverified",
         });
-        assert.deepEqual(refusal.writtenPaths, []);
+        assert.deepEqual(paths(refusal, "written"), []);
         assert.equal(read(root, "a.md"), original);
         assert.equal(read(root, "LICENSE"), incoming);
       }
@@ -374,26 +376,41 @@ for (const checkout of [true, false])
           ...files,
         );
         assert.deepEqual(
-          preflight.diagnostics.map((d) => d.path),
+          records(preflight, "diagnostic").map((d) => d.path),
           ["peer.md"],
         );
-        assert.deepEqual(preflight.writtenPaths, []);
+        assert.deepEqual(paths(preflight, "written"), []);
       }
       const preview = normalizeCli(root, 0, "--dry-run", ...files);
       assert.equal(read(root, "a.md"), original);
       assert.equal(read(root, "LICENSE"), incoming);
       const applied = normalizeCli(root, 0, "--write", ...files);
+      const identity = ({
+        path,
+        sourceSha256,
+        sourceByteLength,
+        candidateSha256,
+        candidateByteLength,
+        changed,
+      }) => [
+        path,
+        sourceSha256,
+        sourceByteLength,
+        candidateSha256,
+        candidateByteLength,
+        changed,
+      ];
       assert.deepEqual(
-        applied.documentResults.map((d) => d.candidate),
-        preview.documentResults.map((d) => d.candidate),
+        records(applied, "candidate").map(identity),
+        records(preview, "candidate").map(identity),
       );
-      assert.deepEqual(applied.writtenPaths, ["LICENSE", "a.md"]);
+      assert.deepEqual(paths(applied, "written"), ["LICENSE", "a.md"]);
       assert.equal(read(root, "a.md"), "# Caf" + C + "\n\n`Caf" + D + "`\n");
       assert.equal(read(root, "LICENSE"), "[See](a.md#caf%C3%A9)\n");
       assert.equal(read(root, "peer.md"), "_drift_\n");
       writeFileSync(join(root, ".markdown-quality.json"), "{}");
       assert.deepEqual(
-        normalizeCli(root, 2, "--write", ...files).writtenPaths,
+        paths(normalizeCli(root, 2, "--write", ...files), "written"),
         [],
       );
     },
@@ -407,8 +424,8 @@ test("unchanged anchors require no reverse traversal even for an NFC edit", (t) 
   );
   for (const effect of ["--dry-run", "--write"]) {
     const result = normalizeCli(root, 0, effect, "a.md");
-    assert.equal(result.backlinkCoverage, null);
-    assert.deepEqual(result.selection.readDependencies, []);
+    assert.equal(result.at(-1).backlinkCoverage, null);
+    assert.deepEqual(paths(result, "dependency"), []);
   }
   assert.equal(read(root, "a.md"), "Caf" + C + ".\n");
 });
@@ -434,13 +451,13 @@ test("preflight and reverse inventory charge each peer and forward dependency on
   fixtureGit(root, "init", "-q");
   const args = ["--preflight", "repository", "a.md"];
   const exact = normalizeCli(root, 0, "--dry-run", ...args);
-  assert.deepEqual(exact.selection.readDependencies, ["hidden.md"]);
-  assert.equal(exact.backlinkCoverage.inventoriedDocuments, 3);
-  assert.deepEqual(exact.diagnostics, []);
+  assert.deepEqual(paths(exact, "dependency"), ["hidden.md"]);
+  assert.equal(exact.at(-1).backlinkCoverage.inventoriedDocuments, "3");
+  assert.deepEqual(records(exact, "diagnostic"), []);
   config.analyzerLimits.maxTotalDocumentBytes--;
   writeFileSync(join(root, ".markdown-quality.json"), JSON.stringify(config));
   const over = normalizeCli(root, 2, "--write", ...args);
-  assert.equal(over.errors[0].code, "BATCH_LIMIT");
+  assert.equal(over.at(-1).code, "BATCH_LIMIT");
   assert.equal(read(root, "a.md"), files["a.md"]);
 });
 
@@ -464,12 +481,12 @@ test("either policy can require a backlink read but both must permit an edit", (
     const args = ["--config", "override.json", "a.md"];
     const refused = normalizeCli(root, 1, "--dry-run", ...args);
     assert.deepEqual(
-      refused.refusals.map((r) => [r.code, r.path]),
+      records(refused, "refusal").map((r) => [r.code, r.path]),
       [["OUT_OF_SCOPE_REFERENCE", "LICENSE"]],
     );
-    assert.deepEqual(refused.selection.readDependencies, ["LICENSE"]);
+    assert.deepEqual(paths(refused, "dependency"), ["LICENSE"]);
     assert.deepEqual(
-      normalizeCli(root, 2, "--write", ...args, "LICENSE").writtenPaths,
+      paths(normalizeCli(root, 2, "--write", ...args, "LICENSE"), "written"),
       [],
     );
     assert.equal(read(root, "a.md"), original);
@@ -493,13 +510,13 @@ test("excluded backlink reads honor HTML protection and never expand preflight e
     "a.md",
   );
   assert.deepEqual(
-    refusal.refusals.map((r) => [r.code, r.path]),
+    records(refusal, "refusal").map((r) => [r.code, r.path]),
     [
       ["OUT_OF_SCOPE_REFERENCE", "excluded.md"],
       ["PROTECTED_HTML_REFERENCE", "html.md"],
     ],
   );
-  assert.deepEqual(refusal.writtenPaths, []);
+  assert.deepEqual(paths(refusal, "written"), []);
   for (const [name, bytes] of Object.entries(files))
     assert.equal(read(root, name), bytes);
 });

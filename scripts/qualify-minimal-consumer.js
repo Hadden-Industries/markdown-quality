@@ -16,6 +16,11 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
+import {
+  validateMarkdownEvent,
+  validateMarkdownStream,
+} from "../src/events.js";
+import { hash } from "./release-bytes.js";
 import { npmCliPath } from "./commands.js";
 import { releaseContract } from "./release-coordinates.js";
 import { engineIdentity } from "../src/engine-identity.js";
@@ -39,19 +44,19 @@ function writeFixture(root, files) {
 }
 
 /** Confirm npm's .bin entry resolves to this installation's packaged CLI. */
-function assertInstalledBin(install, packageName) {
+function assertInstalledBin(install, packageName, name, filename) {
   const bin = join(install, "node_modules", ".bin");
   const cli = realpathSync(
-    join(install, "node_modules", ...packageName.split("/"), "src", "cli.js"),
+    join(install, "node_modules", ...packageName.split("/"), "src", filename),
   );
   if (process.platform === "win32") {
     // npm's cmd shim names the target relative to its own .bin directory.
-    const shim = readFileSync(join(bin, "markdown-quality.cmd"), "utf8");
-    const target = /"%dp0%\\([^"]+\\src\\cli\.js)"/u.exec(shim)?.[1];
+    const shim = readFileSync(join(bin, name + ".cmd"), "utf8");
+    const target = /"%dp0%\\([^"]+\\src\\[^"\\]+\.js)"/u.exec(shim)?.[1];
     assert.ok(target, "Windows shim names the packaged CLI");
     assert.equal(realpathSync(join(bin, ...target.split("\\"))), cli);
   } else {
-    const link = join(bin, "markdown-quality");
+    const link = join(bin, name);
     assert.ok(lstatSync(link).isSymbolicLink(), "Linux .bin entry is a link");
     assert.equal(realpathSync(link), cli);
   }
@@ -97,7 +102,7 @@ export function qualifyMinimalConsumer({
     [packageName],
     "Consumer declares only the package",
   );
-  assertInstalledBin(install, packageName);
+  assertInstalledBin(install, packageName, "markdown-quality", "cli.js");
   const rootArgument = relative(install, root).split(sep).join("/") || ".";
   // Only the installation's own members survive between fixtures.
   const keep = new Set([
@@ -118,23 +123,24 @@ export function qualifyMinimalConsumer({
     HTTPS_PROXY: "http://127.0.0.1:1",
   };
   const cases = [];
-  function npmExec(args, { cwd = install, input, status } = {}) {
+  function npmExec(
+    args,
+    {
+      cwd = install,
+      input,
+      status,
+      bin = "markdown-quality",
+      encoding = "utf8",
+    } = {},
+  ) {
     const result = spawnSync(
       process.execPath,
-      [
-        npmCli,
-        "exec",
-        "--offline",
-        "--yes=false",
-        "--",
-        "markdown-quality",
-        ...args,
-      ],
+      [npmCli, "exec", "--offline", "--yes=false", "--", bin, ...args],
       {
         cwd,
         env,
         input,
-        encoding: "utf8",
+        encoding,
         timeout: 120_000,
         maxBuffer: 16_777_216,
         windowsHide: true,
@@ -147,10 +153,11 @@ export function qualifyMinimalConsumer({
         status,
         `${args.join(" ")}\n${result.stdout}\n${result.stderr}`,
       );
-    cases.push({ command: ["markdown-quality", ...args], exit: result.status });
+    cases.push({ command: [bin, ...args], exit: result.status });
     return result;
   }
-  const json = (args, options) => {
+  const historicalJson = (args, options) => {
+    assert.notEqual(backend, "first-party");
     const result = npmExec(args, options);
     return JSON.parse(result.stdout);
   };
@@ -172,6 +179,56 @@ export function qualifyMinimalConsumer({
     ),
   );
   const { kind, backend } = releaseContract(installed.version);
+  const current = backend === "first-party";
+  const identity = expectedEngine ?? engineIdentity;
+  if (current) {
+    assert.equal(identity.version, installed.version);
+    const bin = "markdown-quality-qualify-git";
+    assertInstalledBin(install, packageName, bin, "qualify-git-cli.js");
+    assert.equal(
+      npmExec(["--version"], { bin, status: 0 }).stdout,
+      installed.version + "\n",
+    );
+    assert.match(
+      npmExec(["--help"], { bin, status: 0 }).stdout,
+      /markdown-quality-qualify-git/u,
+    );
+  }
+
+  /** Bind the current package's real stdout bytes to this request and producer exit. */
+  function events(
+    operation,
+    controls,
+    files,
+    terminal,
+    { status = 0, input, directory = rootArgument } = {},
+  ) {
+    assert.ok(current);
+    const requestId = "consumer-" + cases.length;
+    const args = [
+      operation,
+      "--root",
+      directory,
+      "--ndjson",
+      "--request-id",
+      requestId,
+      ...controls,
+      ...(files ? ["--", ...files] : []),
+    ];
+    const result = npmExec(args, { input, status, encoding: null });
+    const options = {
+      status: result.status,
+      complete: true,
+      requestId,
+      operation,
+      ...(files && { files }),
+    };
+    const records = validateMarkdownStream(result.stdout, options);
+    assert.deepEqual(records[0].engine, identity);
+    assert.equal(records.at(-1).type, terminal);
+    assert.equal(records.at(-1).completeRepositoryCheck, false);
+    return records;
+  }
   const expectedVersion = expectedResultVersion(
     installed.version,
     kind === "core-only"
@@ -201,42 +258,114 @@ export function qualifyMinimalConsumer({
   }
   npmExec(["format", "--root", rootArgument, "--", "a.md"], { status: 2 });
   assert.equal(read("a.md"), "_text_\n");
-  const formatPreview = json(
-    ["format", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
-    { status: 0 },
-  );
-  assert.equal(formatPreview.schemaVersion, expectedVersion);
-  if (backend === "wasm") assert.equal(formatPreview.engine.backend, backend);
-  if (backend === "first-party") {
-    const identity =
-      expectedEngine ??
-      (installed.version === engineIdentity.version
-        ? engineIdentity
-        : undefined);
-    assert.ok(
-      identity,
-      "First-party recipient requires its qualified engine identity",
+  if (current) {
+    const original = "_text_\n";
+    const expected = "*text*\n";
+    const preview = events(
+      "format",
+      ["--dry-run"],
+      ["a.md"],
+      "format-preview-terminal",
     );
-    assert.equal(identity.version, installed.version);
-    assert.deepEqual(formatPreview.engine, identity);
+    assert.equal(read("a.md"), original);
+    assert.equal(preview.at(-1).writtenPathCount, "0");
+    const write = events("format", ["--write"], ["a.md"], "write-terminal");
+    for (const stream of [preview, write]) {
+      const source = stream.find((e) => e.type === "source");
+      assert.equal(source.path, "a.md");
+      assert.equal(source.sha256, hash(original));
+      assert.equal(source.byteLength, String(Buffer.byteLength(original)));
+      const candidate = stream.find((e) => e.type === "candidate");
+      assert.equal(candidate.path, "a.md");
+      assert.equal(candidate.sourceSha256, hash(original));
+      assert.equal(candidate.candidateSha256, hash(expected));
+      assert.equal(
+        candidate.candidateByteLength,
+        String(Buffer.byteLength(expected)),
+      );
+      assert.equal(candidate.changed, true);
+      assert.equal(stream.at(-1).changedPathCount, "1");
+      assert.equal(stream.at(-1).findingCount, "0");
+    }
+    const written = write.filter((e) => e.type === "written");
+    assert.deepEqual(
+      written.map((e) => [e.path, e.sha256]),
+      [["a.md", hash(expected)]],
+    );
+    assert.equal(write.at(-1).writtenPathCount, "1");
+
+    // Individually legal records cannot authorize contradictory effects or a different producer exit.
+    const options = {
+      status: 0,
+      complete: true,
+      requestId: write[0].requestId,
+      operation: "format",
+      files: ["a.md"],
+    };
+    const encode = (stream) =>
+      Buffer.from(stream.map((e) => JSON.stringify(e) + "\n").join(""));
+    validateMarkdownStream(encode(write), options);
+    for (const mutate of [
+      (stream) =>
+        (stream.find((e) => e.type === "candidate").candidateSha256 =
+          hash(original)),
+      (stream) => (stream.find((e) => e.type === "written").path = "peer.md"),
+      (stream) => (stream.at(-1).writtenPathCount = "0"),
+      (stream) => (stream.at(-1).requestId = "other"),
+      (stream) => stream.pop(),
+    ]) {
+      const changed = structuredClone(write);
+      mutate(changed);
+      for (const record of changed) validateMarkdownEvent(record);
+      assert.throws(() => validateMarkdownStream(encode(changed), options));
+    }
+    assert.throws(() =>
+      validateMarkdownStream(encode(write), { ...options, status: 1 }),
+    );
+  } else {
+    const formatPreview = historicalJson(
+      ["format", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
+      { status: 0 },
+    );
+    assert.equal(formatPreview.schemaVersion, expectedVersion);
+    if (backend === "wasm") assert.equal(formatPreview.engine.backend, backend);
+    assert.equal(formatPreview.documentResults[0].candidate.changed, true);
+    assert.equal(read("a.md"), "_text_\n");
+    const formatWrite = historicalJson(
+      ["format", "--write", "--root", rootArgument, "--json", "--", "a.md"],
+      { status: 0 },
+    );
+    assert.deepEqual(
+      formatWrite.documentResults[0].candidate,
+      formatPreview.documentResults[0].candidate,
+    );
   }
-  assert.equal(formatPreview.documentResults[0].candidate.changed, true);
-  assert.equal(read("a.md"), "_text_\n");
-  const formatWrite = json(
-    ["format", "--write", "--root", rootArgument, "--json", "--", "a.md"],
-    { status: 0 },
-  );
-  assert.deepEqual(
-    formatWrite.documentResults[0].candidate,
-    formatPreview.documentResults[0].candidate,
-  );
   assert.equal(read("a.md"), "*text*\n");
   scenario({ "a.md": "Caf" + D + ".\n" });
-  const normalizePreview = json(
-    ["normalize", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
-    { status: 0 },
-  );
-  assert.equal(normalizePreview.operationStatus, "previewed");
+  if (current) {
+    const normalization = events(
+      "normalize",
+      ["--dry-run"],
+      ["a.md"],
+      "normalization-preview-terminal",
+    );
+    assert.equal(normalization.at(-1).changeCount, "1");
+    assert.equal(normalization.at(-1).writtenPathCount, "0");
+  } else {
+    const normalizePreview = historicalJson(
+      [
+        "normalize",
+        "--dry-run",
+        "--root",
+        rootArgument,
+        "--json",
+        "--",
+        "a.md",
+      ],
+      { status: 0 },
+    );
+    assert.equal(normalizePreview.operationStatus, "previewed");
+  }
   assert.equal(read("a.md"), "Caf" + D + ".\n");
   npmExec(["normalize", "--write", "--root", rootArgument, "--", "a.md"], {
     status: 0,
@@ -255,19 +384,34 @@ export function qualifyMinimalConsumer({
   );
   assert.equal(raw.stdout, "*buffer*\n");
   assert.ok(!existsSync(join(root, "virtual.md")));
-  const rawCheck = json(
-    [
+  if (current) {
+    const input = "Plain prose.\n";
+    const checked = events(
       "check",
-      "--stdin",
-      "--stdin-filepath",
-      "virtual.md",
-      "--root",
-      rootArgument,
-      "--json",
-    ],
-    { input: "Plain prose.\n", status: 0 },
-  );
-  assert.equal(rawCheck.document.path, "virtual.md");
+      ["--stdin", "--stdin-filepath", "virtual.md"],
+      undefined,
+      "selection-terminal",
+      { input },
+    );
+    const source = checked.find((e) => e.type === "source");
+    assert.equal(source.path, "virtual.md");
+    assert.equal(source.sha256, hash(input));
+    assert.equal(checked[0].operationScope.kind, "stdin");
+  } else {
+    const rawCheck = historicalJson(
+      [
+        "check",
+        "--stdin",
+        "--stdin-filepath",
+        "virtual.md",
+        "--root",
+        rootArgument,
+        "--json",
+      ],
+      { input: "Plain prose.\n", status: 0 },
+    );
+    assert.equal(rawCheck.document.path, "virtual.md");
+  }
   if (backend === "first-party") {
     const anonymous = npmExec(["format", "--stdin"], {
       input: "_anonymous_\n",
@@ -276,7 +420,7 @@ export function qualifyMinimalConsumer({
     assert.equal(anonymous.stdout, "*anonymous*\n");
   } else {
     // Published pre-v5 artifacts exposed a second CLI envelope.
-    const envelope = json(
+    const envelope = historicalJson(
       ["format", "--stdin-request", "--root", rootArgument, "--json"],
       {
         input: JSON.stringify({
@@ -312,25 +456,41 @@ export function qualifyMinimalConsumer({
   npmExec(["check", "--root", rootArgument, ...standalone(...cleanNames)], {
     status: 0,
   });
-  const inspected = json(
-    ["inspect", "--root", rootArgument, "--json", ...standalone(...cleanNames)],
-    {
-      status: 0,
-    },
-  );
-  assert.equal(inspected.qualityStatus, "not-checked");
-  assert.equal(inspected.configurationOrigin.kind, "default-absent");
-  assert.deepEqual(inspected.selection.files, [
-    "README.md",
-    "docs/literal [1].md",
-  ]);
+  if (current) {
+    const inspected = events("inspect", [], cleanNames, "inspection-terminal");
+    assert.equal(inspected.at(-1).qualityPassed, null);
+    assert.equal(inspected[0].configurationOrigin.kind, "default-absent");
+    assert.deepEqual(
+      inspected.filter((e) => e.type === "source").map((e) => e.path),
+      cleanNames,
+    );
+  } else {
+    const inspected = historicalJson(
+      [
+        "inspect",
+        "--root",
+        rootArgument,
+        "--json",
+        ...standalone(...cleanNames),
+      ],
+      {
+        status: 0,
+      },
+    );
+    assert.equal(inspected.qualityStatus, "not-checked");
+    assert.equal(inspected.configurationOrigin.kind, "default-absent");
+    assert.deepEqual(inspected.selection.files, [
+      "README.md",
+      "docs/literal [1].md",
+    ]);
+  }
   npmExec(["check", "--root", rootArgument, "--", "docs/literal [1].md"], {
     status: 0,
   });
   if (backend === "first-party") {
     npmExec(["check", "--root", rootArgument, "--"], { status: 2 });
   } else {
-    const empty = json(
+    const empty = historicalJson(
       ["check", "--root", rootArgument, "--json", "--files-json", "[]"],
       { status: 0 },
     );
@@ -338,21 +498,24 @@ export function qualifyMinimalConsumer({
   }
   if (root === install) {
     if (backend !== "first-party") {
-      const nested = json(["check", "--json"], {
+      const nested = historicalJson(["check", "--json"], {
         cwd: join(root, "docs"),
         status: 0,
       });
       assert.equal(nested.selection.files.length, 2);
     } else {
       // npm may run from the package root. Bind the standalone documents explicitly.
-      const nested = json(
-        ["inspect", "--json", "--root", "docs", "--", "literal [1].md"],
-        {
-          cwd: install,
-          status: 0,
-        },
+      const nested = events(
+        "inspect",
+        [],
+        ["literal [1].md"],
+        "inspection-terminal",
+        { directory: "docs" },
       );
-      assert.deepEqual(nested.selection.files, ["literal [1].md"]);
+      assert.deepEqual(
+        nested.filter((e) => e.type === "source").map((e) => e.path),
+        ["literal [1].md"],
+      );
     }
   }
 
@@ -374,12 +537,36 @@ export function qualifyMinimalConsumer({
   npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
     status: 1,
   });
-  const preview = json(
-    ["normalize", "--root", rootArgument, "--dry-run", "--json", "--", "a.md"],
-    { status: 0 },
-  );
-  assert.equal(preview.operationStatus, "previewed");
-  assert.equal(preview.proposedChanges.length, 1);
+  if (current) {
+    const preview = events(
+      "normalize",
+      ["--dry-run"],
+      ["a.md"],
+      "normalization-preview-terminal",
+    );
+    const edits = preview.filter(
+      (e) => e.type === "normalization-preview-change",
+    );
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].sourceSha256, hash(read("a.md")));
+    assert.equal(edits[0].beforeSha256, hash(D));
+    assert.equal(edits[0].afterSha256, hash(C));
+  } else {
+    const preview = historicalJson(
+      [
+        "normalize",
+        "--root",
+        rootArgument,
+        "--dry-run",
+        "--json",
+        "--",
+        "a.md",
+      ],
+      { status: 0 },
+    );
+    assert.equal(preview.operationStatus, "previewed");
+    assert.equal(preview.proposedChanges.length, 1);
+  }
   assert.equal(read("a.md"), `# A\n\nCaf${D} prose.\n`);
   npmExec(["normalize", "--write", "--root", rootArgument, "--", "a.md"], {
     status: 0,
@@ -395,9 +582,19 @@ export function qualifyMinimalConsumer({
     ["normalize", "format"],
   ]) {
     scenario({ "a.md": `# A\n\n*   Caf${D}\n` });
-    npmExec([order[0], "--write", "--root", rootArgument, "--", "a.md"], {
-      status: 0,
-    });
+    if (current) {
+      const first = events(order[0], ["--write"], ["a.md"], "write-terminal");
+      assert.equal(first.at(-1).contractSatisfied, true);
+      assert.equal(first.at(-1).qualityPassed, false);
+      assert.deepEqual(
+        first.filter((e) => e.type === "diagnostic").map((e) => e.rule),
+        [order[0] === "format" ? "quality/non-nfc-prose" : "layout"],
+      );
+    } else {
+      npmExec([order[0], "--write", "--root", rootArgument, "--", "a.md"], {
+        status: 0,
+      });
+    }
     npmExec(["check", "--root", rootArgument, ...standalone("a.md")], {
       status: 1,
     });
@@ -419,22 +616,52 @@ export function qualifyMinimalConsumer({
     ["normalize", "--write", "--root", rootArgument, "--", "a.md", "b.md"],
     { status: 1 },
   );
-  const anchors = json(
-    [
+  if (current) {
+    // Discovery of an incoming link cannot authorize writing the unselected backlink.
+    const rejected = events(
       "normalize",
-      "--root",
-      rootArgument,
-      "--update-links",
-      "--dry-run",
-      "--json",
-      "--",
-      "a.md",
-      "b.md",
-    ],
-    { status: 0 },
-  );
-  assert.equal(anchors.anchorChanges.length, 1);
-  assert.equal(anchors.backlinkCoverage.externalReferences, "unverified");
+      ["--update-links", "--write"],
+      ["a.md"],
+      "write-failure",
+      { status: 1 },
+    );
+    assert.ok(
+      rejected.some(
+        (e) => e.type === "refusal" && e.code === "OUT_OF_SCOPE_REFERENCE",
+      ),
+    );
+    assert.equal(rejected.at(-1).writtenPathCount, "0");
+    assert.equal(read("a.md"), "# Caf" + D + "\n");
+    assert.equal(read("b.md"), "# B\n\nSee [a](a.md#caf" + D + ").\n");
+    const anchors = events(
+      "normalize",
+      ["--update-links", "--dry-run"],
+      ["a.md", "b.md"],
+      "normalization-preview-terminal",
+    );
+    assert.equal(anchors.filter((e) => e.type === "anchor-change").length, 1);
+    assert.equal(
+      anchors.at(-1).backlinkCoverage.externalReferences,
+      "unverified",
+    );
+  } else {
+    const anchors = historicalJson(
+      [
+        "normalize",
+        "--root",
+        rootArgument,
+        "--update-links",
+        "--dry-run",
+        "--json",
+        "--",
+        "a.md",
+        "b.md",
+      ],
+      { status: 0 },
+    );
+    assert.equal(anchors.anchorChanges.length, 1);
+    assert.equal(anchors.backlinkCoverage.externalReferences, "unverified");
+  }
   assert.equal(read("b.md"), `# B\n\nSee [a](a.md#caf${D}).\n`);
   npmExec(
     [
@@ -467,36 +694,78 @@ export function qualifyMinimalConsumer({
     "b.md": "# B\n",
     "drafts/c.md": "Bare https://example.invalid/draft\n",
   });
-  const sparse = json(
-    ["check", "--root", rootArgument, "--json", ...standalone("a.md", "b.md")],
-    {
+  if (current) {
+    const sparse = events("check", [], ["a.md", "b.md"], "selection-terminal", {
       status: 1,
-    },
-  );
-  assert.deepEqual(
-    sparse.diagnostics.map((d) => d.rule),
-    ["quality/unresolved-local-fragment"],
-  );
-  assert.equal(sparse.configurationOrigin.kind, "file");
+    });
+    assert.deepEqual(
+      sparse.filter((e) => e.type === "diagnostic").map((e) => e.rule),
+      ["quality/unresolved-local-fragment"],
+    );
+    assert.equal(sparse[0].configurationOrigin.kind, "file");
+    assert.equal(sparse.at(-1).findingCount, "1");
+    assert.equal(sparse.at(-1).contractSatisfied, false);
+  } else {
+    const sparse = historicalJson(
+      [
+        "check",
+        "--root",
+        rootArgument,
+        "--json",
+        ...standalone("a.md", "b.md"),
+      ],
+      {
+        status: 1,
+      },
+    );
+    assert.deepEqual(
+      sparse.diagnostics.map((d) => d.rule),
+      ["quality/unresolved-local-fragment"],
+    );
+    assert.equal(sparse.configurationOrigin.kind, "file");
+  }
   scenario({ "bad.md": Buffer.from([0xff]) });
   npmExec(["check", "--root", rootArgument, ...standalone("bad.md")], {
     status: 2,
   });
 
-  // Resource controls: persisted opt-in, one-flag override, finite and null bounds.
+  // Exercise persisted opt-in, invocation controls, finite and null bounds.
   scenario({
     ".markdown-quality-execution.json": JSON.stringify({
       resourceLimitMode: "unlimited",
     }),
     "a.md": "# A\n\nPlain prose.\n",
   });
-  const unlimited = json(
-    ["inspect", "--root", rootArgument, "--json", ...standalone("a.md")],
-    {
+  if (current) {
+    const unlimited = events(
+      "inspect-profile",
+      [],
+      undefined,
+      "inspection-terminal",
+    );
+    assert.equal(
+      unlimited.find((e) => e.type === "profile-inspection").resourceLimitMode,
+      "unlimited",
+    );
+    assert.equal(
+      unlimited[0].limits.find((limit) => limit.name === "maxSourceBytes")
+        .value,
+      null,
+    );
+    const human = npmExec(["inspect-profile", "--root", rootArgument], {
       status: 0,
-    },
-  );
-  assert.equal(unlimited.resourcePolicy.resourceLimitMode, "unlimited");
+    });
+    assert.equal(human.stdout, "");
+    assert.ok(human.stderr.trim());
+  } else {
+    const unlimited = historicalJson(
+      ["inspect", "--root", rootArgument, "--json", ...standalone("a.md")],
+      {
+        status: 0,
+      },
+    );
+    assert.equal(unlimited.resourcePolicy.resourceLimitMode, "unlimited");
+  }
   scenario({
     "profile.json": JSON.stringify({ analyzerLimits: { maxDocumentBytes: 1 } }),
     "a.md": "# A\n\nPlain prose.\n",
@@ -532,20 +801,32 @@ export function qualifyMinimalConsumer({
       status: 0,
     },
   );
-  const flagged = json(
-    [
+  if (current) {
+    const flagged = events(
       "inspect",
-      "--root",
-      rootArgument,
-      ...(backend === "first-party"
-        ? ["--no-capacity-limits", "--no-runtime-controls"]
-        : ["--resource-limit-mode", "unlimited"]),
-      "--json",
-      ...standalone("a.md"),
-    ],
-    { status: 0 },
-  );
-  assert.equal(flagged.configuration.analyzerLimits.maxDocumentBytes, null);
+      ["--no-capacity-limits", "--no-runtime-controls"],
+      ["a.md"],
+      "inspection-terminal",
+    );
+    assert.equal(
+      flagged[0].limits.find((limit) => limit.name === "maxSourceBytes").value,
+      null,
+    );
+  } else {
+    const flagged = historicalJson(
+      [
+        "inspect",
+        "--root",
+        rootArgument,
+        "--resource-limit-mode",
+        "unlimited",
+        "--json",
+        ...standalone("a.md"),
+      ],
+      { status: 0 },
+    );
+    assert.equal(flagged.configuration.analyzerLimits.maxDocumentBytes, null);
+  }
 
   if (backend === "first-party") {
     // A virtual filter returns only the prepared source, never a checkout write.
@@ -563,7 +844,7 @@ export function qualifyMinimalConsumer({
     assert.equal(logical.stdout, "# G\n\n- item\n");
   } else {
     // Bounded logical stdin framing formats supplied bytes without checkout writes.
-    const logical = json(
+    const logical = historicalJson(
       ["format", "--stdin-request", "--root", rootArgument, "--json"],
       {
         input: JSON.stringify({

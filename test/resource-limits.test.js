@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -138,20 +139,16 @@ test("CLI/configuration unlimited settings expose resolved values and reject mal
       "a.md",
       "--root",
       root,
-      "--json",
+      "--ndjson",
       "--no-capacity-limits",
       "--no-runtime-controls",
     ],
-    { encoding: "utf8", timeout: 30000 },
+    { encoding: "buffer", timeout: 30000 },
   );
   assert.equal(command.status, 0, command.stdout + command.stderr);
-  const report = JSON.parse(command.stdout);
-  assert.ok(validate(report), JSON.stringify(validate.errors));
-  assert.ok(
-    Object.values(report.configuration.analyzerLimits).every(
-      (value) => value === null,
-    ),
-  );
+  const { limits } = readEvents(command)[0];
+  assert.ok(limits.length >= Object.keys(defaults).length);
+  assert.ok(limits.every(({ value }) => value === null));
   const configured = consumer(t, {}, { analyzerLimits: false });
   const inspected = await runQuality({ root: configured, mode: "inspect" });
   assert.equal(inspected.exitCode, 0);

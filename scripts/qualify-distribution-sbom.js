@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { reportCiResult } from "./ci-result.js";
+import { validateMarkdownStream } from "../src/events.js";
 import { native, npmCliPath, npmCommand } from "./commands.js";
 import { hash, readJson, regularBytes } from "./release-assets.js";
 import { ubuntuRunner, windowsRunner } from "./runner-policy.js";
@@ -566,13 +567,24 @@ async function qualifyWindowsRecipients({
     const after = "One sentence.\nAnother sentence.\n";
     writeFileSync(document, before, { flag: "wx" });
     const cli = join(installed, "src/cli.js");
+    const current = releaseContract(release.version).backend === "first-party";
     const ran = (command, extra = []) =>
       native(
         process.execPath,
-        [cli, command, "--root", root, "--json", ...extra, "--", "sample.md"],
+        [
+          cli,
+          command,
+          "--root",
+          root,
+          ...(current ? ["--ndjson", "--request-id", "recipient"] : ["--json"]),
+          ...extra,
+          "--",
+          "sample.md",
+        ],
         {
           cwd: install,
           env: runtimeEnv,
+          encoding: "buffer",
           timeout: 30_000,
           maxBuffer: 1_048_576,
         },
@@ -581,18 +593,50 @@ async function qualifyWindowsRecipients({
     assert.equal(readFileSync(document, "utf8"), after);
     const checked = ran("check");
     assert.equal(readFileSync(document, "utf8"), after);
-    for (const emitted of [formatted, checked]) {
-      const result = JSON.parse(emitted);
-      assert.equal(result.exitCode, 0);
-      assert.equal(result.package.version, release.version);
-      if (releaseContract(release.version).backend === "first-party") {
-        assert.equal(result.schemaVersion, 7);
-        assert.deepEqual(result.engine, release.engine);
+    for (const [operation, emitted] of [
+      ["format", formatted],
+      ["check", checked],
+    ]) {
+      if (current) {
+        // native() returns bytes only after a normal exit with status zero.
+        const events = validateMarkdownStream(emitted, {
+          status: 0,
+          complete: true,
+          requestId: "recipient",
+          operation,
+          files: ["sample.md"],
+        });
+        const opening = events[0];
+        const final = events.at(-1);
+        assert.deepEqual(opening.engine, release.engine);
+        assert.equal(opening.engine.version, release.version);
+        assert.equal(opening.completeRepositoryCheck, false);
+        assert.deepEqual(
+          events
+            .filter((e) => e.type === "source")
+            .map((e) => [e.path, e.sha256]),
+          [["sample.md", hash(operation === "format" ? before : after)]],
+        );
+        assert.equal(
+          final.type,
+          operation === "format" ? "write-terminal" : "selection-terminal",
+        );
+        assert.equal(final.findingCount, "0");
+        assert.equal(final.contractSatisfied, true);
+        assert.deepEqual(
+          events
+            .filter((e) => e.type === "written")
+            .map((e) => [e.path, e.sha256]),
+          operation === "format" ? [["sample.md", hash(after)]] : [],
+        );
       } else {
+        const result = JSON.parse(emitted);
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.package.version, release.version);
         assert.equal(result.engine.wasmSha256, release.wasm.engine.wasm.sha256);
         assert.equal(result.engine.glueSha256, release.wasm.engine.glue.sha256);
+        assert.deepEqual(result.selection.files, ["sample.md"]);
       }
-      assert.deepEqual(result.selection.files, ["sample.md"]);
     }
     const prefix = "consumer-" + runner + "-" + layout;
     const bomPackage = recipientBomPackage(metadata);
@@ -636,8 +680,8 @@ async function qualifyWindowsRecipients({
     for (const [suffix, bytes] of [
       ["-native-sbom.cdx.json", nativeBom],
       ["-package-lock.json", lock],
-      ["-format.json", formatted],
-      ["-check.json", checked],
+      [current ? "-format.ndjson" : "-format.json", formatted],
+      [current ? "-check.ndjson" : "-check.json", checked],
       [
         "-receipt.json",
         JSON.stringify(

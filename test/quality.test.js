@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -344,12 +345,12 @@ test("the CLI admits one explicit hard-link policy on checks", (t) => {
   ]) {
     const result = spawnSync(
       process.execPath,
-      [cli, "check", "--root", root, "--json", ...flags, "--", "a.md"],
-      { encoding: "utf8", timeout: 20000, windowsHide: true },
+      [cli, "check", "--root", root, "--ndjson", ...flags, "--", "a.md"],
+      { encoding: "buffer", timeout: 20000, windowsHide: true },
     );
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stdout + result.stderr);
-    assert.equal(JSON.parse(result.stdout).errors[0]?.code, code);
+    assert.equal(readEvents(result).at(-1).code, code ?? null);
   }
 });
 test("literal code, explicit hard breaks, HTML, tasks and nested quotes remain exact", async (t) => {

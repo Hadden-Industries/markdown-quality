@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import { fixtureGit } from "./fixture-git.js";
 import { fixtureCommandTimeoutMs } from "./helpers.js";
 import test from "node:test";
@@ -197,10 +198,11 @@ test("retired commands and incompatible stdin options fail before formatting che
   ]) {
     const result = spawnSync(
       process.execPath,
-      ["src/cli.js", ...args, "--root", root, "--json"],
-      { encoding: "utf8", input: "{}", timeout: fixtureCommandTimeoutMs },
+      ["src/cli.js", ...args, "--root", root, "--ndjson"],
+      { encoding: null, input: "{}", timeout: fixtureCommandTimeoutMs },
     );
     assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.equal(readEvents(result).at(-1).code, "CLI_INPUT");
     assert.equal(readFileSync(join(root, "README.md"), "utf8"), original);
   }
   for (const command of ["profile", "candidate"]) {
@@ -295,7 +297,7 @@ test("bounded multi-document checks create no native staging files", async (t) =
   }
 });
 
-test("CLI installed metadata failures use operational exit without fabricated version keys", (t) => {
+test("CLI admission failures remain reportable when installed metadata is unavailable", (t) => {
   const root = consumer(t);
   const script = join(root, "metadata-failure.mjs");
   const target = new URL("../src/tool-versions.js", import.meta.url).href;
@@ -306,19 +308,18 @@ test("CLI installed metadata failures use operational exit without fabricated ve
     const mockExports=${JSON.stringify(moduleMockExportOption)};
     mock.module(${JSON.stringify(target)}, {[mockExports]:{installedToolVersions(){throw Object.assign(new Error('Missing metadata'),{code:'TOOL_METADATA'});}}});
     const {main}=await import(${JSON.stringify(cli)});
-    await main(['inspect','--root',${JSON.stringify(root)},'--unknown-option','--json']);`,
+    await main(['inspect','--root',${JSON.stringify(root)},'--unknown-option','--ndjson']);`,
   );
   const result = spawnSync(
     process.execPath,
     ["--experimental-test-module-mocks", script],
-    { encoding: "utf8", timeout: fixtureCommandTimeoutMs },
+    { encoding: "buffer", timeout: fixtureCommandTimeoutMs },
   );
   assert.equal(result.status, 2, result.stderr);
-  assert.equal(result.stdout, "");
-  assert.match(
-    result.stderr,
-    /TOOL_METADATA: Cannot deliver installed result metadata/u,
-  );
+  const events = readEvents(result);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].code, "CLI_INPUT");
+  assert.equal(Object.hasOwn(events[0], "engine"), false);
 });
 
 test("nested CLI invocations specify the policy root before binding tracked inventory", (t) => {
@@ -329,19 +330,16 @@ test("nested CLI invocations specify the policy root before binding tracked inve
   for (const mode of ["check", "inspect"]) {
     const execution = spawnSync(
       process.execPath,
-      [cli, mode, "--root", "..", "--json"],
+      [cli, mode, "--root", "..", "--ndjson"],
       {
         cwd: join(root, "docs"),
-        encoding: "utf8",
+        encoding: "buffer",
         timeout: fixtureCommandTimeoutMs,
       },
     );
     assert.equal(execution.status, 0, execution.stdout + execution.stderr);
-    const report = JSON.parse(execution.stdout);
-    assert.deepEqual(
-      report.selection.reconciliationDecisions.map(({ path }) => path),
-      ["README.md"],
-    );
+    const events = readEvents(execution);
+    assert.deepEqual(paths(events, "reconciliation"), ["README.md"]);
   }
   writeFileSync(join(root, ".node-version"), process.versions.node);
   writeFileSync(join(root, ".python-version"), "3.15.0");
@@ -374,16 +372,16 @@ test("nested CLI invocations specify the policy root before binding tracked inve
       "..",
       "--execution-profile",
       ".markdown-quality-execution.json",
-      "--json",
+      "--ndjson",
     ],
     {
       cwd: join(root, "docs"),
-      encoding: "utf8",
+      encoding: "buffer",
       timeout: fixtureCommandTimeoutMs,
     },
   );
   assert.equal(bounded.status, 2);
-  assert.equal(JSON.parse(bounded.stdout).errors[0].code, "EXECUTION_TIMEOUT");
+  assert.equal(readEvents(bounded).at(-1).code, "EXECUTION_TIMEOUT");
 });
 
 test("execution profile resolves only bounded trusted runtime declarations and admitted limits", (t) => {
@@ -423,12 +421,45 @@ test("execution profile resolves only bounded trusted runtime declarations and a
   assert.equal(resolved.profileOrigin, "file");
   const inspected = spawnSync(
     process.execPath,
-    ["src/cli.js", "inspect-profile", "--root", root, "--json"],
-    { encoding: "utf8", timeout: fixtureCommandTimeoutMs },
+    ["src/cli.js", "inspect-profile", "--root", root, "--ndjson"],
+    { encoding: "buffer", timeout: fixtureCommandTimeoutMs },
   );
   assert.equal(inspected.status, 0, inspected.stdout + inspected.stderr);
-  assert.deepEqual(JSON.parse(inspected.stdout), resolved);
-  assert.equal(Object.hasOwn(JSON.parse(inspected.stdout), "passed"), false);
+  const inspection = readEvents(inspected, { operation: "inspect-profile" });
+  const [facts] = records(inspection, "profile-inspection");
+  assert.equal(inspection[0].profile.kind, resolved.profileOrigin);
+  assert.equal(
+    facts.requiredConsecutiveSamples,
+    String(resolved.requiredConsecutiveSamples),
+  );
+  assert.equal(facts.resourceLimitMode, resolved.resourceLimitMode);
+  assert.deepEqual(
+    Object.fromEntries(
+      facts.runtimes.map(({ name, version }) => [name, version]),
+    ),
+    resolved.runtimes,
+  );
+  const limit = (name) =>
+    inspection[0].limits.find((item) => item.name === name).value;
+  assert.equal(limit("maxCheckTimeMs"), String(resolved.executionTimeoutMs));
+  assert.equal(
+    limit("maxDocumentDiagnostics"),
+    String(resolved.analyzerLimits.maxDocumentDiagnostics),
+  );
+  assert.equal(inspection.at(-1).type, "inspection-terminal");
+  assert.equal(inspection.at(-1).qualityPassed, null);
+  const human = spawnSync(
+    process.execPath,
+    ["src/cli.js", "inspect-profile", "--root", root],
+    {
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
+  );
+  assert.equal(human.status, 0, human.stderr);
+  assert.equal(human.stdout, "");
+  assert.match(human.stderr, /3\.15\.0/u);
   const logical = spawnSync(
     process.execPath,
     [
@@ -466,12 +497,12 @@ test("execution profile resolves only bounded trusted runtime declarations and a
       root,
       "--execution-profile",
       ".markdown-quality-execution.json",
-      "--json",
+      "--ndjson",
     ],
-    { encoding: "utf8", timeout: fixtureCommandTimeoutMs },
+    { encoding: "buffer", timeout: fixtureCommandTimeoutMs },
   );
   assert.equal(timed.status, 2);
-  assert.equal(JSON.parse(timed.stdout).errors[0].code, "EXECUTION_TIMEOUT");
+  assert.equal(readEvents(timed).at(-1).code, "EXECUTION_TIMEOUT");
   profile.executionTimeoutMs = 30000;
   // Null now disables an individual ceiling in an ordinary profile.
   profile.analyzerLimits = { maxDocumentDiagnostics: null };
@@ -526,13 +557,13 @@ test(
     const root = consumer(t, { "README.md": "Alpha.\n" });
     const cli = spawn(
       process.execPath,
-      ["src/cli.js", "check", "README.md", "--root", root, "--json"],
+      ["src/cli.js", "check", "README.md", "--root", root, "--ndjson"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
-    let stdout = "",
-      stderr = "";
+    const chunks = [];
+    let stderr = "";
     cli.stdout.on("data", (chunk) => {
-      stdout += chunk;
+      chunks.push(chunk);
     });
     cli.stderr.on("data", (chunk) => {
       stderr += chunk;
@@ -569,8 +600,13 @@ test(
     );
     cli.kill("SIGTERM");
     const status = await closed;
+    const stdout = Buffer.concat(chunks);
     assert.equal(status.code, 2, stderr + stdout);
-    assert.equal(JSON.parse(stdout).errors[0].code, "CANCELLED");
+    assert.equal(
+      readEvents({ stdout, status: status.code, signal: status.signal }).at(-1)
+        .code,
+      "CANCELLED",
+    );
     assert.equal(existsSync(`/proc/${checker}`), false);
     assert.equal(readFileSync(join(root, "README.md"), "utf8"), "Alpha.\n");
   },

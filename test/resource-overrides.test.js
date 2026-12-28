@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
@@ -309,7 +310,7 @@ function invoke(args, environment = {}, input = "") {
     env: { ...process.env, ...environment },
     input,
     maxBuffer: 8 * 1024 * 1024,
-    encoding: "utf8",
+    encoding: args.includes("--ndjson") ? null : "utf8",
     windowsHide: true,
     timeout: fixtureCommandTimeoutMs,
   });
@@ -319,7 +320,7 @@ test("CLI grouped resources preserve individual provenance and the whole deadlin
     [
       "check",
       "--stdin",
-      "--json",
+      "--ndjson",
       "--capacity-limits",
       "--max-source-bytes",
       "8",
@@ -334,16 +335,14 @@ test("CLI grouped resources preserve individual provenance and the whole deadlin
     "Text.\n",
   );
   assert.equal(child.status, 0, child.stdout + child.stderr);
-  const { resourcePolicy, configuration } = JSON.parse(child.stdout).result;
-  assert.equal(configuration.analyzerLimits.maxDocumentBytes, 8);
-  assert.equal(configuration.analyzerLimits.maxTotalDocumentBytes, 33554432);
-  assert.equal(resourcePolicy.executionLimits.executionTimeoutMs, 30000);
-  assert.equal(resourcePolicy.executionLimits.gitTimeoutMs, null);
-  assert.equal(
-    resourcePolicy.origins["analyzerLimits.maxDocumentBytes"],
-    "invocation",
-  );
-  assert.equal(resourcePolicy.origins.gitTimeoutMs, "invocation");
+  const { limits } = readEvents(child)[0];
+  const limit = (name) => limits.find((entry) => entry.name === name);
+  assert.equal(limit("maxSourceBytes").value, "8");
+  assert.equal(limit("maxTotalSourceBytes").value, "33554432");
+  assert.equal(limit("maxCheckTimeMs").value, "30000");
+  assert.equal(limit("maxGitTimeMs").value, null);
+  assert.equal(limit("maxSourceBytes").origin, "invocation");
+  assert.equal(limit("maxGitTimeMs").origin, "environment");
 });
 test("CLI grouped resources refuse malformed scalars and retain independent failure ceilings", () => {
   for (const bad of [
@@ -373,7 +372,11 @@ test("CLI grouped resources refuse malformed scalars and retain independent fail
     MARKDOWN_QUALITY_CAPACITY_LIMITS: '{"maxSourceBytes":0}',
   });
   assert.equal(child.status, 2);
-  assert.match(child.stderr, /maxSourceBytes/);
+  assert.match(
+    child.stderr,
+    /CLI_INPUT: Invalid MARKDOWN_QUALITY_CAPACITY_LIMITS field/u,
+  );
+  assert.doesNotMatch(child.stderr, /maxSourceBytes/u);
 });
 test("CLI grouped resources apply transform budgets before emitting or replacing any candidate", (t) => {
   const text = "e\u0301 e\u0301.\n";
@@ -588,19 +591,19 @@ test("writer rejects an expired deadline after analysis and reports the cause be
  mock.method(performance,"now",()=>elapsed);
  const terminate=Worker.prototype.terminate;
  mock.method(Worker.prototype,"terminate",function(){elapsed=30001;return terminate.call(this);});
- await main(["format","--write","--json","a.md","--root",${JSON.stringify(root)},"--max-check-time-ms","30000"]);
+ await main(["format","--write","--ndjson","a.md","--root",${JSON.stringify(root)},"--max-check-time-ms","30000"]);
  `;
   const entrypoint = join(root, "expire-after-analysis.mjs");
   writeFileSync(entrypoint, source);
   const child = spawnSync(process.execPath, [entrypoint], {
-    encoding: "utf8",
+    encoding: "buffer",
     timeout: fixtureCommandTimeoutMs,
     windowsHide: true,
   });
   assert.equal(child.status, 2, child.stdout + child.stderr);
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
-  assert.ok(child.stdout, child.stderr);
-  assert.equal(JSON.parse(child.stdout).errors[0].code, "EXECUTION_TIMEOUT");
+  assert.ok(child.stdout.length > 0, child.stderr.toString());
+  assert.equal(readEvents(child).at(-1).code, "EXECUTION_TIMEOUT");
 });
 test("duplicate scalar controls cannot erase a valid failure ceiling", () => {
   for (const bad of ["null", "0"]) {

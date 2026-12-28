@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -23,17 +24,17 @@ const invalidExclusions = { exclude: ["docs/generated/**", malformed] };
 function cliReport(root, args, status, input) {
   const child = spawnSync(
     process.execPath,
-    [cli, "format", "--root", root, "--json", ...args],
+    [cli, "format", "--root", root, "--ndjson", ...args],
     {
       input,
-      encoding: "utf8",
+      encoding: "buffer",
       timeout: fixtureCommandTimeoutMs,
       windowsHide: true,
     },
   );
   assert.equal(child.error, undefined);
   assert.equal(child.status, status, child.stdout + child.stderr);
-  return JSON.parse(child.stdout);
+  return readEvents(child);
 }
 
 function assertUnchanged(root, report, list) {
@@ -75,8 +76,11 @@ test("CLI rejects a later invalid exclusion before named, full and logical forma
   const root = consumer(t, { [file]: original }, invalidExclusions);
   fixtureGit(root, "init", "-q");
   for (const selection of [["--", file], ["--all"]]) {
-    const report = cliReport(root, ["--write", ...selection], 2);
-    assertUnchanged(root, report, "exclude");
+    const events = cliReport(root, ["--write", ...selection], 2);
+    assert.equal(events.at(-1).code, "INVALID_PATTERN");
+    assert.deepEqual(paths(events, "source"), []);
+    assert.deepEqual(paths(events, "written"), []);
+    assert.deepEqual(readFileSync(join(root, file)), original);
   }
   const logical = spawnSync(
     process.execPath,
@@ -120,7 +124,7 @@ test("virtual stdin admits glob policy before checking its target directory", (t
   }
 });
 
-test("raw check keeps strict mode in a policy failure report", (t) => {
+test("policy-aware stdin retains strict mode on a policy failure", (t) => {
   const root = consumer(t);
   const child = spawnSync(
     process.execPath,
@@ -133,20 +137,20 @@ test("raw check keeps strict mode in a policy failure report", (t) => {
       "--stdin-filepath",
       "README.md",
       "--strict",
-      "--json",
+      "--ndjson",
       "--config",
       "missing.json",
     ],
     {
       input: original,
-      encoding: "utf8",
+      encoding: "buffer",
       timeout: fixtureCommandTimeoutMs,
       windowsHide: true,
     },
   );
   assert.equal(child.status, 2, child.stderr);
-  const report = JSON.parse(child.stdout);
-  assert.equal(report.errors[0].code, "MISSING_CONFIG");
+  const report = readEvents(child).at(-1);
+  assert.equal(report.code, "MISSING_CONFIG");
   assert.equal(report.strict, true);
 });
 
@@ -160,12 +164,26 @@ test("an ancestor exclusion refuses the entire named repair before replacement",
     { exclude: [pattern] },
   );
   const result = cliReport(root, ["--write", "--", excluded, selected], 2);
-  validateQualityResult(result, { exitCode: 2 });
-  assert.deepEqual(result.selection.files, [selected]);
-  assert.deepEqual(result.selection.omissions, [
-    { path: excluded, pattern, matchedPath: "docs/draft/", reason: "excluded" },
-  ]);
-  assert.deepEqual(result.writtenPaths, []);
+  assert.deepEqual(paths(result, "source"), [selected]);
+  assert.deepEqual(
+    records(result, "omission").map(
+      ({ path, pattern, matchedPath, reason }) => ({
+        path,
+        pattern,
+        matchedPath,
+        reason,
+      }),
+    ),
+    [
+      {
+        path: excluded,
+        pattern,
+        matchedPath: "docs/draft/",
+        reason: "excluded",
+      },
+    ],
+  );
+  assert.deepEqual(paths(result, "written"), []);
   assert.deepEqual(readFileSync(join(root, excluded)), original);
   assert.deepEqual(readFileSync(join(root, selected)), original);
 });
@@ -192,8 +210,7 @@ test("valid glob policies keep SDK and CLI literal paths independent of glob syn
   assert.deepEqual(readFileSync(join(root, file)), original);
 
   const physical = cliReport(root, ["--write", "--", file], 0);
-  validateQualityResult(physical, { exitCode: 0 });
-  assert.deepEqual(physical.selection.files, [file]);
-  assert.deepEqual(physical.writtenPaths, [file]);
+  assert.deepEqual(paths(physical, "source"), [file]);
+  assert.deepEqual(paths(physical, "written"), [file]);
   assert.deepEqual(readFileSync(join(root, file)), formatted);
 });

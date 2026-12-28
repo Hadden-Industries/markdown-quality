@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs, { readFileSync, writeFileSync } from "node:fs";
@@ -325,20 +326,20 @@ test("the public formatter and worker need no WebAssembly initialization", async
       "--write",
       "--root",
       root,
-      "--json",
+      "--ndjson",
       "--",
       "a.md",
     ],
     {
       cwd: root,
-      encoding: "utf8",
+      encoding: "buffer",
       windowsHide: true,
       timeout: fixtureCommandTimeoutMs,
     },
   );
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  const report = JSON.parse(run.stdout);
+  const report = readEvents(run)[0];
   assert.deepEqual(report.engine, engineIdentity);
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), canonical);
 });
@@ -406,17 +407,19 @@ test("SDK and CLI check the sentence input that will actually be formatted", asy
   function command(mode, expected, ...flags) {
     const child = spawnSync(
       process.execPath,
-      [cli, mode, "--root", root, "--json", ...flags, "--", ...files],
-      { encoding: "utf8", timeout: fixtureCommandTimeoutMs, windowsHide: true },
+      [cli, mode, "--root", root, "--ndjson", ...flags, "--", ...files],
+      {
+        encoding: "buffer",
+        timeout: fixtureCommandTimeoutMs,
+        windowsHide: true,
+      },
     );
     assert.equal(
       child.status,
       expected,
       child.error || child.stdout + child.stderr,
     );
-    return validateQualityResult(JSON.parse(child.stdout), {
-      exitCode: expected,
-    });
+    return readEvents(child, { operation: mode, files });
   }
 
   const check = validateQualityResult(await runQuality({ root, files }), {
@@ -426,7 +429,7 @@ test("SDK and CLI check the sentence input that will actually be formatted", asy
     check.diagnostics.map(({ path, rule }) => [path, rule]),
     [["html-break.md", "layout"]],
   );
-  assert.deepEqual(command("check", 1).diagnostics, check.diagnostics);
+  assert.deepEqual(diagnostics(command("check", 1)), check.diagnostics);
   for (const [path, input] of Object.entries(originals)) {
     const logical = validateQualityResult(
       await processLogicalDocument({ root, path, content: Buffer.from(input) }),
@@ -439,12 +442,12 @@ test("SDK and CLI check the sentence input that will actually be formatted", asy
     assert.equal(readFileSync(join(root, path), "utf8"), input);
   }
 
-  assert.deepEqual(command("format", 0, "--write").writtenPaths, [
+  assert.deepEqual(paths(command("format", 0, "--write"), "written"), [
     "html-break.md",
   ]);
   for (const [path, output] of Object.entries(formatted))
     assert.equal(readFileSync(join(root, path), "utf8"), output);
-  assert.deepEqual(command("check", 0).diagnostics, []);
+  assert.deepEqual(diagnostics(command("check", 0)), []);
 });
 
 test("original and restored document bytes own the document ceiling around masked literals", async (t) => {
@@ -546,7 +549,22 @@ test("ordinary v5 resource layers retain precedence, null controls, and origins"
   );
 });
 
-test("v5 standard Markdown has identical CLI and SDK results and formatted bytes", async (t) => {
+/** Compare all SDK diagnostic fields independently of the event envelope. */
+function diagnostics(events) {
+  return records(events, "diagnostic").map(
+    ({ path, source, rule, line, column, severity, message }) => ({
+      path,
+      source,
+      rule,
+      line,
+      column,
+      severity,
+      message,
+    }),
+  );
+}
+
+test("v5 standard Markdown agrees across CLI and SDK on findings and formatted bytes", async (t) => {
   const input = "# Heading\r\n\r\nOne sentence. Another sentence.";
   const expected = "# Heading\r\n\r\nOne sentence.\r\nAnother sentence.\r\n";
   const root = consumer(t, {
@@ -571,25 +589,60 @@ test("v5 standard Markdown has identical CLI and SDK results and formatted bytes
         root,
         "--concurrency",
         "2",
-        "--json",
+        "--ndjson",
         "--",
         ...options.files,
       ],
-      { encoding: "utf8", windowsHide: true, timeout: fixtureCommandTimeoutMs },
+      {
+        encoding: "buffer",
+        windowsHide: true,
+        timeout: fixtureCommandTimeoutMs,
+      },
     );
   const check = invoke("check");
   assert.equal(check.status, 1, check.stderr);
-  assert.deepEqual(JSON.parse(check.stdout), sdk);
+  validateQualityResult(sdk);
+  const checked = readEvents(check, {
+    operation: "check",
+    files: options.files,
+  });
+  assert.deepEqual(diagnostics(checked), sdk.diagnostics);
+  assert.deepEqual(checked[0].engine, sdk.engine);
+  assert.equal(
+    checked[0].configurationBytesSha256,
+    sdk.configurationBytesSha256,
+  );
+  assert.deepEqual(paths(checked, "source"), sdk.selection.files);
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), input);
   const write = invoke("format", "--write");
   assert.equal(write.status, 0, write.stderr);
-  const cliWrite = JSON.parse(write.stdout);
-  validateQualityResult(cliWrite);
-  assert.deepEqual(cliWrite.writtenPaths, ["a.md"]);
+  const cliWrite = readEvents(write, {
+    operation: "format",
+    files: options.files,
+  });
+  assert.deepEqual(paths(cliWrite, "written"), ["a.md"]);
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), expected);
   writeFileSync(join(root, "a.md"), input);
   const sdkWrite = await runQuality({ ...options, mode: "format" });
-  assert.deepEqual(sdkWrite, cliWrite);
+  validateQualityResult(sdkWrite, { exitCode: 0 });
+  assert.deepEqual(sdkWrite.writtenPaths, paths(cliWrite, "written"));
+  assert.deepEqual(sdkWrite.diagnostics, diagnostics(cliWrite));
+  assert.deepEqual(
+    sdkWrite.documentResults.map(({ path, candidate }) => [
+      path,
+      candidate.inputSha256,
+      candidate.outputSha256,
+      candidate.changed,
+    ]),
+    records(cliWrite, "candidate").map(
+      ({ path, sourceSha256, candidateSha256, changed }) => [
+        path,
+        sourceSha256,
+        candidateSha256,
+        changed,
+      ],
+    ),
+  );
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), expected);
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), canonical);
 });

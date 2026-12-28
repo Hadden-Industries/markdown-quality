@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import { fixtureGit } from "./fixture-git.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -55,13 +56,13 @@ function fixture(t, files = {}) {
 }
 
 function run(cwd, ...args) {
-  const result = spawnSync(process.execPath, [cli, ...args, "--json"], {
+  const result = spawnSync(process.execPath, [cli, ...args, "--ndjson"], {
     cwd,
-    encoding: "utf8",
+    encoding: "buffer",
     timeout: fixtureCommandTimeoutMs,
     windowsHide: true,
   });
-  return { status: result.status, report: JSON.parse(result.stdout) };
+  return { status: result.status, events: readEvents(result) };
 }
 
 test("standalone CLI stays in cwd while SDK package discovery remains available", (t) => {
@@ -75,27 +76,31 @@ test("standalone CLI stays in cwd while SDK package discovery remains available"
   const nested = join(root, "docs");
   assert.equal(discoverConsumerRoot(undefined, { cwd: nested }).root, root);
   assert.equal(run(nested, "check").status, 2);
-  const { status, report } = run(nested, "check", "guide.md");
-  assert.equal(status, 0, JSON.stringify(report.errors));
-  assert.equal(report.operationStatus, "completed");
-  assert.equal(report.qualityBasis, "input");
+  const { status, events } = run(nested, "check", "guide.md");
+  assert.equal(status, 0, JSON.stringify(events));
+  const [report] = events;
+  assert.equal(events.at(-1).type, "selection-terminal");
+  assert.equal(events.at(-1).qualityPassed, true);
   assert.deepEqual(report.configurationOrigin, {
     kind: "default-absent",
     path: ".markdown-quality.json",
     source: null,
   });
   assert.equal(report.configurationBytesSha256, null);
-  assert.deepEqual(report.selection.files, ["guide.md"]);
-  const inspected = run(nested, "inspect", "guide.md").report;
-  assert.equal(inspected.root, nested);
+  assert.deepEqual(paths(events, "source"), ["guide.md"]);
+  const inspected = run(nested, "inspect", "guide.md").events;
+  assert.deepEqual(paths(inspected, "source"), ["guide.md"]);
   fixtureGit(root, "init", "--quiet");
-  const full = run(root, "check").report;
-  assert.deepEqual(full.selection.files, [".github/notes.md", "docs/guide.md"]);
+  const full = run(root, "check").events;
+  assert.deepEqual(paths(full, "source"), [
+    ".github/notes.md",
+    "docs/guide.md",
+  ]);
   assert.deepEqual(
-    full.selection.omissions.map(({ path, reason }) => [path, reason]),
+    records(full, "omission").map(({ path, reason }) => [path, reason]),
     [["vendor/third.md", "excluded"]],
   );
-  assert.equal(inspected.qualityStatus, "not-checked");
+  assert.equal(inspected.at(-1).qualityPassed, null);
 });
 
 test("the nearest Git checkout wins over a nested package root and needs no configuration", (t) => {
@@ -117,14 +122,14 @@ test("the nearest Git checkout wins over a nested package root and needs no conf
   const cwd = join(root, "packages/app");
   assert.equal(run(cwd, "check").status, 2);
   assert.equal(run(cwd, "format", "--write", "readme.md").status, 2);
-  const { status, report } = run(cwd, "check", "--root", "../..");
-  assert.equal(status, 0, JSON.stringify(report.errors));
-  assert.deepEqual(report.selection.files, [
+  const { status, events } = run(cwd, "check", "--root", "../..");
+  assert.equal(status, 0, JSON.stringify(events));
+  assert.deepEqual(paths(events, "source"), [
     "packages/app/readme.md",
     "top.md",
   ]);
   assert.deepEqual(
-    report.selection.reconciliationDecisions.map((d) => d.decision),
+    records(events, "reconciliation").map((d) => d.decision),
     ["selected", "selected"],
   );
   // An explicit subdirectory root selects exactly that directory.
@@ -134,8 +139,8 @@ test("the nearest Git checkout wins over a nested package root and needs no conf
     "--root",
     "packages/app",
     "readme.md",
-  ).report;
-  assert.deepEqual(explicit.selection.files, ["readme.md"]);
+  ).events;
+  assert.deepEqual(paths(explicit, "source"), ["readme.md"]);
 });
 
 test(
@@ -348,7 +353,19 @@ test("a sparse saved execution profile persists unlimited mode for ordinary oper
   // The same choice works through the CLI and the request runner.
   const viaCli = run(root, "check", "a.md", "--root", ".");
   assert.equal(viaCli.status, 0);
-  assert.equal(viaCli.report.resourcePolicy.resourceLimitMode, "unlimited");
+  const { limits } = viaCli.events[0];
+  assert.ok(limits.length > 0);
+  // Request identity is admitted before the execution profile can be read.
+  assert.deepEqual(
+    limits.filter(({ value }) => value !== null),
+    [
+      {
+        name: "maxRequestIdCodePoints",
+        value: "1024",
+        origin: "package-default",
+      },
+    ],
+  );
 });
 
 test("ceilings accept finite, null and unlimited overrides without hidden fallback", async (t) => {
@@ -409,7 +426,7 @@ test("bootstrap ceilings apply before reading a profile and cannot be self-autho
     "5",
   );
   assert.equal(refused.status, 2);
-  assert.equal(refused.report.errors[0].code, "PROFILE_LIMIT");
+  assert.equal(refused.events.at(-1).code, "PROFILE_LIMIT");
   const admitted = run(
     root,
     "check",
@@ -419,10 +436,18 @@ test("bootstrap ceilings apply before reading a profile and cannot be self-autho
     "4096",
     "a.md",
   );
-  assert.notEqual(admitted.status, 2, JSON.stringify(admitted.report.errors));
+  assert.notEqual(admitted.status, 2, JSON.stringify(admitted.events));
   const removed = run(root, "check", "--no-limits");
   assert.equal(removed.status, 2);
-  assert.match(removed.report.errors[0].message, /--no-capacity-limits/u);
+  assert.equal(removed.events.at(-1).code, "CLI_INPUT");
+  const human = spawnSync(process.execPath, [cli, "check", "--no-limits"], {
+    cwd: root,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: fixtureCommandTimeoutMs,
+  });
+  assert.equal(human.status, 2);
+  assert.match(human.stderr, /--no-capacity-limits/u);
 });
 
 test("closed SDK admission rejects removed and unknown option spellings", async (t) => {

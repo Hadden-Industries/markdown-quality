@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import { createHash } from "node:crypto";
 import { validateCliOutcome } from "../src/result-validation.js";
 import { fixtureGit } from "./fixture-git.js";
@@ -11,7 +12,7 @@ import { join } from "node:path";
 import childProcess, { spawnSync } from "node:child_process";
 import Ajv from "ajv";
 import { Worker } from "node:worker_threads";
-import { bindCliScope } from "../src/cli-scope.js";
+import { bindCliScope, cliOutcome } from "../src/cli-scope.js";
 import { analyzeOperation } from "../src/operation.js";
 import { consumer } from "./helpers.js";
 import { runQuality, validateQualityResult } from "../src/quality.js";
@@ -119,7 +120,7 @@ test("human CLI repairs require scope and change only authorized files", (t) => 
     ["a.md", "--preflight=repository", "--preflight", "repository"],
     ["--quiet=false", "a.md"],
     ["--root", "--all", "a.md"],
-    ["--root", "--json", "a.md"],
+    ["--root", "--ndjson", "a.md"],
     ["--config=--all"],
   ])
     assert.match(exercise(["format", "--write", ...tail], 2), /^CLI_INPUT:/u);
@@ -130,7 +131,7 @@ test("failure reports and usage retain the verb after leading options", (t) => {
   function reject(...args) {
     const child = spawnSync(process.execPath, [cli, ...args], {
       cwd,
-      encoding: "utf8",
+      encoding: args.includes("--ndjson") ? null : "utf8",
       timeout: 30_000,
       windowsHide: true,
     });
@@ -144,9 +145,9 @@ test("failure reports and usage retain the verb after leading options", (t) => {
     ["normalize", "normalize", "--no-limits"],
     ["unknown", "--", "check"],
   ]) {
-    const child = reject("--json", ...args);
-    assert.equal(child.stderr, "");
-    validateQualityResult(JSON.parse(child.stdout), { operation, exitCode: 2 });
+    const child = reject("--ndjson", ...args);
+    assert.equal(child.stderr.length, 0);
+    assert.equal(readEvents(child).at(-1).operation, operation);
   }
   assert.match(
     reject("--write", "format", "--all", "a.md").stderr,
@@ -173,17 +174,15 @@ test("empty or retired CLI selections fail without rewriting a peer", (t) => {
       for (const selection of [["--"], ["--files-json", "[]"]]) {
         const child = spawnSync(
           process.execPath,
-          [cli, command, "--root", root, "--json", ...mode, ...selection],
-          { encoding: "utf8", timeout: 30_000, windowsHide: true },
+          [cli, command, "--root", root, "--ndjson", ...mode, ...selection],
+          { encoding: "buffer", timeout: 30_000, windowsHide: true },
         );
         assert.equal(child.error, undefined);
         assert.equal(child.status, 2, child.stdout + child.stderr);
-        const report = JSON.parse(child.stdout);
-        validateQualityResult(report);
-        assert.equal(report.errors[0].code, "CLI_INPUT");
-        assert.deepEqual(report.selection.files, []);
-        assert.deepEqual(report.documentResults, []);
-        assert.deepEqual(report.writtenPaths, []);
+        const events = readEvents(child);
+        assert.equal(events.at(-1).code, "CLI_INPUT");
+        assert.deepEqual(paths(events, "source"), []);
+        assert.deepEqual(paths(events, "written"), []);
         assert.equal(readFileSync(join(root, "peer.md"), "utf8"), source);
       }
   }
@@ -201,18 +200,23 @@ test("CLI quality refusals keep exit 1 across check, preview and write", (t) => 
   ]) {
     const child = spawnSync(
       process.execPath,
-      [cli, command, "--root", root, "--json", ...modes, "--", "bad.md"],
-      { encoding: "utf8", timeout: 30_000, windowsHide: true },
+      [cli, command, "--root", root, "--ndjson", ...modes, "--", "bad.md"],
+      { encoding: "buffer", timeout: 30_000, windowsHide: true },
     );
     assert.equal(child.error, undefined);
     assert.equal(child.status, 1, child.stdout + child.stderr);
-    const report = JSON.parse(child.stdout);
-    validateQualityResult(report, { exitCode: 1 });
-    assert.equal(report.errors.length, 0);
-    assert.ok(
-      report.diagnostics.some((finding) => finding.severity === "error"),
+    const events = readEvents(child);
+    assert.equal(
+      events.at(-1).code,
+      command === "check" ? null : "REPAIR_REFUSED",
     );
-    assert.deepEqual(report.writtenPaths, []);
+    assert.equal(events.at(-1).qualityPassed, false);
+    assert.ok(
+      records(events, "diagnostic").some(
+        (finding) => finding.severity === "error",
+      ),
+    );
+    assert.deepEqual(paths(events, "written"), []);
     assert.equal(readFileSync(join(root, "bad.md"), "utf8"), source);
   }
 });
@@ -229,23 +233,28 @@ test("CLI concurrency reaches real analysis and rejects counts below one before 
       root,
       "--concurrency",
       "2",
-      "--json",
+      "--ndjson",
     ],
-    { encoding: "utf8", timeout: 30_000 },
+    { encoding: "buffer", timeout: 30_000 },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  const checked = JSON.parse(result.stdout);
-  assert.equal(checked.operationStatus, "completed");
-  assert.equal(checked.qualityBasis, "input");
+  const checked = readEvents(result, {
+    operation: "check",
+    files: ["a.md", "b.md"],
+  });
+  assert.equal(checked.at(-1).type, "selection-terminal");
   assert.deepEqual(
-    checked.documentResults,
-    ["a.md", "b.md"].map((path) => ({
+    records(checked, "source").map(({ path, analysisStatus }) => [
       path,
-      analysisStatus: "completed",
-      writeStatus: "not-requested",
-      candidate: null,
-    })),
+      analysisStatus,
+    ]),
+    [
+      ["a.md", "completed"],
+      ["b.md", "completed"],
+    ],
   );
+  assert.deepEqual(records(checked, "candidate"), []);
+  assert.deepEqual(records(checked, "written"), []);
   const invalid = spawnSync(
     process.execPath,
     [
@@ -257,15 +266,14 @@ test("CLI concurrency reaches real analysis and rejects counts below one before 
       root,
       "--concurrency",
       "0",
-      "--json",
+      "--ndjson",
     ],
-    { encoding: "utf8", timeout: 30_000 },
+    { encoding: "buffer", timeout: 30_000 },
   );
   assert.equal(invalid.status, 2, invalid.stdout + invalid.stderr);
-  const rejected = JSON.parse(invalid.stdout);
-  assert.ok(validate(rejected), JSON.stringify(validate.errors));
-  assert.equal(rejected.errors[0].code, "CLI_INPUT");
-  assert.deepEqual(rejected.writtenPaths, []);
+  const rejected = readEvents(invalid);
+  assert.equal(rejected.at(-1).code, "CLI_INPUT");
+  assert.deepEqual(paths(rejected, "written"), []);
 });
 test("CLI literal selections preserve boundaries and schema on every exit", (t) => {
   const root = consumer(t, {
@@ -284,12 +292,16 @@ test("CLI literal selections preserve boundaries and schema on every exit", (t) 
   ]) {
     const result = spawnSync(
       process.execPath,
-      [cli, args[0], "--root", root, "--json", ...args.slice(1)],
-      { encoding: "utf8", timeout: 30_000 },
+      [cli, args[0], "--root", root, "--ndjson", ...args.slice(1)],
+      { encoding: "buffer", timeout: 30_000 },
     );
     assert.equal(result.status, status, result.stdout + result.stderr);
-    const value = JSON.parse(result.stdout);
-    assert.ok(validate(value), JSON.stringify(validate.errors));
+    const events = readEvents(result);
+    if (status !== 2)
+      assert.deepEqual(paths(events, "source"), [
+        status ? "a.md" : "space [é].md",
+      ]);
+    else assert.equal(events.at(-1).type, "failure");
   }
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Alpha. Beta.\n");
 });
@@ -337,11 +349,11 @@ test(
     assert.ok(text.stderr.includes("\\u001b[2J\\u000anotice.md"));
     const json = spawnSync(
       process.execPath,
-      [cli, "check", "--root", root, "--json"],
-      { encoding: "utf8", timeout: 30_000 },
+      [cli, "check", "--root", root, "--ndjson"],
+      { encoding: "buffer", timeout: 30_000 },
     );
     assert.equal(json.status, 1, json.stdout + json.stderr);
-    assert.equal(JSON.parse(json.stdout).diagnostics[0].path, file);
+    assert.equal(records(readEvents(json), "diagnostic")[0].path, file);
   },
 );
 
@@ -368,41 +380,51 @@ test("CLI policy failures retain admitted scope and repair flags", (t) => {
   for (const [args, expected] of [
     [
       ["normalize", "--dry-run", "--update-links", "a.md"],
-      ["explicit", true, true, false],
+      ["selected-files", true, true, false],
     ],
     [
       ["format", "--write", "a.md"],
-      ["explicit", false, false, false],
+      ["selected-files", false, false, false],
     ],
     [
       ["check", "--strict", "a.md"],
-      ["explicit", false, false, true],
+      ["selected-files", false, false, true],
     ],
     [
       ["format", "--dry-run", "--all"],
-      ["full", true, false, false],
+      ["repository", true, false, false],
     ],
   ]) {
     const child = spawnSync(
       process.execPath,
-      [cli, ...args, "--config", "missing.json", "--json"],
+      [cli, ...args, "--config", "missing.json", "--ndjson"],
       {
         cwd: root,
-        encoding: "utf8",
+        encoding: "buffer",
         timeout: 30000,
         windowsHide: true,
       },
     );
     assert.equal(child.status, 2, child.stderr);
-    const report = JSON.parse(child.stdout);
-    assert.equal(report.errors[0].code, "MISSING_CONFIG");
+    const events = readEvents(child);
+    const report = events.at(-1);
+    assert.equal(report.code, "MISSING_CONFIG");
     assert.equal(report.operation, args[0]);
     assert.deepEqual(
-      [report.selection.mode, report.dryRun, report.updateLinks, report.strict],
+      [
+        report.operationScope.kind,
+        report.dryRun,
+        report.updateLinks,
+        report.strict,
+      ],
       expected,
     );
-    assert.deepEqual(report.writtenPaths, []);
-    validateQualityResult(report);
+    if (args[0] !== "check")
+      assert.equal(
+        report.operationScope.selectionBasis,
+        args.includes("--all") ? "all" : "named",
+      );
+    assert.deepEqual(paths(events, "written"), []);
   }
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_text_\n");
 });
@@ -998,10 +1020,10 @@ test("CLI scope reports root policy bytes or verified absence alongside the over
     if (absent) unlinkSync(join(root, ".markdown-quality.json"));
     const child = spawnSync(
       process.execPath,
-      [cli, "inspect", "--all", "--json", "--config", "override.json"],
+      [cli, "inspect", "--all", "--ndjson", "--config", "override.json"],
       {
         cwd: root,
-        encoding: "utf8",
+        encoding: "buffer",
         windowsHide: true,
         env: Object.fromEntries(
           Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
@@ -1009,22 +1031,22 @@ test("CLI scope reports root policy bytes or verified absence alongside the over
       },
     );
     assert.equal(child.status, 0, child.stdout + child.stderr);
-    const frame = JSON.parse(child.stdout);
+    const [opening] = readEvents(child, { operation: "inspect" });
     assert.equal(
-      frame.rootPolicy.configurationOrigin.kind,
+      opening.rootPolicy.configurationOrigin.kind,
       absent ? "default-absent" : "file",
     );
     assert.equal(
-      frame.rootPolicy.configurationBytesSha256,
+      opening.rootPolicy.configurationBytesSha256,
       absent
         ? null
         : createHash("sha256")
             .update(readFileSync(join(root, ".markdown-quality.json")))
             .digest("hex"),
     );
-    assert.equal(frame.result.configurationOrigin.path, "override.json");
+    assert.equal(opening.configurationOrigin.path, "override.json");
     assert.equal(
-      frame.result.configurationBytesSha256,
+      opening.configurationBytesSha256,
       createHash("sha256").update("{}").digest("hex"),
     );
     const request = { root, mode: "inspect", config: "override.json" };
@@ -1033,6 +1055,16 @@ test("CLI scope reports root policy bytes or verified absence alongside the over
       loadConfiguration(request),
       loadConfiguration({ root }),
     ].map((context) => context.observations[0]);
+    // Root identity stays private. Exercise the real transport before forging a snapshot.
+    const trusted = {
+      cliScope: bindCliScope(root, request.mode),
+      peers: [],
+      policyObservations: observed,
+    };
+    const frame = cliOutcome(
+      await analyzeOperation(request, null, trusted),
+      trusted,
+    );
     validateCliOutcome(frame, request, 0, observed);
     assert.equal(frame.result.root, request.root);
     for (const other of [null, consumer(t)]) {
@@ -1144,17 +1176,14 @@ test("CLI scope rejects forged policy observations before the writer can act", a
   assert.equal(result.errors[0].code, "CONFIG_CHANGED");
   assert.deepEqual(result.writtenPaths, []);
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
-  const forged = {
-    result,
-    peers: [],
-    rootPolicy: {
-      configurationOrigin: {
-        kind: "default-absent",
-        path: request.config,
-        source: null,
-      },
-      configurationBytesSha256: null,
+  const forged = cliOutcome(result, trusted);
+  forged.rootPolicy = {
+    configurationOrigin: {
+      kind: "default-absent",
+      path: request.config,
+      source: null,
     },
+    configurationBytesSha256: null,
   };
   assert.throws(
     () => validateCliOutcome(forged, request, 2, [observed, observed]),
@@ -1278,11 +1307,11 @@ test("repository preflight binds check-only roles to the named request", async (
   fixtureGit(root, "init", "-q");
   const child = spawnSync(
     process.execPath,
-    [cli, "format", "--dry-run", "--json", "--preflight=repository", "a.md"],
+    [cli, "format", "--dry-run", "--ndjson", "--preflight=repository", "a.md"],
     {
       cwd: root,
       windowsHide: true,
-      encoding: "utf8",
+      encoding: "buffer",
       timeout: 30000,
       env: Object.fromEntries(
         Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
@@ -1290,14 +1319,33 @@ test("repository preflight binds check-only roles to the named request", async (
     },
   );
   assert.equal(child.status, 0, child.stdout + child.stderr);
-  const frame = JSON.parse(child.stdout);
-  assert.deepEqual(frame.peers, [
-    { path: "peer.md", reason: "preflight" },
-    { path: "x.md", reason: "git-ignored" },
-  ]);
+  const events = readEvents(child, { operation: "format" });
+  assert.deepEqual(
+    records(events, "source")
+      .filter(({ peerReason }) => peerReason !== null)
+      .map(({ path, peerReason }) => ({ path, reason: peerReason })),
+    [
+      { path: "peer.md", reason: "preflight" },
+      { path: "x.md", reason: "git-ignored" },
+    ],
+  );
   const request = { root, files: ["a.md"], mode: "format", dryRun: true };
   const { loadConfiguration } = await import("../src/configuration.js");
-  const observations = loadConfiguration(request).observations;
+  const observations = loadConfiguration(request).observations.filter(
+    ({ role }) => role === "configuration",
+  );
+  const trusted = {
+    cliScope: bindCliScope(root, request.mode, request.files, {
+      preflight: true,
+    }),
+    peers: [],
+    policyObservations: observations,
+  };
+  const frame = cliOutcome(
+    await analyzeOperation(request, null, trusted),
+    trusted,
+  );
+  assert.equal(frame.result.exitCode, 0, JSON.stringify(frame.result.errors));
   validateCliOutcome(frame, request, 0, observations, true);
   assert.throws(() =>
     validateCliOutcome(frame, request, 0, observations, false),
