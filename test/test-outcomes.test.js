@@ -41,6 +41,7 @@ test("dispatch starts long suites ahead of lexical predecessors and preserves re
   const files = [
     "test/z.test.js",
     "test/a.test.js",
+    "test/sentence-layout.test.js",
     "test/performance-observer.test.js",
     "test/sentence-visible-text.test.js",
   ];
@@ -54,7 +55,7 @@ test("dispatch starts long suites ahead of lexical predecessors and preserves re
     ),
   );
   assert.equal(result.status, 0, result.stderr);
-  const expected = [files[3], files[2], files[0], files[1]];
+  const expected = [files[4], files[3], files[2], files[0], files[1]];
   assert.deepEqual(
     result.events
       .filter(
@@ -93,6 +94,123 @@ test("dispatch retains a failed suite despite a later pass and accepts a failing
     todo.events.some((event) => event.type === "test:fail" && event.todo),
   );
 });
+
+test("a failing TODO cannot hide a late uncaught exception in the file", (t) => {
+  const result = dispatch(t, {
+    "test/a.test.js": `import test from "node:test";
+      await test.todo("known", () => { throw Error("todo"); });
+      setImmediate(() => { throw Error("late"); });`,
+    "test/b.test.js": 'import test from "node:test"; test("pass", () => {});',
+  });
+  assert.ok(result.events.some((event) => event.todo));
+  assert.match(result.stdout + result.stderr, /late/u);
+  assert.equal(result.status, 1, result.stderr);
+});
+
+test("dispatch requires a successful aggregate and bounds Windows concurrency", (t) => {
+  const cwd = consumer(t, {
+    "summaries.cjs": `const test = require("node:test");
+      const os = require("node:os");
+      const { Readable } = require("node:stream");
+      os.availableParallelism = () => Number(process.env.CPUS);
+      test.run = ({ concurrency }) => {
+        console.error(concurrency);
+        const events = new Readable({ objectMode: true, read() {} });
+        queueMicrotask(() => {
+          for (const summary of JSON.parse(process.env.SUMMARIES))
+            events.emit("test:summary", summary);
+          events.push(null);
+        });
+        return events;
+      };`,
+  });
+  const pass = { file: "a.test.js", success: true };
+  for (const [cpus, frozen, summaries, ceiling, status] of [
+    [12, "", [pass], 7, 2],
+    [12, "archives", [pass, { success: true }], 5, 0],
+    [4, "", [pass, { success: false }], 3, 1],
+    [1, "archives", [{ ...pass, success: false }, { success: true }], 1, 1],
+  ]) {
+    const env = {
+      ...process.env,
+      CPUS: String(cpus),
+      MARKDOWN_QUALITY_FROZEN_ARCHIVES: frozen,
+      SUMMARIES: JSON.stringify(summaries),
+    };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(
+      process.execPath,
+      ["--require", "./summaries.cjs", runner, pass.file],
+      {
+        cwd,
+        env,
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: fixtureCommandTimeoutMs,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(
+      result.stderr.trim(),
+      process.platform === "win32" ? String(ceiling) : "true",
+    );
+  }
+});
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  const windows = process.platform === "win32";
+  test(`dispatch cancels active workers on ${windows ? "simulated " : ""}${signal}`, async (t) => {
+    const cwd = consumer(t, {
+      "waiting.test.mjs": `import test from "node:test";
+        setTimeout(() => process.exit(9), 15000).unref();
+        test("worker " + process.pid, () => new Promise(() => setInterval(() => {}, 1000)));`,
+      // Windows kill() terminates the runner without delivering a JS signal.
+      "interrupt.mjs": `if (process.argv[1] === ${JSON.stringify(runner)})
+        process.stdin.once("data", () => {
+          process.stdin.pause();
+          if (!process.emit("${signal}")) process.exit(9);
+        });`,
+    });
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const args = windows ? ["--import", "./interrupt.mjs"] : [];
+    const child = spawn(
+      process.execPath,
+      [...args, runner, "waiting.test.mjs"],
+      {
+        cwd,
+        env,
+        windowsHide: true,
+        timeout: 10000,
+        killSignal: "SIGKILL",
+      },
+    );
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    let diagnostic = "";
+    child.stderr.on("data", (bytes) => {
+      diagnostic += bytes;
+    });
+    let worker;
+    try {
+      for await (const line of createInterface({ input: child.stdout })) {
+        const event = JSON.parse(line);
+        if (event.type !== "test:dequeue" || !/^worker \d+$/u.test(event.name))
+          continue;
+        worker = Number(event.name.slice(7));
+        if (windows) child.stdin.end("interrupt");
+        else child.kill(signal);
+      }
+      const code = await closed;
+      assert.ok(worker, diagnostic);
+      assert.throws(() => process.kill(worker, 0), { code: "ESRCH" });
+      assert.equal(code, 2, diagnostic);
+    } finally {
+      child.kill("SIGKILL");
+      await closed;
+    }
+  });
+}
 
 test("dispatch via a linked directory propagates a child exiting before completion", (t) => {
   const alias = join(consumer(t), "scripts");
