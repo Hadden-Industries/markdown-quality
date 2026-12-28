@@ -491,7 +491,7 @@ for (const ack of [1, 2])
       verify(root, ack === 1 ? original["a.md"] : "*a*\n");
     },
   );
-test("human ambiguous rename identifies uncertain destination and pending count", (t) => {
+function ambiguousRename(t, flags) {
   const root = consumer(t, {
     "0\u2028.md": "_first_\n",
     "1\u202ea.md": "_a_\n",
@@ -500,7 +500,7 @@ test("human ambiguous rename identifies uncertain destination and pending count"
   const path = driver(
     root,
     'throw Object.assign(new Error("lost"),{code:"EIO"});',
-    ["format", "--write", "0\u2028.md", "1\u202ea.md", "b.md"],
+    ["format", "--write", ...flags, "0\u2028.md", "1\u202ea.md", "b.md"],
   );
   writeFileSync(
     path,
@@ -509,20 +509,63 @@ test("human ambiguous rename identifies uncertain destination and pending count"
       "",
     ),
   );
-  const child = spawnSync(process.execPath, [path], {
+  return { root, path };
+}
+for (const limit of [null, 4096, 96, 85, 84, 52, 51, 40, 39])
+  test("human ambiguous rename with output allowance " + limit, (t) => {
+    const { root, path } = ambiguousRename(
+      t,
+      limit === null
+        ? []
+        : ["--quiet", "--max-tool-output-bytes", String(limit)],
+    );
+    const child = spawnSync(process.execPath, [path], {
+      cwd: root,
+      windowsHide: true,
+      timeout: 10000,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 2);
+    assert.equal(readFileSync(join(root, "0\u2028.md"), "utf8"), "*first*\n");
+    assert.equal(readFileSync(join(root, "1\u202ea.md"), "utf8"), "*a*\n");
+    assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_b_\n");
+    assert.equal(child.stdout.length, 0);
+    const effects =
+      'Filesystem effects. Pending: 1. Uncertain: "1\\u202ea.md". Confirmed: ["0\\u2028.md"].\n';
+    if (limit !== null) assert.ok(child.stderr.length <= limit);
+    const named = 'Confirmed: 1. Pending: 1. Uncertain: "1\\u202ea.md".\n';
+    const counts = "Confirmed: 1. Pending: 1. Uncertain: 1.\n";
+    if (limit === null || limit === 4096) {
+      assert.ok(child.stderr.length > Buffer.byteLength(effects));
+      assert.ok(child.stderr.toString().endsWith(effects));
+    } else
+      assert.equal(
+        child.stderr.toString(),
+        limit >= 85 ? effects : limit >= 52 ? named : limit >= 40 ? counts : "",
+      );
+    assert.equal(
+      readFileSync(join(root, "writers.txt"), "utf8"),
+      limit === 39 ? "0" : "1",
+    );
+    assert.doesNotMatch(child.stderr.toString(), /[\u2028\u202e]/u);
+  });
+test("a broken recovery pipe never starts a second writer", async (t) => {
+  const { root, path } = ambiguousRename(t, [
+    "--quiet",
+    "--max-tool-output-bytes",
+    "96",
+  ]);
+  const child = spawn(process.execPath, [path], {
     cwd: root,
     windowsHide: true,
     timeout: 10000,
+    stdio: ["ignore", "ignore", "pipe"],
   });
-  assert.ifError(child.error);
-  assert.equal(child.status, 2);
-  assert.equal(readFileSync(join(root, "0\u2028.md"), "utf8"), "*first*\n");
-  assert.equal(readFileSync(join(root, "1\u202ea.md"), "utf8"), "*a*\n");
+  const closed = once(child, "close");
+  child.stderr.destroy();
+  assert.deepEqual(await closed, [2, null]);
+  assert.equal(readFileSync(join(root, "writers.txt"), "utf8"), "1");
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_b_\n");
-  assert.match(child.stderr.toString(), /Uncertain: "1\\u202ea\.md"/u);
-  assert.match(child.stderr.toString(), /Confirmed: \["0\\u2028\.md"\]/u);
-  assert.doesNotMatch(child.stderr.toString(), /[\u2028\u202e]/u);
-  assert.match(child.stderr.toString(), /Pending: 1/u);
 });
 // Adapted from JSON Quality v2.0.0 tests/cli-failure-resources.test.js.
 // Markdown's settled failures use cleanupTimeoutMs even with unlimited analysis.

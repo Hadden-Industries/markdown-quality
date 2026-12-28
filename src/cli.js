@@ -27,18 +27,36 @@ export async function main(args = process.argv.slice(2)) {
     stage = "admission";
   let failureCommand = null;
   let cancel;
-  async function effectSummary() {
-    let effects = "";
-    if (result && (result.writtenPaths.length || trusted?.uncertainPath)) {
-      const { terminalText } = await import("./contracts.js");
-      const pending = result.documentResults.filter(
-        (record) =>
-          record.writeStatus === "pending" &&
-          record.path !== trusted.uncertainPath,
-      ).length;
-      effects = `Filesystem effects. Pending: ${pending}. Uncertain: ${terminalText(JSON.stringify(trusted.uncertainPath ?? null))}. Confirmed: ${terminalText(JSON.stringify(result.writtenPaths))}.\n`;
-    }
-    return effects;
+  // Adapt JSON Quality v2.0.0 cli-failure.js and cli-messages.js. Choose
+  // one complete escaped report against the shared remaining allowance before
+  // touching stderr. A damaged sink cannot be used to try a shorter report.
+  async function recoveryReport(message) {
+    if (!result || (!result.writtenPaths.length && !trusted?.uncertainPath))
+      return message;
+    const { terminalText } = await import("./contracts.js");
+    const pending = result.documentResults.filter(
+      (record) =>
+        record.writeStatus === "pending" &&
+        record.path !== trusted.uncertainPath,
+    ).length;
+    const uncertain = terminalText(
+      JSON.stringify(trusted.uncertainPath ?? null),
+    );
+    const confirmed = terminalText(JSON.stringify(result.writtenPaths));
+    const effects = `Filesystem effects. Pending: ${pending}. Uncertain: ${uncertain}. Confirmed: ${confirmed}.\n`;
+    const counts = `Confirmed: ${result.writtenPaths.length}. Pending: ${pending}. Uncertain: `;
+    const remaining = delivery.remaining;
+    return (
+      [
+        message + effects,
+        effects,
+        counts + uncertain + ".\n",
+        counts + Number(Boolean(trusted.uncertainPath)) + ".\n",
+      ].find(
+        (report) =>
+          remaining === null || Buffer.byteLength(report) <= remaining,
+      ) ?? ""
+    );
   }
   try {
     admitted = admitCli(args, false, {
@@ -450,8 +468,9 @@ export async function main(args = process.argv.slice(2)) {
     } else
       await deliver(
         process.stderr,
-        humanSummary(result) +
-          (physicalWrite && result.exitCode === 2 ? await effectSummary() : ""),
+        physicalWrite && settledFailure
+          ? await recoveryReport(humanSummary(result))
+          : humanSummary(result),
       );
     process.exitCode = result.exitCode;
   } catch (error) {
@@ -486,9 +505,10 @@ export async function main(args = process.argv.slice(2)) {
       } else {
         // Never mix an error report into a source stream or a partial JSON report.
         const { terminalText } = await import("./contracts.js");
-        const effects = await effectSummary();
         await delivery.failure(
-          `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(failureCommand) : ""}${effects}`,
+          await recoveryReport(
+            `${code}: ${terminalText(error.message)}\n${code === "CLI_INPUT" ? usage(failureCommand) : ""}`,
+          ),
         );
       }
     } catch (metadataError) {
@@ -504,7 +524,7 @@ export async function main(args = process.argv.slice(2)) {
     } catch {
       if (ndjson && result?.writtenPaths.length && process.exitCode !== 2)
         await writeFailure(
-          "OUTPUT_FAILED: Writer shutdown failed.\n" + (await effectSummary()),
+          await recoveryReport("OUTPUT_FAILED: Writer shutdown failed.\n"),
           { ...failureDelivery, maxOutputBytes: delivery.remaining },
         );
       process.exitCode = 2;

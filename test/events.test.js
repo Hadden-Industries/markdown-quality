@@ -1312,3 +1312,167 @@ test("unread sources cannot have layout findings", (t) => {
     stream.at(-1).findingCount = "1";
   });
 });
+
+test("inventory counts opted-in documents regardless of suffix", (t) => {
+  const root = consumer(
+    t,
+    { "a.md": "# Cafe\u0301\n", LICENSE: "Other.\n" },
+    { include: ["**/*.md", "LICENSE"] },
+  );
+  const records = receive(
+    root,
+    ["normalize", "--dry-run", "--update-links", "a.md"],
+    0,
+  );
+  assert.equal(records.find((e) => e.type === "dependency").path, "LICENSE");
+  assert.equal(records.at(-1).backlinkCoverage.inventoriedDocuments, "2");
+  rejectEvidence(records, 0, (stream) => {
+    stream.at(-1).backlinkCoverage.inventoriedDocuments = "1";
+  });
+});
+test("policy controls cannot authorize their own replacement", (t) => {
+  const root = consumer(t, { "a.md": "_a_\n", "p.json": "{}" });
+  const records = receive(
+    root,
+    ["format", "--write", "--execution-profile", "p.json", "a.md"],
+    0,
+  );
+  for (const digest of [sha("{}"), sha("_a_\n")])
+    rejectEvidence(records, 0, ([open]) => {
+      open.profile.path = "a.md";
+      open.profile.bytesSha256 = digest;
+    });
+});
+test("a profile can be checked, shadowed by stdin or retained as a repair peer", (t) => {
+  const root = consumer(t, { "a.md": "_a_\n", "p.md": "{}\n" });
+  const profile = ["--execution-profile", "p.md"];
+  const check = receive(root, ["check", ...profile, "p.md"], 0);
+  rejectEvidence(check, 0, ([open]) => {
+    open.profile.bytesSha256 = sha("other");
+  });
+  const virtual = receive(
+    root,
+    ["check", ...profile, "--stdin", "--stdin-filepath", "p.md"],
+    0,
+    "Plain.\n",
+  );
+  assert.equal(
+    virtual.find((e) => e.type === "source").sha256,
+    sha("Plain.\n"),
+  );
+  fixtureGit(root, "init", "-q");
+  const peer = receive(
+    root,
+    ["format", "--dry-run", ...profile, "--preflight=repository", "a.md"],
+    0,
+  );
+  assert.equal(
+    peer.find((e) => e.path === "p.md" && e.type === "source").peerReason,
+    "policy-protected",
+  );
+});
+test("an incomplete source with findings has passed aggregate admission", (t) => {
+  const content = "[One](missing) [Two](absent)\n";
+  const root = consumer(t, { "a.md": content });
+  const records = receive(root, ["check", "--max-diagnostics", "1", "a.md"], 2);
+  assert.equal(
+    records.find((e) => e.type === "source").analysisStatus,
+    "incomplete",
+  );
+  assert.equal(records.at(-1).findingCount, "1");
+  rejectEvidence(records, 2, ([open]) => {
+    open.limits.find((x) => x.name === "maxTotalSourceBytes").value = String(
+      content.length - 1,
+    );
+  });
+});
+for (const virtual of [false, true])
+  test("stdin requires request capacity, virtual=" + virtual, (t) => {
+    const records = receive(
+      consumer(t),
+      ["check", "--stdin", ...(virtual ? ["--stdin-filepath", "a.md"] : [])],
+      0,
+      "Plain.\n",
+    );
+    assert.equal(records.find((e) => e.type === "source").byteLength, "7");
+    rejectEvidence(records, 0, ([open]) => {
+      open.limits.find((x) => x.name === "maxRequestBytes").value = "1";
+    });
+  });
+test("runtime pointers share a whole-file identity", (t) => {
+  const file = "runtime.json";
+  const root = consumer(t, {
+    [file]: JSON.stringify({ node: process.versions.node, python: "3.15" }),
+    "p.json": JSON.stringify({
+      schemaVersion: 4,
+      runtimes: {
+        node: { file: "./runtime.json", pointer: "/node" },
+        python: { file, pointer: "/python" },
+      },
+    }),
+  });
+  const records = receive(
+    root,
+    ["inspect-profile", "--execution-profile", "p.json"],
+    0,
+  );
+  assert.equal(records[1].runtimes.length, 2);
+  assert.deepEqual(
+    records[1].runtimes.map((r) => r.file),
+    [file, file],
+  );
+  rejectEvidence(records, 0, (stream) => {
+    stream[1].runtimes[1].sha256 = sha("changed");
+  });
+  rejectEvidence(records, 0, (stream) => {
+    stream[1].runtimes[1].file = "p.json";
+  });
+});
+test("prose and edit refusals on different targets may coexist before inventory", (t) => {
+  const root = consumer(
+    t,
+    {
+      "a.md": "# Cafe\u0301\n\n[Link](LICENSE#other)\n",
+      "b.md": "Cafe*\u0301*\n\nCafe*\u0301*\n",
+      "c.md": "[e\u0301][]\n\n[e\u0301]: a.md\n",
+      LICENSE: "# Other\n",
+    },
+    { include: ["**/*.md", "LICENSE"] },
+  );
+  const records = receive(
+    root,
+    ["normalize", "--dry-run", "--update-links", "a.md", "b.md", "c.md"],
+    1,
+  );
+  assert.deepEqual(
+    records.filter((e) => e.type === "refusal").map((e) => [e.path, e.code]),
+    [
+      ["b.md", "UNREPAIRABLE_NORMALIZATION_BOUNDARY"],
+      ["b.md", "UNREPAIRABLE_NORMALIZATION_BOUNDARY"],
+      ["c.md", "STRUCTURE_CHANGED"],
+    ],
+  );
+  assert.equal(records.at(-1).dependencyCount, "1");
+  assert.equal(records.at(-1).backlinkCoverage.inventoriedDocuments, "0");
+  rejectEvidence(records, 1, (stream) => {
+    const edit = stream.find((e) => e.code === "STRUCTURE_CHANGED");
+    stream.splice(-1, 0, { ...edit, code: "OVERLAPPING_EDITS" });
+  });
+});
+test("prose planning and edit verification cannot both refuse the same target", (t) => {
+  const root = consumer(t, {
+    "a.md": "# Cafe\u0301\n",
+    "b.md": "Cafe*\u0301*\n",
+  });
+  const records = receive(
+    root,
+    ["normalize", "--dry-run", "--update-links", "a.md", "b.md"],
+    1,
+  );
+  for (const code of ["STRUCTURE_CHANGED", "OVERLAPPING_EDITS"])
+    rejectEvidence(records, 1, (stream) => {
+      const refusal = stream.find((e) => e.type === "refusal");
+      assert.equal(refusal.path, "b.md");
+      stream.splice(-1, 0, { ...refusal, code });
+    });
+});

@@ -139,13 +139,14 @@ function validateOpening(open) {
         : open.profile.path === null) &&
       (open.profile.kind === "file") === (open.profile.bytesSha256 !== null),
   );
+  return { controls: new Set(identities.keys()), member };
 }
 
 /** Command-local ledger. Inputs and proposed effects are never inferred from
  * terminal counts. The same counters bind the writer's prefix and the reader's
  * observations, including after a partially successful replacement batch. */
 export function eventState(open) {
-  validateOpening(open);
+  const { controls, member } = validateOpening(open);
   const {
     requestId,
     operation,
@@ -183,6 +184,7 @@ export function eventState(open) {
   // separately. An input read that failed admission can still have a digest.
   let inputBytes = 0n,
     possibleCrossing = 0n,
+    crossingSource,
     outputBytes = 0n,
     diagnosticBytes = 2n;
   const documentFindings = new Map();
@@ -198,7 +200,7 @@ export function eventState(open) {
     changed = new Map(),
     edits = new Map(),
     fragments = new Set(),
-    reverseDependencies = new Set();
+    planningRefusals = new Map();
   const checked = hash(),
     selected = hash(),
     sequence = hash(),
@@ -316,7 +318,6 @@ export function eventState(open) {
               sources.get(path)?.peerReason ||
               dependencies.has(path),
           );
-        if (dependencies.has(path)) reverseDependencies.add(path);
         return "reference";
       case "UNMAPPABLE_PROSE":
       case "UNREPAIRABLE_NORMALIZATION_BOUNDARY":
@@ -397,8 +398,13 @@ export function eventState(open) {
         // Stdin already passed both byte checks before analysis.
         if (event.sha256) {
           requireEvent(!unread);
+          // A stdin buffer may use the same path as a physical control
+          // without describing that file's bytes.
+          if (stdin) within("maxRequestBytes", event.byteLength);
+          else if (controls.has(path)) requireEvent(member(path, event.sha256));
           const bytes = documentBytes(event.byteLength);
           inputBytes += bytes;
+          crossingSource = path;
           possibleCrossing =
             !stdin && event.analysisStatus === "incomplete" ? bytes : 0n;
         } else unread = true;
@@ -418,6 +424,7 @@ export function eventState(open) {
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),
         );
+        if (controls.has(path)) requireEvent(member(path, event.sha256));
         dependencies.add(path);
         within("maxReadDependencyDocuments", dependencies.size);
         // Dependencies follow all source reads but are published sorted,
@@ -427,11 +434,14 @@ export function eventState(open) {
         inputBytes += bytes;
         if (dependencies.size === 1 || bytes > possibleCrossing)
           possibleCrossing = bytes;
-        if (path.endsWith(".md")) reverseDependencies.add(path);
+        crossingSource = undefined;
         break;
       }
       case "diagnostic": {
         requireEvent(!inspect && source?.sha256);
+        // The batch collector can fail between emitting a finding and
+        // marking that source complete. Admission already succeeded.
+        if (path === crossingSource) possibleCrossing = 0n;
         const blocking =
           event.severity === "error" ||
           (strict && event.severity === "warning");
@@ -463,6 +473,7 @@ export function eventState(open) {
       case "candidate":
         requireEvent(
           repair &&
+            !controls.has(path) &&
             sourceIdentity(source, event) &&
             !source.peerReason &&
             source.analysisStatus === "completed" &&
@@ -569,6 +580,16 @@ export function eventState(open) {
       }
       case "refusal": {
         const phase = refusal(event);
+        // prepareNormalization can report several prose boundaries, but
+        // stops before applying edits. Verification returns at most one
+        // refusal per target. Other targets plan independently.
+        if (phase === "prose" || phase === "edit") {
+          if (planningRefusals.has(path))
+            requireEvent(
+              phase === "prose" && planningRefusals.get(path) === "prose",
+            );
+          planningRefusals.set(path, phase);
+        }
         if (refusals)
           requireEvent(
             (phase === "reference" && refusalPhase === "reference") ||
@@ -592,7 +613,7 @@ export function eventState(open) {
             new Set(event.runtimes.map((runtime) => runtime.name)).size ===
               event.runtimes.length &&
             event.runtimes.every((runtime) =>
-              isCanonicalRelativePath(runtime.file),
+              member(runtime.file, runtime.sha256),
             ),
         );
         profileSeen = true;
@@ -660,8 +681,9 @@ export function eventState(open) {
             ? refusals && refusalPhase !== "reference"
             : open.updateLinks &&
               refusalPhase !== "prose" &&
-              count >= BigInt(sources.size + reverseDependencies.size) &&
-              count <= BigInt(sources.size + dependencies.size)),
+              // reverseInventory includes every selected member and the
+              // same Markdown predicate as forward reads, including opt-ins.
+              count === BigInt(sources.size + dependencies.size)),
       );
     }
     const disabled = refusalPhase === "policy";
