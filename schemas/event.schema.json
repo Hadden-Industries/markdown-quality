@@ -1,0 +1,1450 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/opening"
+    },
+    {
+      "$ref": "#/definitions/profile-inspection"
+    },
+    {
+      "$ref": "#/definitions/source"
+    },
+    {
+      "$ref": "#/definitions/omission"
+    },
+    {
+      "$ref": "#/definitions/reconciliation"
+    },
+    {
+      "$ref": "#/definitions/dependency"
+    },
+    {
+      "$ref": "#/definitions/diagnostic"
+    },
+    {
+      "$ref": "#/definitions/refusal"
+    },
+    {
+      "$ref": "#/definitions/candidate"
+    },
+    {
+      "$ref": "#/definitions/normalization-preview-change"
+    },
+    {
+      "$ref": "#/definitions/anchor-change"
+    },
+    {
+      "$ref": "#/definitions/write-preflight"
+    },
+    {
+      "$ref": "#/definitions/written"
+    },
+    {
+      "$ref": "#/definitions/terminal"
+    },
+    {
+      "$ref": "#/definitions/earlyFailure"
+    }
+  ],
+  "definitions": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "subject": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "operationScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "repository",
+            "selected-files",
+            "stdin",
+            "immutable-git-markdown"
+          ]
+        },
+        "selectionBasis": {
+          "enum": [
+            "all",
+            "named"
+          ]
+        }
+      }
+    },
+    "configurationOrigin": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path",
+            "source"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "default-absent",
+                "file"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source": {
+              "type": "null"
+            }
+          }
+        }
+      ]
+    },
+    "configurationBytesSha256": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/definitions/sha256"
+        }
+      ]
+    },
+    "opening": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "operation",
+        "operationScope",
+        "completeRepositoryCheck",
+        "configurationOrigin",
+        "configurationBytesSha256",
+        "policyOrigin",
+        "rootPolicy",
+        "engine",
+        "runtime",
+        "effectiveConfigurationSha256",
+        "profile",
+        "strict",
+        "dryRun",
+        "updateLinks",
+        "excluded",
+        "limits"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "selection",
+            "execution"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "operation": {
+          "enum": [
+            "check",
+            "format",
+            "normalize",
+            "inspect",
+            "inspect-profile"
+          ]
+        },
+        "operationScope": {
+          "$ref": "#/definitions/operationScope"
+        },
+        "completeRepositoryCheck": {
+          "type": "boolean"
+        },
+        "configurationOrigin": {
+          "$ref": "#/definitions/configurationOrigin"
+        },
+        "configurationBytesSha256": {
+          "$ref": "#/definitions/configurationBytesSha256"
+        },
+        "policyOrigin": {
+          "enum": [
+            "intrinsic",
+            "repository",
+            "override",
+            "profile"
+          ]
+        },
+        "rootPolicy": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "configurationOrigin",
+                "configurationBytesSha256"
+              ],
+              "properties": {
+                "configurationOrigin": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "path",
+                        "source"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "default-absent",
+                            "file"
+                          ]
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "source": {
+                          "type": "null"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "configurationBytesSha256": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/definitions/sha256"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "backend",
+            "target",
+            "version",
+            "sourceSha256"
+          ],
+          "properties": {
+            "backend": {
+              "const": "first-party"
+            },
+            "target": {
+              "const": "node"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^5\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"
+            },
+            "sourceSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "node",
+            "icu",
+            "unicode"
+          ],
+          "properties": {
+            "node": {
+              "type": "string",
+              "minLength": 1
+            },
+            "icu": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unicode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "effectiveConfigurationSha256": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/sha256"
+            }
+          ]
+        },
+        "profile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path",
+            "bytesSha256"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "absent",
+                "file",
+                "inline",
+                "trusted-request"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bytesSha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "strict": {
+          "type": "boolean"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "updateLinks": {
+          "type": "boolean"
+        },
+        "excluded": {
+          "type": "boolean"
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value",
+              "origin"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/definitions/count"
+                  }
+                ]
+              },
+              "origin": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "profile-inspection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "resourceLimitMode",
+        "requiredConsecutiveSamples",
+        "runtimes"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "profile-inspection"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "resourceLimitMode": {
+          "enum": [
+            "configured",
+            "unlimited"
+          ]
+        },
+        "requiredConsecutiveSamples": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/count"
+            }
+          ]
+        },
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "file",
+              "sha256",
+              "pointer"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "$ref": "#/definitions/sha256"
+              },
+              "pointer": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "sha256",
+        "byteLength",
+        "analysisStatus",
+        "peerReason",
+        "outsideDiscovery"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "source"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "$ref": "#/definitions/subject"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/sha256"
+            }
+          ]
+        },
+        "byteLength": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/count"
+            }
+          ]
+        },
+        "analysisStatus": {
+          "enum": [
+            "not-requested",
+            "completed",
+            "incomplete"
+          ]
+        },
+        "peerReason": {
+          "enum": [
+            null,
+            "preflight",
+            "git-ignored",
+            "policy-protected"
+          ]
+        },
+        "outsideDiscovery": {
+          "type": "boolean"
+        }
+      }
+    },
+    "omission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "reason",
+        "pattern",
+        "matchedPath"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "omission"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "excluded",
+            "not-included",
+            "operational-boundary"
+          ]
+        },
+        "pattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matchedPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "reconciliation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "decision",
+        "pattern",
+        "matchedPath"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "reconciliation"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "selected",
+            "excluded",
+            "not-included",
+            "operational-boundary"
+          ]
+        },
+        "pattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "matchedPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "sha256",
+        "byteLength"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "dependency"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "byteLength": {
+          "$ref": "#/definitions/count"
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "source",
+        "rule",
+        "line",
+        "column",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "diagnostic"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "$ref": "#/definitions/subject"
+        },
+        "source": {
+          "enum": [
+            "formatter",
+            "sentence",
+            "markdown",
+            "links",
+            "quality",
+            "normalize"
+          ]
+        },
+        "rule": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ]
+        }
+      }
+    },
+    "refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "code",
+        "message",
+        "path",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "refusal"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "sourceSha256",
+        "sourceByteLength",
+        "candidateSha256",
+        "candidateByteLength",
+        "changed"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "candidate"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "sourceByteLength": {
+          "$ref": "#/definitions/count"
+        },
+        "candidateSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "candidateByteLength": {
+          "$ref": "#/definitions/count"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "normalization-preview-change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "sourceSha256",
+        "sourceByteLength",
+        "kind",
+        "sourceByteStart",
+        "sourceByteEndExclusive",
+        "sourceLine",
+        "sourceColumn",
+        "beforeByteLength",
+        "afterByteLength",
+        "beforeSha256",
+        "afterSha256"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "normalization-preview-change"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "sourceByteLength": {
+          "$ref": "#/definitions/count"
+        },
+        "kind": {
+          "enum": [
+            "prose-nfc",
+            "local-fragment"
+          ]
+        },
+        "sourceByteStart": {
+          "$ref": "#/definitions/count"
+        },
+        "sourceByteEndExclusive": {
+          "$ref": "#/definitions/count"
+        },
+        "sourceLine": {
+          "$ref": "#/definitions/count"
+        },
+        "sourceColumn": {
+          "$ref": "#/definitions/count"
+        },
+        "beforeByteLength": {
+          "$ref": "#/definitions/count"
+        },
+        "afterByteLength": {
+          "$ref": "#/definitions/count"
+        },
+        "beforeSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "afterSha256": {
+          "$ref": "#/definitions/sha256"
+        }
+      }
+    },
+    "anchor-change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "headingOrdinal",
+        "sourceLine",
+        "sourceColumn",
+        "oldAnchor",
+        "newAnchor"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "anchor-change"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string"
+        },
+        "headingOrdinal": {
+          "$ref": "#/definitions/count"
+        },
+        "sourceLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sourceColumn": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "oldAnchor": {
+          "type": "string"
+        },
+        "newAnchor": {
+          "type": "string"
+        }
+      }
+    },
+    "write-preflight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "operation",
+        "operationScope",
+        "completeRepositoryCheck",
+        "configurationOrigin",
+        "configurationBytesSha256",
+        "policyOrigin",
+        "checkedPhysicalSha256",
+        "selectedPhysicalSha256",
+        "selectedPathCount",
+        "assessedPathCount",
+        "skippedPathCount",
+        "changedPathCount",
+        "dependencyCount",
+        "omittedPathCount",
+        "findingCount",
+        "changeCount",
+        "changesSha256"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "write-preflight"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "operation": {
+          "enum": [
+            "check",
+            "format",
+            "normalize",
+            "inspect",
+            "inspect-profile"
+          ]
+        },
+        "operationScope": {
+          "$ref": "#/definitions/operationScope"
+        },
+        "completeRepositoryCheck": {
+          "type": "boolean"
+        },
+        "configurationOrigin": {
+          "$ref": "#/definitions/configurationOrigin"
+        },
+        "configurationBytesSha256": {
+          "$ref": "#/definitions/configurationBytesSha256"
+        },
+        "policyOrigin": {
+          "enum": [
+            "intrinsic",
+            "repository",
+            "override",
+            "profile"
+          ]
+        },
+        "checkedPhysicalSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "selectedPhysicalSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "selectedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "assessedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "skippedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "changedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "dependencyCount": {
+          "$ref": "#/definitions/count"
+        },
+        "omittedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "findingCount": {
+          "$ref": "#/definitions/count"
+        },
+        "changeCount": {
+          "$ref": "#/definitions/count"
+        },
+        "changesSha256": {
+          "$ref": "#/definitions/sha256"
+        }
+      }
+    },
+    "written": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "path",
+        "sha256",
+        "byteLength"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "written"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "byteLength": {
+          "$ref": "#/definitions/count"
+        }
+      }
+    },
+    "terminal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "operation",
+        "operationScope",
+        "completeRepositoryCheck",
+        "configurationOrigin",
+        "configurationBytesSha256",
+        "policyOrigin",
+        "checkedPhysicalSha256",
+        "selectedPhysicalSha256",
+        "selectedPathCount",
+        "assessedPathCount",
+        "skippedPathCount",
+        "changedPathCount",
+        "dependencyCount",
+        "omittedPathCount",
+        "findingCount",
+        "changeCount",
+        "changesSha256",
+        "eventsSha256",
+        "qualityPassed",
+        "contractSatisfied",
+        "preflightComplete",
+        "writtenPathCount",
+        "pendingPathCount",
+        "backlinkCoverage",
+        "code",
+        "stage",
+        "recovery"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "terminal",
+            "selection-terminal",
+            "execution-terminal",
+            "format-preview-terminal",
+            "normalization-preview-terminal",
+            "inspection-terminal",
+            "write-terminal",
+            "write-failure",
+            "failure"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "operation": {
+          "enum": [
+            "check",
+            "format",
+            "normalize",
+            "inspect",
+            "inspect-profile"
+          ]
+        },
+        "operationScope": {
+          "$ref": "#/definitions/operationScope"
+        },
+        "completeRepositoryCheck": {
+          "type": "boolean"
+        },
+        "configurationOrigin": {
+          "$ref": "#/definitions/configurationOrigin"
+        },
+        "configurationBytesSha256": {
+          "$ref": "#/definitions/configurationBytesSha256"
+        },
+        "policyOrigin": {
+          "enum": [
+            "intrinsic",
+            "repository",
+            "override",
+            "profile"
+          ]
+        },
+        "checkedPhysicalSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "selectedPhysicalSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "selectedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "assessedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "skippedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "changedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "dependencyCount": {
+          "$ref": "#/definitions/count"
+        },
+        "omittedPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "findingCount": {
+          "$ref": "#/definitions/count"
+        },
+        "changeCount": {
+          "$ref": "#/definitions/count"
+        },
+        "changesSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "eventsSha256": {
+          "$ref": "#/definitions/sha256"
+        },
+        "qualityPassed": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "contractSatisfied": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "preflightComplete": {
+          "type": "boolean"
+        },
+        "writtenPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "pendingPathCount": {
+          "$ref": "#/definitions/count"
+        },
+        "backlinkCoverage": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "inventoriedDocuments",
+                "externalReferences"
+              ],
+              "properties": {
+                "inventoriedDocuments": {
+                  "$ref": "#/definitions/count"
+                },
+                "externalReferences": {
+                  "const": "unverified"
+                }
+              }
+            }
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            }
+          ]
+        },
+        "stage": {
+          "enum": [
+            null,
+            "analysis",
+            "write",
+            "cleanup"
+          ]
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        }
+      }
+    },
+    "earlyFailure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "type",
+        "requestId",
+        "operation",
+        "operationScope",
+        "policyOrigin",
+        "completeRepositoryCheck",
+        "strict",
+        "dryRun",
+        "updateLinks",
+        "code",
+        "stage",
+        "recovery",
+        "writtenPathCount",
+        "selectedPathCount"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "enum": [
+            "failure",
+            "write-failure"
+          ]
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "operation": {
+          "enum": [
+            "check",
+            "format",
+            "normalize",
+            "inspect",
+            "inspect-profile",
+            "unknown"
+          ]
+        },
+        "operationScope": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/operationScope"
+            }
+          ]
+        },
+        "policyOrigin": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "intrinsic",
+                "repository",
+                "override",
+                "profile"
+              ]
+            }
+          ]
+        },
+        "completeRepositoryCheck": {
+          "const": false
+        },
+        "strict": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "dryRun": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "updateLinks": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "stage": {
+          "enum": [
+            "admission",
+            "input",
+            "analysis",
+            "cleanup",
+            "write"
+          ]
+        },
+        "recovery": {
+          "type": "string",
+          "minLength": 1
+        },
+        "writtenPathCount": {
+          "const": "0"
+        },
+        "selectedPathCount": {
+          "type": "null"
+        }
+      }
+    }
+  }
+}

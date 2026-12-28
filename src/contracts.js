@@ -150,3 +150,18 @@ export function decode(bytes, { preserveBOM = false } = {}) {
     fail("INVALID_UTF8", "Input is not valid UTF-8.");
   }
 }
+
+/** Format may leave only ordinary NFC findings on prose whose Unicode it preserves;
+ * normalize may leave only canonical-presentation drift that format repairs.
+ */
+export function residualAllowed(mode, diagnostic) {
+  if (mode === "format")
+    return (
+      diagnostic.source === "quality" &&
+      diagnostic.rule === "quality/non-nfc-prose"
+    );
+  return (
+    mode === "normalize" &&
+    (diagnostic.source === "formatter" || diagnostic.source === "sentence")
+  );
+}

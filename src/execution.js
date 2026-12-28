@@ -351,6 +351,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
             internal.cliScope.preflight,
           );
           internal.peers.push(...frame.peers);
+          internal.inputs = frame.inputs;
           internal.outsideDiscovery = frame.outsideDiscovery;
           internal.rootPolicy = frame.rootPolicy;
           resolve(frame.result);
@@ -372,6 +373,16 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
               }),
           ...(logical ? { requestId: request.document.requestId ?? null } : {}),
         });
+        if (
+          internal.raw &&
+          report.document &&
+          (request.mode ?? "check") === "check" &&
+          report.document.contentBase64 !== request.document.contentBase64
+        )
+          throw new OperationError(
+            "INVALID_RESULT",
+            "Raw source differs from the admitted input.",
+          );
         resolve(report);
       } catch (error) {
         reject(

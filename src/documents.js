@@ -213,6 +213,7 @@ export function selectDocuments(
     gitExecutablePath,
     gitLimits,
     explicitRead = false,
+    utf8Order = false,
     admitDirectory,
     discovery,
     stagedPath,
@@ -335,6 +336,9 @@ export function selectDocuments(
       omissions.push({ ...details, reason });
     }
   omissions.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // The CLI commits and acknowledges physical identities in UTF-8 byte order.
+  if (utf8Order)
+    selected.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   if (exceeds(selected.length, budgets.maxPathsPerSelectionStage))
     fail("SELECTION_LIMIT", "Document count limit exceeded.");
   return {

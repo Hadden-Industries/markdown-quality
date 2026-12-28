@@ -22,7 +22,14 @@
     "./effective-configuration-schema": "./schemas/effective-configuration.schema.json",
     "./comparison-schema": "./schemas/comparison.schema.json",
     "./execution-schema": "./schemas/execution.schema.json",
-    "./qualification-observer": "./assets/qualification/observe.py"
+    "./qualification-observer": "./assets/qualification/observe.py",
+    "./events": {
+      "browser": null,
+      "node": "./src/events.js",
+      "default": null
+    },
+    "./event-schema": "./schemas/event.schema.json",
+    "./raw-contract-schema": "./schemas/raw-contract.schema.json"
   },
   "files": [
     "src",

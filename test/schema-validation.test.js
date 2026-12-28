@@ -274,6 +274,8 @@ test("fixed schema preparation covers every installed contract and refuses vocab
     "result",
     "comparison",
     "execution",
+    "event",
+    "raw-contract",
   ]) {
     const fixed = schema(name);
     assert.doesNotThrow(() => compileSchema(fixed));

@@ -101,7 +101,17 @@ export function renderSummary(
     lines.push(
       `Partial repair: ${result.writtenPaths.length} confirmed writes remain applied; inspect pending files before retrying.`,
     );
-  if (result.operation === "inspect" && !quiet)
-    lines.push(JSON.stringify(result));
+  if (result.operation === "inspect" && !quiet) {
+    for (const path of result.selection.files)
+      lines.push(terminalText(path) + ": selected.");
+    if (result.configurationOrigin && !rootPolicy)
+      lines.push(
+        "Policy: " +
+          terminalText(result.configurationOrigin.path) +
+          " (" +
+          (result.configurationBytesSha256 ?? "verified absent") +
+          ").",
+      );
+  }
   return lines.length ? lines.join("\n") + "\n" : "";
 }

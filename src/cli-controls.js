@@ -24,7 +24,7 @@ export const groupFlags = groups.flatMap((group) => [group, "no-" + group]);
 
 // Exclude unrelated comparison and evidence readers. Mandatory observation and
 // staging bounds belong to the trusted qualification profile alone.
-function inventory(qualification) {
+export function inventory(qualification) {
   const executionKeys = Object.keys(defaultExecutionLimits).filter(
     (key) =>
       ![
@@ -44,6 +44,7 @@ function inventory(qualification) {
     ...Object.keys(defaultAnalyzerLimits),
     ...executionKeys,
     "maxGitInventoryOutputBytes",
+    ...(qualification ? [] : ["maxRequestIdCodePoints"]),
   ].map((key) => {
     const name = names[key] ?? key;
     return {
@@ -52,9 +53,12 @@ function inventory(qualification) {
       flag: name
         .replace(/MiB/gu, "Mib")
         .replace(/[A-Z]/gu, (c) => "-" + c.toLowerCase()),
-      scope: Object.hasOwn(defaultAnalyzerLimits, key)
-        ? "analyzerLimits"
-        : "executionLimits",
+      scope:
+        key === "maxRequestIdCodePoints"
+          ? "admission"
+          : Object.hasOwn(defaultAnalyzerLimits, key)
+            ? "analyzerLimits"
+            : "executionLimits",
       group: /TimeoutMs$|MiB$|^maxMemo/u.test(key)
         ? "runtime-controls"
         : "capacity-limits",
@@ -99,6 +103,9 @@ export function readControls(
     executionLimits: {},
   };
   const entries = inventory(qualification);
+  // Correlation is a command constraint. It does not enter SDK or worker options.
+  const admission = { maxRequestIdCodePoints: 1024 };
+  const layers = { ...invocation, admission };
   let error;
   function invalid(message) {
     error ??= message;
@@ -110,8 +117,10 @@ export function readControls(
       invalid(label + " requires JSON.");
     }
   }
-  function assign(item, value) {
-    invocation[item.scope][item.key] = value;
+  const controlOrigins = {};
+  function assign(item, value, origin = "invocation") {
+    controlOrigins[item.name] = origin;
+    layers[item.scope][item.key] = value;
     if (qualification && item.name === "maxGitOutputBytes")
       invocation.executionLimits.maxGitTreeOutputBytes = value;
   }
@@ -125,9 +134,8 @@ export function readControls(
     if (object(ambient))
       for (const [name, value] of Object.entries(ambient)) {
         const item = fields.find((field) => field.name === name);
-        if (!item || !valid(value))
-          invalid("Invalid " + env + " field " + name + ".");
-        else assign(item, value);
+        if (!item || !valid(value)) invalid("Invalid " + env + " field.");
+        else assign(item, value, "environment");
       }
     // Never let a malformed or repeated group replace an admitted failure budget.
     const switches = tokens.filter(
@@ -141,7 +149,8 @@ export function readControls(
     const on = usable && values[group] === true,
       off = usable && values["no-" + group] === true;
     if (off || (!on && ambient === false))
-      for (const field of fields) assign(field, null);
+      for (const field of fields)
+        assign(field, null, off ? "invocation" : "environment");
   }
   const scalars = new Map();
   for (const token of tokens) {
@@ -164,12 +173,34 @@ export function readControls(
       }
       // A repeated flag cannot grant a larger error budget. Keep every
       // independently valid restriction regardless of token order.
-      const current = invocation[field.scope][field.key];
+      const current = layers[field.scope][field.key];
       if (raw.length === 1 || (value !== null && value < (current ?? Infinity)))
         assign(field, value);
     }
   }
   delivery.onControls?.(invocation);
+  if (!qualification) {
+    // Recover a single genuine token even on a later syntax error. Never echo
+    // a consumed flag, duplicate ID or a value exceeding an admitted ceiling.
+    const ids = tokens.filter(
+      (token) => token.kind === "option" && token.name === "request-id",
+    );
+    const id = ids.length === 1 ? ids[0] : undefined;
+    const value =
+      id?.value?.trim() &&
+      id.value.isWellFormed() &&
+      (id.inlineValue || !id.value.startsWith("-") || id.value === "-")
+        ? id.value
+        : undefined;
+    const selected = value ?? delivery.defaultRequestId;
+    if (
+      selected &&
+      admission.maxRequestIdCodePoints !== null &&
+      Array.from(selected).length > admission.maxRequestIdCodePoints
+    )
+      bad("Request identity exceeds --max-request-id-code-points.");
+    if (value) delivery.onRequestId?.(value);
+  }
   const requestLimit = Object.hasOwn(
     invocation.executionLimits,
     "maxRequestBytes",
@@ -197,10 +228,14 @@ export function readControls(
     else
       for (const [key, value] of Object.entries(overrides))
         if (!transformFields.includes(key) || !valid(value))
-          invalid("Invalid transform control " + key + ".");
+          invalid("Invalid transform control.");
+    for (const key of Object.keys(overrides ?? {}))
+      controlOrigins[key] = Object.hasOwn(values, "transform-controls")
+        ? "invocation"
+        : "environment";
     transformControls = { maximumNormalizationChanges: 4096, ...overrides };
   } else if (Object.hasOwn(values, "transform-controls"))
     invalid("--transform-controls requires format or normalize.");
   if (error) bad(error);
-  return { invocation, transformControls };
+  return { invocation, transformControls, controlOrigins, admission };
 }

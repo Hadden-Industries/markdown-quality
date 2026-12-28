@@ -142,6 +142,7 @@ export function assertCliDirectory(directory) {
 export function cliOutcome(result, trusted) {
   return {
     result,
+    inputs: trusted.inputs,
     peers: trusted.peers,
     rootPolicy: trusted.rootPolicy ?? null,
     ...(trusted.cliScope.preflight
@@ -360,6 +361,7 @@ export function cliAuthority(context, options, internal) {
     discovery.markdownPath = ordinary.markdownPath;
   }
   const selectionOptions = {
+    utf8Order: true,
     gitLimits: limits,
     discovery: scope.full ? discovery : undefined,
     explicitRead: !scope.repair && !scope.full,

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
 import {
   admitCli,
   CliError,
@@ -20,20 +21,27 @@ export async function main(args = process.argv.slice(2)) {
     timer;
   let failureDelivery = cliFailureControls();
   let outputCeiling = failureDelivery.maxOutputBytes;
-  let json = false;
+  let ndjson = false,
+    admitted,
+    requestId = randomUUID(),
+    stage = "admission";
   let failureCommand = null;
   let cancel;
   try {
-    const admitted = admitCli(args, false, {
+    admitted = admitCli(args, false, {
+      defaultRequestId: requestId,
+      onRequestId(value) {
+        requestId = value;
+      },
       onTokens(tokens, command) {
         failureCommand = command;
         streamTransform =
           ["format", "normalize"].includes(command) &&
           tokens.some((t) => t.kind === "option" && t.name === "stdin");
-        json = tokens.some(
+        ndjson = tokens.some(
           (token) =>
             token.kind === "option" &&
-            token.name === "json" &&
+            token.name === "ndjson" &&
             token.value === undefined,
         );
       },
@@ -59,7 +67,8 @@ export async function main(args = process.argv.slice(2)) {
       ...(files === undefined ? {} : { files }),
       ...(values.strict === undefined ? {} : { strict: values.strict }),
     };
-    json = values.json ?? false;
+    ndjson = values.ndjson ?? false;
+    stage = "input";
     streamTransform = stdin && command !== "check";
     const [
       { analyzeOperation },
@@ -135,13 +144,40 @@ export async function main(args = process.argv.slice(2)) {
     }
     checkpoint();
     if (Number.isFinite(end)) expire();
+
+    async function encodeEvents(context) {
+      const { commandEvents } = await import("./cli-events.js");
+      const lines = [];
+      for (const record of commandEvents({
+        requestId,
+        admitted,
+        resources,
+        ...context,
+      }))
+        lines.push(JSON.stringify(record) + "\n");
+      return lines.join("");
+    }
     if (command === "inspect-profile") {
-      const report =
-        JSON.stringify(
-          profiles.resolveLoadedProfile(root, profileSnapshot, invocation),
-        ) + "\n";
+      const profile = profiles.resolveLoadedProfile(
+        root,
+        profileSnapshot,
+        invocation,
+      );
+      const report = ndjson
+        ? await encodeEvents({ profile, trusted: { profileSnapshot } })
+        : values.quiet
+          ? ""
+          : JSON.stringify({
+              profileOrigin: profile.profileOrigin,
+              profileSha256: profile.profileSha256,
+              runtimes: profile.runtimes,
+              resourceLimitMode: profile.resourceLimitMode,
+              analyzerLimits: profile.analyzerLimits,
+              executionLimits: limits,
+            }) + "\n";
       checkpoint();
-      await writeOutput(process.stdout, report, {
+      outputStarted = true;
+      await writeOutput(ndjson ? process.stdout : process.stderr, report, {
         signal: cancellation.signal,
         maxOutputBytes: limits.maxOutputBytes,
       });
@@ -274,6 +310,7 @@ export async function main(args = process.argv.slice(2)) {
       ["format", "normalize"].includes(command) &&
       values.write === true;
     checkpoint();
+    stage = "analysis";
     result = physicalWrite
       ? await analyzeOperation(
           {
@@ -349,22 +386,10 @@ export async function main(args = process.argv.slice(2)) {
       await deliver(process.stderr, explanation);
       outputStarted = true;
       await deliver(process.stdout, bytes);
-    } else if (json) {
+    } else if (ndjson) {
+      const content = await encodeEvents({ result, trusted, request });
       outputStarted = true;
-      await deliver(
-        process.stdout,
-        JSON.stringify(
-          raw
-            ? { result, coverage: { filesystem: "unassessed" } }
-            : trusted.excluded
-              ? { ...outcome, excluded: true }
-              : outcome?.peers.length ||
-                  outcome?.rootPolicy ||
-                  outcome?.outsideDiscovery
-                ? outcome
-                : result,
-        ) + "\n",
-      );
+      await deliver(process.stdout, content);
     } else
       await deliver(
         process.stderr,
@@ -387,20 +412,19 @@ export async function main(args = process.argv.slice(2)) {
       : (error.code ?? "CLI_INPUT");
     try {
       if (
-        json &&
+        ndjson &&
         !outputStarted &&
         !streamTransform &&
         !result?.writtenPaths.length
       ) {
-        const { createInitialQualityResult } =
-          await import("./result-construction.js");
-        const failure = createInitialQualityResult(
+        const { earlyFailure } = await import("./event-contract.js");
+        const failure = earlyFailure(
+          requestId,
           failureCommand,
-          admittedOptions?.files !== undefined,
-          admittedOptions,
+          admitted,
+          code,
+          stage,
         );
-        failure.strict = admittedOptions?.strict ?? false;
-        failure.errors = [{ code, message: error.message }];
         const deliveryError = await writeFailure(
           JSON.stringify(failure) + "\n",
           { ...failureDelivery, maxOutputBytes: outputCeiling },

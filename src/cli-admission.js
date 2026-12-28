@@ -6,6 +6,7 @@ import {
   controlHelp,
   readControls,
 } from "./cli-controls.js";
+import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -85,13 +86,14 @@ Full discovery requires the Git worktree root and uses include (.md by default).
 Hard links: check allows hard-linked document reads by default. Use --reject-hard-linked-document-reads to require single-link documents, or --allow-hard-linked-document-reads to explicitly retain the default.
 Root defaults to cwd. Use --root for another directory. Named repairs in Git require the worktree root and refuse ignored untracked files.
 UTF-8 filters: check|format|normalize --stdin [--stdin-filepath docs/a.md]. A named input uses project policy. With no name or with --raw, only intrinsic GFM checks apply. --raw accepts --contract '{"path":"a.md","format":"gfm"}' and rejects project options and --update-links.
-Pipe or redirect input. Transforms emit only source on stdout, reject --json and repair modes, and never write checkout files. Stream check supports --json.
-Output: --json emits one complete result on stdout; human findings and summaries use stderr. --quiet suppresses routine success summaries, never findings or failures. --diagnostic-display-level info|warning|error filters only human presentation; --strict makes warnings block.
+Pipe or redirect input. Transforms emit only source on stdout, reject --ndjson and repair modes, and never write checkout files. Stream check supports --ndjson.
+Output: --ndjson emits versioned events on stdout. Supply --request-id ID for correlation (default ceiling 1024 Unicode code points). Require the decisive record, EOF and producer exit. Human findings and summaries use stderr. --quiet suppresses routine success summaries, never findings or failures. --diagnostic-display-level info|warning|error filters only human presentation. Both display flags conflict with --ndjson. --strict makes warnings block.
 Execution: --concurrency N, --execution-profile PATH, ${controlHelp(false)} Caller overrides also govern early failure delivery. Profile defaults to .markdown-quality-execution.json at the root. Limits include actual JSON/base64 framing and complete result bytes. Unlimited removes package ceilings, not OS/runtime limits.
-inspect-profile emits profile JSON without analysis and accepts only root, execution-profile, resource controls and json.
+inspect-profile reports profile facts without analysis and accepts only root, execution-profile, resource controls, request-id and ndjson.
 Exit: 0 completed operation (preview/repair is not check evidence), 1 completed policy failure or refused repair, 2 invalid input, incomplete operation, cleanup or delivery failure. Discard partial stdout after failure.\n`;
 }
 const strings = [
+  "request-id",
   "preflight",
   "root",
   "config",
@@ -107,7 +109,7 @@ const booleans = [
   "all",
   "allow-hard-linked-document-reads",
   "reject-hard-linked-document-reads",
-  "json",
+  "ndjson",
   "strict",
   ...groupFlags,
   "raw",
@@ -184,13 +186,8 @@ export function admitCli(args, qualification = false, delivery = {}) {
   const command =
     !qualification && first?.kind === "positional" ? first.value : null;
   delivery.onTokens?.(tokens, command);
-  const { invocation, transformControls } = readControls(
-    parsed,
-    command,
-    qualification,
-    delivery,
-    bad,
-  );
+  const { invocation, transformControls, controlOrigins, admission } =
+    readControls(parsed, command, qualification, delivery, bad);
   const terminator = tokens.find((t) => t.kind === "option-terminator");
   const seen = new Set();
   for (const token of tokens.filter((t) => t.kind === "option")) {
@@ -267,13 +264,18 @@ export function admitCli(args, qualification = false, delivery = {}) {
             "execution-profile",
             ...groupFlags,
             ...scalarFlags(false),
-            "json",
+            "ndjson",
+            "request-id",
           ].includes(key),
       ))
   )
     bad(
-      "inspect-profile accepts only root, execution-profile, resource controls and json.",
+      "inspect-profile accepts only root, execution-profile, resource controls, request-id and ndjson.",
     );
+  if (has("request-id") && !values["request-id"].trim())
+    bad("Supply a nonblank request ID.");
+  if (values.ndjson && (values.quiet || has("diagnostic-display-level")))
+    bad("Human display options conflict with --ndjson.");
   if (!repair && (has("write") || has("dry-run")))
     bad("--write and --dry-run apply only to format or normalize.");
   if (has("update-links") && command !== "normalize")
@@ -292,8 +294,8 @@ export function admitCli(args, qualification = false, delivery = {}) {
       bad(
         "Use --stdin with check, format or normalize and no filesystem selection or repair mode.",
       );
-    if (repair && values.json)
-      bad("Stream transforms emit source. Remove --json.");
+    if (repair && values.ndjson)
+      bad("Stream transforms emit source. Remove --ndjson.");
     if (
       raw &&
       ["root", "config", "execution-profile", "update-links"].some(has)
@@ -307,17 +309,23 @@ export function admitCli(args, qualification = false, delivery = {}) {
       } catch {
         bad("Expected Markdown source contract JSON.");
       }
+      // Discovery and unrelated grammar errors must not load operational schemas.
+      const { compileSchema } = createRequire(import.meta.url)(
+        "./schema-validation.js",
+      );
+      const validateContract = compileSchema(
+        JSON.parse(
+          readFileSync(
+            new URL("../schemas/raw-contract.schema.json", import.meta.url),
+            "utf8",
+          ),
+        ),
+      );
       if (
-        !contract ||
-        typeof contract !== "object" ||
-        Array.isArray(contract) ||
-        Object.keys(contract).some(
-          (key) => !["path", "format"].includes(key),
-        ) ||
-        (Object.hasOwn(contract, "format") && contract.format !== "gfm") ||
-        (Object.hasOwn(contract, "path") &&
-          (typeof contract.path !== "string" ||
-            (inputPath !== undefined && contract.path !== inputPath)))
+        !validateContract(contract) ||
+        (contract.path !== undefined &&
+          inputPath !== undefined &&
+          contract.path !== inputPath)
       )
         bad("Use a GFM source contract matching the supplied virtual name.");
       inputPath ??= contract.path;
@@ -358,5 +366,7 @@ export function admitCli(args, qualification = false, delivery = {}) {
     inputPath,
     invocation,
     transformControls,
+    controlOrigins,
+    admission,
   };
 }

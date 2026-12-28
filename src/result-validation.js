@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { defaultConfigurationPath } from "./configuration.js";
 import { types } from "node:util";
+import { isCanonicalRelativePath } from "./canonical-path.js";
 import { compileSchema } from "./schema-validation.js";
-import { fail, metadata, digest } from "./contracts.js";
+import { fail, metadata, digest, residualAllowed } from "./contracts.js";
 import { engineIdentity } from "./engine-identity.js";
 import { installedToolVersions } from "./tool-versions.js";
 
@@ -164,17 +165,7 @@ function matchesInstalledIdentity(actual, installed) {
  * ordinary NFC finding, normalize the presentation drift that format repairs.
  */
 function blocking(report, diagnostic) {
-  if (
-    report.operation === "format" &&
-    diagnostic.source === "quality" &&
-    diagnostic.rule === "quality/non-nfc-prose"
-  )
-    return false;
-  if (
-    report.operation === "normalize" &&
-    ["formatter", "sentence"].includes(diagnostic.source)
-  )
-    return false;
+  if (residualAllowed(report.operation, diagnostic)) return false;
   return (
     diagnostic.severity === "error" ||
     (report.strict && diagnostic.severity === "warning")
@@ -257,7 +248,8 @@ export function validateCliOutcome(
   const named = new Set(request.files);
   if (
     !frame ||
-    Object.keys(frame).length !== (preflight ? 4 : 3) ||
+    Object.keys(frame).length !== (preflight ? 5 : 4) ||
+    !Array.isArray(frame.inputs) ||
     (preflight &&
       (!named.size ||
         !["format", "normalize"].includes(request.mode) ||
@@ -306,6 +298,47 @@ export function validateCliOutcome(
   );
   const selected = new Set(result.selection.files);
   const dependencies = result.selection.readDependencies;
+  const inputs = new Map();
+  const allowed = new Set([...selected, ...dependencies]);
+  for (const input of frame.inputs) {
+    if (
+      !input ||
+      Object.keys(input).length !== 3 ||
+      !allowed.has(input.path) ||
+      !isCanonicalRelativePath(input.path) ||
+      inputs.has(input.path) ||
+      typeof input.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(input.sha256) ||
+      !Number.isSafeInteger(input.byteLength) ||
+      input.byteLength < 0
+    )
+      invalid("Invalid CLI source observation.");
+    inputs.set(input.path, input);
+  }
+  if (
+    dependencies.some((path) => !inputs.has(path)) ||
+    (request.mode === "inspect" && inputs.size)
+  )
+    invalid("CLI dependency observations disagree.");
+  for (const { path, candidate, analysisStatus } of result.documentResults) {
+    const observed = inputs.get(path);
+    if (
+      (analysisStatus === "completed" && !observed) ||
+      (candidate &&
+        (candidate.inputSha256 !== observed?.sha256 ||
+          candidate.inputBytes !== observed.byteLength))
+    )
+      invalid("CLI original differs from its assessment.");
+  }
+  if (request.document && inputs.has(request.document.path)) {
+    const bytes = Buffer.from(request.document.contentBase64, "base64");
+    const observed = inputs.get(request.document.path);
+    if (
+      observed.byteLength !== bytes.length ||
+      observed.sha256 !== digest(bytes)
+    )
+      invalid("CLI original differs from supplied bytes.");
+  }
   if (
     dependencies.some((path) => selected.has(path)) ||
     new Set(dependencies).size !== dependencies.length ||

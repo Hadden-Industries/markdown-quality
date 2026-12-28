@@ -27,6 +27,7 @@ import {
   fail,
   OperationError,
   diagnosticBudget,
+  residualAllowed,
   diagnosticCollector,
   exceeds,
 } from "./contracts.js";
@@ -122,21 +123,6 @@ const sortDiagnostics = (a, b) =>
       : a.line - b.line ||
         a.column - b.column ||
         a.rule.localeCompare(b.rule, "en");
-
-/** Format may leave only ordinary NFC findings on prose whose Unicode it preserves;
- * normalize may leave only canonical-presentation drift that format repairs.
- */
-export function residualAllowed(mode, diagnostic) {
-  if (mode === "format")
-    return (
-      diagnostic.source === "quality" &&
-      diagnostic.rule === "quality/non-nfc-prose"
-    );
-  return (
-    mode === "normalize" &&
-    (diagnostic.source === "formatter" || diagnostic.source === "sentence")
-  );
-}
 
 /** All supported Markdown under the root outside hard operational boundaries, including
  * tracked and ordinarily excluded files and every `.md` file whatever the include
@@ -237,6 +223,9 @@ export async function analyzeOperation(
     analysisClose,
     analysisRequested = false;
   const records = new Map();
+  // Keep the actual descriptor reads across worker shutdown. A later path
+  // read could already refer to a replacement, including our own write.
+  if (internal.cliScope) internal.inputs = [];
   let peers = new Set();
   async function closeAnalysis(reason) {
     if (analyzer) await (analysisClose ??= analyzer.close(reason));
@@ -437,6 +426,12 @@ export async function analyzeOperation(
     // handle identities across both roles before treating them as distinct inputs.
     const identities = new Set();
     const admitBytes = (bytes, observation) => {
+      if (internal.cliScope)
+        internal.inputs.push({
+          path: observation?.member ?? document.path,
+          sha256: observation?.sha256 ?? digest(document.content),
+          byteLength: bytes,
+        });
       if (authority && repair && observation) {
         if (identities.has(observation.identity))
           fail(
@@ -843,6 +838,12 @@ export async function analyzeOperation(
     result.exitCode = 0;
   } catch (error) {
     result.errors.push(reportedError(error));
+    if (internal.cliScope) {
+      const selected = new Set(result.selection.files);
+      result.selection.readDependencies = internal.inputs
+        .map(({ path }) => path)
+        .filter((path) => !selected.has(path));
+    }
   } finally {
     signal?.removeEventListener("abort", abortAnalysis);
     try {
