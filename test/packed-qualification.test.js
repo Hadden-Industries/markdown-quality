@@ -210,18 +210,26 @@ test(
           }
           return window;
         }
-        const sdk = await qualifyGitMarkdown({
+        const sdk = await qualifyGitMarkdown(request);
+        assert.deepEqual(sdk, verifyWindow(request.outputRoot));
+        assert.equal(
+          readJson(request.outputRoot, "request.json").workflow,
+          undefined,
+        );
+
+        const metadataOutput = join(scratch, "sdk-workflow");
+        const sdkWithWorkflow = await qualifyGitMarkdown({
           ...request,
+          outputRoot: metadataOutput,
           workflow: { producerCommitId: release.source.head, job: undefined },
         });
         assert.deepEqual(
-          sdk,
-          verifyWindow(request.outputRoot, release.source.head),
+          sdkWithWorkflow,
+          verifyWindow(metadataOutput, release.source.head),
         );
-        assert.deepEqual(
-          readJson(request.outputRoot, "request.json").workflow,
-          { producerCommitId: release.source.head },
-        );
+        assert.deepEqual(readJson(metadataOutput, "request.json").workflow, {
+          producerCommitId: release.source.head,
+        });
         const cliOutput = join(scratch, "cli");
         const { validateMarkdownStream } = await import(
           pathToFileURL(fromInstall.resolve(core.package + "/events"))
