@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
+import { defaultConfigurationPath } from "./configuration.js";
 import { types } from "node:util";
 import { compileSchema } from "./schema-validation.js";
 import { fail, metadata, digest } from "./contracts.js";
@@ -186,6 +188,19 @@ export function validateQualityResult(report, expected = {}) {
   return validateReport(report, expected, new Set());
 }
 
+function validPolicy(policy, path, allowAbsence) {
+  const { configurationOrigin: origin, configurationBytesSha256: sha } = policy;
+  return (
+    origin &&
+    Object.keys(origin).length === 3 &&
+    origin.path === path &&
+    origin.source === null &&
+    (origin.kind === "file"
+      ? typeof sha === "string" && /^[a-f0-9]{64}$/u.test(sha)
+      : allowAbsence && origin.kind === "default-absent" && sha === null)
+  );
+}
+
 /** Private physical CLI frame. Only full repairs can include check-only peers.
  * The SDK entry point never accepts caller-supplied exceptions.
  */
@@ -196,12 +211,13 @@ export function validateCliOutcome(
 ) {
   if (
     !frame ||
-    Object.keys(frame).length !== 2 ||
+    Object.keys(frame).length !== 3 ||
+    !Object.hasOwn(frame, "rootPolicy") ||
     !Object.hasOwn(frame, "result") ||
     !Array.isArray(frame.peers)
   )
     invalid("Invalid CLI outcome.");
-  const { result, peers } = frame;
+  const { result, peers, rootPolicy } = frame;
   const paths = new Set();
   for (const peer of peers) {
     if (
@@ -229,11 +245,32 @@ export function validateCliOutcome(
     paths,
   );
   if (
+    rootPolicy !== null ||
+    (request.config !== undefined && result.exitCode !== 2)
+  ) {
+    const root = request.root ?? process.cwd();
+    if (
+      request.config === undefined ||
+      !rootPolicy ||
+      Object.keys(rootPolicy).length !== 2 ||
+      !validPolicy(rootPolicy, defaultConfigurationPath, true) ||
+      !validPolicy(
+        result,
+        relative(root, resolve(root, request.config)).split(sep).join("/"),
+        false,
+      )
+    )
+      invalid("Invalid composed CLI policy origins.");
+  }
+  if (
     result.strict !== (request.strict ?? false) ||
     result.document !== null ||
     (request.files &&
       result.exitCode !== 2 &&
-      !sameOrderedItems(result.selection.files, [...request.files].sort()))
+      !sameOrderedItems(
+        [...result.selection.files].sort(),
+        [...request.files].sort(),
+      ))
   )
     invalid("CLI outcome differs from the admitted request.");
   return frame;

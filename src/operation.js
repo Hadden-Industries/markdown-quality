@@ -140,18 +140,19 @@ export function residualAllowed(mode, diagnostic) {
  * tracked and ordinarily excluded files and every `.md` file whatever the include
  * scope: a read scope, never a write selection.
  */
-async function listReverseInventory(context, options) {
+async function listReverseInventory(context, options, admitDirectory) {
   const inventory = await selectDocuments(
     {
       ...context,
       config: {
         ...context.config,
-        include: ["**/*.md", ...context.config.include],
+        include: ["**/*.md", ...(context.cliInclude ?? context.config.include)],
         exclude: [],
       },
     },
     undefined,
     {
+      admitDirectory,
       reconciliationInventory: options.reconciliationInventory,
       gitExecutablePath: options.gitExecutablePath,
     },
@@ -307,6 +308,7 @@ export async function analyzeOperation(
     if (authority && options.files && result.selection.omissions.length)
       fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
     const recheckAuthority = authority?.admit(result.selection);
+    const admitDirectory = authority?.selectionOptions.admitDirectory;
     peers = new Set(internal.peers?.map((item) => item.path));
     const memberMode = (file) => (peers.has(file) ? "check" : mode);
     setRecords(result.selection.files);
@@ -334,7 +336,8 @@ export async function analyzeOperation(
     // An intentional NFC exemption is not silently re-enabled by a repair request.
     if (
       mode === "normalize" &&
-      context.config.lint["quality/non-nfc-prose"] === "off"
+      (authority?.normalizationDisabled ??
+        context.config.lint["quality/non-nfc-prose"] === "off")
     ) {
       recheckAuthority?.();
       recheckObservations(context.observations);
@@ -378,7 +381,11 @@ export async function analyzeOperation(
           "Total document and link-dependency bytes exceed the limit.",
         );
     };
-    const graph = createLinkGraph(context, { admitBytes, allowHardLinks });
+    const graph = createLinkGraph(context, {
+      admitBytes,
+      allowHardLinks,
+      admitDirectory,
+    });
     const strictReadObservations = [];
     let prepared = [],
       preparedBytes = 0;
@@ -536,7 +543,10 @@ export async function analyzeOperation(
     const readMember = (file) => {
       const item = document
         ? { bytes: document.content }
-        : readDocument(context.root, file, budgets, { allowHardLinks });
+        : readDocument(context.root, file, budgets, {
+            allowHardLinks,
+            admitDirectory,
+          });
       if (
         (peers.has(file) || (mode === "check" && !allowHardLinks)) &&
         item.observation
@@ -555,7 +565,11 @@ export async function analyzeOperation(
         result.selection.files.map((file) => [file, readMember(file)]),
       );
       if (options.updateLinks)
-        reversePaths = await listReverseInventory(context, options);
+        reversePaths = await listReverseInventory(
+          context,
+          options,
+          admitDirectory,
+        );
       if (document && reversePaths !== undefined)
         reversePaths = [...new Set([...reversePaths, document.path])].sort();
       batch = prepareNormalizeBatch(
@@ -566,6 +580,7 @@ export async function analyzeOperation(
         {
           updateLinks: options.updateLinks === true,
           admitBytes,
+          admitDirectory,
           listReverseInventory: () => reversePaths ?? [],
         },
       );
@@ -613,7 +628,7 @@ export async function analyzeOperation(
     // Refuse stale success: policy and dependency inputs must still match.
     assertActive();
     recheckAuthority?.();
-    recheckObservations(observations);
+    recheckObservations(observations, admitDirectory);
     if (repair && !document)
       for (const candidate of candidates)
         assertReplacementPreimage(
@@ -633,7 +648,11 @@ export async function analyzeOperation(
       };
     }
     if (reversePaths !== undefined) {
-      let current = await listReverseInventory(context, options);
+      let current = await listReverseInventory(
+        context,
+        options,
+        admitDirectory,
+      );
       if (document) current = [...new Set([...current, document.path])].sort();
       if (
         current.length !== reversePaths.length ||
@@ -713,7 +732,7 @@ export async function analyzeOperation(
           signal,
           validateCommit: () => {
             recheckAuthority?.([candidate.file]);
-            recheckObservations(observations);
+            recheckObservations(observations, admitDirectory);
           },
         });
         records.get(candidate.file).writeStatus = "written";

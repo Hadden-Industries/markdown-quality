@@ -60,7 +60,7 @@ export function resolveLocalPath(root, from, rawPath, policy) {
 }
 
 /** Index each observed directory once, retaining live lstat checks per component. */
-export function createSpellingObserver(root, budgets) {
+export function createSpellingObserver(root, budgets, admitDirectory) {
   const entries = new Map();
   let observed = 0;
   function list(directory) {
@@ -113,6 +113,7 @@ export function createSpellingObserver(root, budgets) {
       )
         return undefined;
       if (!contained(root, realpathSync(directory))) return undefined;
+      if (stat.isDirectory()) admitDirectory?.(directory);
     }
     return mismatch ? expected.join("/") : null;
   };
@@ -247,7 +248,9 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
         links &&
         target.rawFragment !== null &&
         stat.isFile() &&
-        markdownPathPredicate(config.include)(relativePath)
+        markdownPathPredicate(context.cliInclude ?? config.include)(
+          relativePath,
+        )
       ) {
         if (target.malformedFragment)
           push(
@@ -264,7 +267,8 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
             column: node.position.start.column,
           });
       }
-    } catch {
+    } catch (error) {
+      if (error.code === "UNSAFE_SELECTION") throw error;
       push(
         "links/local-target",
         "error",

@@ -4,6 +4,7 @@ import { heldDiagnostics, prepareFormattedDocument } from "./formatting.js";
 import { holdNotices } from "./literal-protection.js";
 import { checkLinks } from "./analysis.js";
 import { lintDocument } from "./markdown-lint.js";
+import { assertCliDirectory } from "./cli-scope.js";
 import { createSpellingObserver } from "./local-links.js";
 import { diagnosticBudget, OperationError } from "./contracts.js";
 import { checkTrailingWhitespace } from "./whitespace.js";
@@ -66,6 +67,7 @@ function respond(value) {
 const spelling = createSpellingObserver(
   context.root,
   context.config.analyzerLimits,
+  context.cliInclude ? assertCliDirectory : undefined,
 );
 function reported(error) {
   return {

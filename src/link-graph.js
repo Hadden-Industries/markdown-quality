@@ -11,7 +11,7 @@ import { qualityRuleDefaults } from "./preset.js";
 
 export function createLinkGraph(
   context,
-  { admitBytes, allowHardLinks = true },
+  { admitBytes, allowHardLinks = true, admitDirectory },
 ) {
   const { root, config } = context;
   const budgets = config.analyzerLimits;
@@ -32,6 +32,7 @@ export function createLinkGraph(
     // Hard operational boundaries and size ceilings apply to dependency reads too.
     const { bytes, observation } = readDocument(root, path, budgets, {
       allowHardLinks,
+      admitDirectory,
     });
     admitBytes(bytes.length);
     const anchors = collectAnchors(parse(decode(bytes), config.syntax));

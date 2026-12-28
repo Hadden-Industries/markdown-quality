@@ -230,6 +230,7 @@ export async function main(args = process.argv.slice(2)) {
       !raw && !envelope ? bindCliScope(root, command, files) : undefined;
     const trusted = {
       profileSnapshot,
+      signal: cancellation.signal,
       ...(cliScope ? { cliScope, peers: [] } : {}),
     };
     const physicalWrite =
@@ -245,7 +246,7 @@ export async function main(args = process.argv.slice(2)) {
             executionLimits: invocation.executionLimits,
           },
           null,
-          { ...trusted, signal: cancellation.signal },
+          trusted,
         )
       : await runQualityRequest(
           request,
@@ -272,7 +273,7 @@ export async function main(args = process.argv.slice(2)) {
           trusted,
         );
     const outcome = trusted.cliScope
-      ? { result, peers: trusted.peers }
+      ? { result, peers: trusted.peers, rootPolicy: trusted.rootPolicy ?? null }
       : undefined;
     if (outcome) validateCliOutcome(outcome, request);
     else validateQualityResult(result);
@@ -318,13 +319,16 @@ export async function main(args = process.argv.slice(2)) {
       outputStarted = true;
       await deliver(
         process.stdout,
-        JSON.stringify(outcome?.peers.length ? outcome : result) + "\n",
+        JSON.stringify(
+          outcome?.peers.length || outcome?.rootPolicy ? outcome : result,
+        ) + "\n",
       );
     } else
       await deliver(
         process.stderr,
         renderSummary(result, {
           peers: trusted.peers,
+          rootPolicy: trusted.rootPolicy,
           diagnosticLevel: values["diagnostic-display-level"],
           quiet: values.quiet,
         }),

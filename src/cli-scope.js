@@ -4,7 +4,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { safePath, verifyGitBoundary } from "./consumer-root.js";
 import { fail, decode } from "./contracts.js";
-import { bindGitExecutable, readGit } from "./host-git.js";
+import { bindGitExecutable, bindGitExclusions, readGit } from "./host-git.js";
 import { fileIdentity } from "./regular-file.js";
 import { directoryIdentity } from "./private-directory.js";
 import { createPathDecision, selectDocuments } from "./documents.js";
@@ -45,7 +45,7 @@ function boundary(directory) {
 /** Bind the invocation's real root before the worker loses ambient context.
  * Named checks can run below a checkout without reading its index or policy.
  */
-export function bindCliScope(root, mode, files) {
+export function bindCliScope(root, mode, files, exclusions) {
   const full = files === undefined,
     repair = ["format", "normalize"].includes(mode);
   const actual = realpathSync.native(root);
@@ -75,6 +75,10 @@ export function bindCliScope(root, mode, files) {
       if (dirname(dir) === dir) break;
     }
   }
+  if (marker && repair) {
+    exclusions ??= bindGitExclusions();
+    return { identity, actual, full, repair, marker, exclusions };
+  }
   return { identity, actual, full, repair, marker };
 }
 
@@ -85,24 +89,35 @@ export function assertCliDirectory(directory) {
 }
 
 function exactPath(root, file, scope) {
-  const path = safePath(root, file, { document: true, file: true });
-  if (
-    relative(scope.actual, realpathSync.native(path)).split(sep).join("/") !==
-    file
-  )
+  const path = safePath(root, file, {
+    document: true,
+    file: true,
+    admitDirectory: assertCliDirectory,
+  });
+  const physical = realpathSync.native(path);
+  if (relative(scope.actual, physical).split(sep).join("/") !== file)
     refuse("Use the exact physical spelling: " + file);
-  let dir = root;
-  for (const part of file.split("/").slice(0, -1)) {
-    dir = join(dir, part);
-    assertCliDirectory(dir);
-  }
   if (scope.repair && lstatSync(path).nlink !== 1)
     refuse("Repair requires a single-link document: " + file);
+  return physical;
+}
+
+function rejectCompetingNames(files) {
+  // A batched literal icase query must not hide a second hit that a
+  // singleton pathspec would see, including a file/directory collision.
+  const folded = files.map((file) =>
+    file.replace(/[A-Z]/gu, (c) => c.toLowerCase()),
+  );
+  const names = new Set(folded);
+  if (names.size !== files.length) refuse("Competing Git path spellings.");
+  for (const name of names)
+    for (let i = name.indexOf("/"); i !== -1; i = name.indexOf("/", i + 1))
+      if (names.has(name.slice(0, i))) refuse("Competing Git path prefixes.");
 }
 
 // Bound argv independently of the configured output ceiling. Literal icase
 // pathspecs also surface competing index spellings on case-folding volumes.
-function membership(root, git, limits, files) {
+function membership(root, git, limits, files, exclusions) {
   const rows = new Map();
   for (let offset = 0; offset < files.length;) {
     const batch = [];
@@ -123,6 +138,7 @@ function membership(root, git, limits, files) {
         {
           timeoutMs: limits.gitTimeoutMs,
           maxOutputBytes: limits.maxGitInventoryOutputBytes,
+          exclusions,
         },
       );
       const entries = decode(bytes).split("\0");
@@ -162,7 +178,10 @@ export function cliAuthority(context, options, internal) {
     : undefined;
   function verify() {
     if (
-      !isDeepStrictEqual(scope, bindCliScope(root, options.mode, options.files))
+      !isDeepStrictEqual(
+        scope,
+        bindCliScope(root, options.mode, options.files, scope.exclusions),
+      )
     )
       refuse("The selected checkout changed.");
     if (git)
@@ -180,9 +199,19 @@ export function cliAuthority(context, options, internal) {
       ...base.observations.filter((item) => item.role === "configuration"),
     );
     policies.push(base.config);
+    const { configurationOrigin, configurationBytesSha256 } = base.provenance;
+    internal.rootPolicy = { configurationOrigin, configurationBytesSha256 };
   }
   const decisions = policies.map(createPathDecision);
-  const controls = new Set(context.observations.map((item) => item.member));
+  // Use the same physical path observation for controls and targets.
+  // Handle and path device numbers can differ on Windows.
+  const controls = new Set(
+    context.observations
+      .filter((item) => item.kind === "file")
+      .map((item) => realpathSync.native(join(item.root, item.member))),
+  );
+  // Worker context must stay structured-cloneable.
+  context.cliInclude = policies.flatMap((policy) => policy.include);
   // Full assessment is the union of discovery obligations, with root exclusions
   // still binding. Only their intersection grants bulk write permission.
   let discovery;
@@ -206,12 +235,20 @@ export function cliAuthority(context, options, internal) {
   };
   return {
     selectionOptions,
+    normalizationDisabled: policies.some(
+      (policy) => policy.lint["quality/non-nfc-prose"] === "off",
+    ),
     admit(selection) {
       const { files } = selection;
+      if (git && scope.repair) rejectCompetingNames(files);
+      const protectedPaths = new Set();
       function inspect(paths) {
-        for (const path of paths) exactPath(root, path, scope);
+        for (const path of paths) {
+          const physical = exactPath(root, path, scope);
+          if (controls.has(physical)) protectedPaths.add(path);
+        }
         return git && scope.repair
-          ? membership(root, git, limits, paths)
+          ? membership(root, git, limits, paths, scope.exclusions)
           : new Map();
       }
       const original = inspect(files);
@@ -220,7 +257,7 @@ export function cliAuthority(context, options, internal) {
           const reason =
             original.get(path) === "ignored"
               ? "git-ignored"
-              : controls.has(path) ||
+              : protectedPaths.has(path) ||
                   decisions.some(
                     (decide) =>
                       !decide.markdownPath(path) ||

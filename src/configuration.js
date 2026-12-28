@@ -303,7 +303,7 @@ export function loadConfiguration(options = {}, internal = {}) {
  * exact admitted bytes and unlinked regular identity. This is a cooperative
  * observation window, not protection against arbitrary same-user races.
  */
-export function recheckObservations(observations) {
+export function recheckObservations(observations, admitDirectory) {
   for (const observation of observations) {
     const code =
       observation.role === "configuration"
@@ -334,6 +334,7 @@ export function recheckObservations(observations) {
           allowHardLinks: observation.allowHardLinks,
           document: observation.document,
           expected: observation,
+          admitDirectory: observation.document ? admitDirectory : undefined,
         },
       );
     } catch (error) {

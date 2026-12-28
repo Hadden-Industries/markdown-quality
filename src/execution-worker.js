@@ -65,7 +65,9 @@ const result = logical
   : await analyzeOperation(admitted, null, trusted);
 process.stdout.write(
   JSON.stringify(
-    internal.cliScope ? { result, peers: trusted.peers } : result,
+    internal.cliScope
+      ? { result, peers: trusted.peers, rootPolicy: trusted.rootPolicy ?? null }
+      : result,
   ) + "\n",
 );
 process.exitCode = result.exitCode;

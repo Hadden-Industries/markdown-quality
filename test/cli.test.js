@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createHash } from "node:crypto";
+import { validateCliOutcome } from "../src/result-validation.js";
 import { fixtureGit } from "./fixture-git.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -569,4 +571,173 @@ test("CLI scope rejects stale full discovery but does not widen named repair", a
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_text_\n");
   scopeCommand(root, ["format", "--write", "a.md"], 0);
   assert.equal(readFileSync(join(root, "appeared.md"), "utf8"), "_peer_\n");
+});
+
+test("CLI scope validates canonical names independently of platform sorting", (t) => {
+  const root = consumer(t, { "docs/a.md": "_a_\n", "docs2.md": "_b_\n" });
+  for (const mode of ["--dry-run", "--write"])
+    scopeCommand(root, ["format", mode, "docs/a.md", "docs2.md"], 0);
+  assert.equal(readFileSync(join(root, "docs/a.md"), "utf8"), "*a*\n");
+  assert.equal(readFileSync(join(root, "docs2.md"), "utf8"), "*b*\n");
+});
+
+test("CLI scope rejects competing selected spellings before any replacement", (t) => {
+  const root = consumer(t, {
+    "0.md": "_first_\n",
+    "a.md": "_a_\n",
+    "A.md": "_b_\n",
+  });
+  fixtureGit(root, "init", "-q");
+  // On folding volumes, exercise the same competing operands against one
+  // physical entry. On case-sensitive volumes both entries are tracked.
+  fixtureGit(root, "add", "--", ".");
+  for (const mode of ["--dry-run", "--write"])
+    assert.match(
+      scopeCommand(root, ["format", mode, "0.md", "a.md", "A.md"], 2),
+      /Competing Git path spellings/u,
+    );
+  assert.equal(readFileSync(join(root, "0.md"), "utf8"), "_first_\n");
+});
+
+test("CLI scope preserves standard Git exclusions across preview and write", (t) => {
+  const root = consumer(t, { "a.md": "_a_\n" });
+  const xdg = consumer(t, { "git/ignore": "a.md\n" });
+  fixtureGit(root, "init", "-q");
+  for (const mode of ["--dry-run", "--write"])
+    assert.match(
+      scopeCommand(root, ["format", mode, "a.md"], 2, {
+        XDG_CONFIG_HOME: xdg,
+        HOME: xdg,
+      }),
+      /git-ignored/u,
+    );
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+});
+
+test("CLI scope preserves root NFC exemptions under an override", (t) => {
+  const root = consumer(
+    t,
+    { "a.md": "Cafe\u0301.\n", "override.json": "{}" },
+    { lint: { "quality/non-nfc-prose": "off" } },
+  );
+  for (const mode of ["--dry-run", "--write"])
+    assert.match(
+      scopeCommand(
+        root,
+        ["normalize", mode, "--config", "override.json", "a.md"],
+        1,
+      ),
+      /NFC_RULE_DISABLED/u,
+    );
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Cafe\u0301.\n");
+});
+
+test("CLI scope recognizes policy files through physical aliases", (t) => {
+  const root = consumer(t, { "Policy.md": "{}" });
+  for (const mode of ["--dry-run", "--write"])
+    scopeCommand(
+      root,
+      ["format", mode, "--config", "policy.md", "Policy.md"],
+      2,
+    );
+  assert.equal(readFileSync(join(root, "Policy.md"), "utf8"), "{}");
+});
+
+test("CLI scope stops forward links at nested checkouts", (t) => {
+  const root = consumer(
+    t,
+    {
+      "draft.md": "[Section](nested/a.md#section)\n",
+      "nested/a.md": "# Section\n",
+    },
+    { exclude: ["draft.md"] },
+  );
+  fixtureGit(root, "init", "-q", "nested");
+  assert.match(
+    scopeCommand(root, ["check", "draft.md"], 2),
+    /UNSAFE_SELECTION/u,
+  );
+});
+
+test("CLI scope checks fragments using both policies in workers", (t) => {
+  const root = consumer(
+    t,
+    {
+      "a.md": "[Terms](LICENSE#missing)\n",
+      LICENSE: "# Terms\n",
+      "override.json": "{}",
+    },
+    { include: ["**/*.md", "LICENSE"] },
+  );
+  fixtureGit(root, "init", "-q");
+  for (const files of [["a.md"], ["--all"]])
+    assert.match(
+      scopeCommand(root, ["check", "--config", "override.json", ...files], 1),
+      /unresolved-local-fragment/u,
+    );
+});
+
+test("CLI scope reports root policy bytes or verified absence alongside the override", (t) => {
+  const root = consumer(t, { "a.md": "Plain.\n", "override.json": "{}" });
+  fixtureGit(root, "init", "-q");
+  for (const absent of [false, true]) {
+    if (absent) unlinkSync(join(root, ".markdown-quality.json"));
+    const child = spawnSync(
+      process.execPath,
+      [cli, "inspect", "--all", "--json", "--config", "override.json"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        windowsHide: true,
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)),
+        ),
+      },
+    );
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    const frame = JSON.parse(child.stdout);
+    assert.equal(
+      frame.rootPolicy.configurationOrigin.kind,
+      absent ? "default-absent" : "file",
+    );
+    assert.equal(
+      frame.rootPolicy.configurationBytesSha256,
+      absent
+        ? null
+        : createHash("sha256")
+            .update(readFileSync(join(root, ".markdown-quality.json")))
+            .digest("hex"),
+    );
+    assert.equal(frame.result.configurationOrigin.path, "override.json");
+    assert.equal(
+      frame.result.configurationBytesSha256,
+      createHash("sha256").update("{}").digest("hex"),
+    );
+    const request = { mode: "inspect", config: "override.json" };
+    validateCliOutcome(frame, request);
+    frame.rootPolicy.configurationBytesSha256 = absent ? "0".repeat(64) : null;
+    assert.throws(() => validateCliOutcome(frame, request), /policy/iu);
+  }
+});
+
+test("CLI scope checks for a new checkout before opening a link dependency", async (t) => {
+  const root = consumer(t, {
+    "draft.md": "[Section](nested/a.md#section)\n",
+    "nested/a.md": "# Section\n",
+  });
+  const files = ["draft.md"];
+  const terminate = Worker.prototype.terminate;
+  t.mock.method(Worker.prototype, "terminate", function () {
+    writeFileSync(join(root, "nested/.git"), "gitdir: other\n");
+    // A read past the new boundary would now fail UTF-8 decoding.
+    writeFileSync(join(root, "nested/a.md"), Buffer.from([255]));
+    return terminate.call(this);
+  });
+  const result = await analyzeOperation({ root, mode: "check", files }, null, {
+    cliScope: bindCliScope(root, "check", files),
+    peers: [],
+  });
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.errors[0].code, "UNSAFE_SELECTION");
+  assert.deepEqual(result.selection.readDependencies, []);
 });

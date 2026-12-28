@@ -134,6 +134,7 @@ export function prepareNormalizeBatch(context, members, options) {
         );
       const { bytes, observation } = readDocument(root, path, budgets, {
         allowHardLinks: false,
+        admitDirectory: options.admitDirectory,
       });
       options.admitBytes(bytes.length);
       text = decode(bytes);

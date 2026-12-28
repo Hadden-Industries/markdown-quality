@@ -4,7 +4,7 @@ export { writeOutput } from "./cli-streams.js";
 
 export function renderSummary(
   result,
-  { diagnosticLevel = "info", quiet = false, peers = [] } = {},
+  { diagnosticLevel = "info", quiet = false, peers = [], rootPolicy } = {},
 ) {
   const lines = [],
     hidden = { info: 0, warning: 0 };
@@ -30,6 +30,19 @@ export function renderSummary(
     lines.push(
       `${result.operation} ${result.operationStatus}; quality ${result.qualityStatus}${result.qualityBasis ? ` (${result.qualityBasis})` : ""}; ${result.document ? "supplied logical input" : result.selection.mode + " physical selection"}; ${result.selection.files.length} documents; ${result.selection.omissions.length} omitted; ${result.selection.readDependencies.length} dependencies read; ${result.writtenPaths.length} written.`,
     );
+    if (rootPolicy)
+      for (const [role, policy] of [
+        ["Root", rootPolicy],
+        ["Override", result],
+      ])
+        lines.push(
+          role +
+            " policy: " +
+            terminalText(policy.configurationOrigin.path) +
+            " (" +
+            (policy.configurationBytesSha256 ?? "verified absent") +
+            ").",
+        );
     if (result.dryRun)
       for (const record of result.documentResults)
         if (record.candidate)

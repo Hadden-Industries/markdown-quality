@@ -337,6 +337,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
         if (internal.cliScope) {
           validateCliOutcome(frame, request, code);
           internal.peers.push(...frame.peers);
+          internal.rootPolicy = frame.rootPolicy;
           resolve(frame.result);
           return;
         }

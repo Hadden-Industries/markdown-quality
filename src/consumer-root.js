@@ -22,7 +22,7 @@ export { contained } from "./path-containment.js";
 export function safePath(
   root,
   input,
-  { missing = false, file = false, document = false } = {},
+  { missing = false, file = false, document = false, admitDirectory } = {},
 ) {
   if (
     typeof input !== "string" ||
@@ -69,6 +69,7 @@ export function safePath(
         "UNSAFE_SELECTION",
         "Documents cannot use operational filesystem state.",
       );
+    if (stat.isDirectory()) admitDirectory?.(current);
     if (i < parts.length - 1 && !stat.isDirectory())
       fail("UNSAFE_PATH", "A path parent is not a directory.");
     if (i === parts.length - 1 && file && !stat.isFile())
@@ -204,10 +205,10 @@ export function readBoundedFile(
   maxBytes,
   code,
   message,
-  { allowHardLinks = false, document = false, expected } = {},
+  { allowHardLinks = false, document = false, expected, admitDirectory } = {},
 ) {
   const rootIdentity = directoryIdentity(root);
-  const path = safePath(root, input, { file: true, document });
+  const path = safePath(root, input, { file: true, document, admitDirectory });
   const member = relative(root, path).split(sep).join("/");
   const parentIdentity =
     dirname(path) === root ? rootIdentity : directoryIdentity(dirname(path));

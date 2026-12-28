@@ -32,9 +32,9 @@ export function defaultReconciliationInventory(root, files, inventory) {
   }
 }
 
-function selectedPath(root, file) {
+function selectedPath(root, file, admitDirectory) {
   try {
-    return safePath(root, file, { file: true, document: true });
+    return safePath(root, file, { file: true, document: true, admitDirectory });
   } catch (error) {
     if (error.code === "ENOENT")
       fail("MISSING_DOCUMENT", "Selected document is missing: " + file);
@@ -297,7 +297,8 @@ export function selectDocuments(
   const accounting = (tracked ?? []).map((path) => decide(path));
   for (const item of accounting) {
     if (item.decision === "operational-boundary") continue;
-    if (item.decision === "selected") selectedPath(root, item.path);
+    if (item.decision === "selected")
+      selectedPath(root, item.path, admitDirectory);
     addCandidate(join(root, item.path));
   }
   const selected = [],
@@ -309,7 +310,7 @@ export function selectDocuments(
       const { decision: reason, ...details } = decision;
       omissions.push({ ...details, reason });
     } else {
-      selectedPath(root, rel);
+      selectedPath(root, rel, admitDirectory);
       selected.push(rel);
     }
   }
@@ -335,7 +336,7 @@ export function readDocument(
   root,
   file,
   budgets = defaultAnalyzerLimits,
-  { allowHardLinks = true } = {},
+  { allowHardLinks = true, admitDirectory } = {},
 ) {
   try {
     const admitted = readBoundedFile(
@@ -344,7 +345,7 @@ export function readDocument(
       budgets.maxDocumentBytes,
       "DOCUMENT_LIMIT",
       "Document exceeds the size limit.",
-      { allowHardLinks, document: true },
+      { allowHardLinks, document: true, admitDirectory },
     );
     return {
       ...admitted,
