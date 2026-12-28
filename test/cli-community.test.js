@@ -56,6 +56,8 @@ test("lightweight discovery and imports need no operation, policy, native tool o
   for (const name of [
     "cli.js",
     "cli-admission.js",
+    "cli-controls.js",
+    "analyzer-limits.js",
     "canonical-path.js",
     "cli-streams.js",
     "cli-output-worker.js",
@@ -1177,5 +1179,29 @@ test("both bins preserve operational exit when their error sink is closed", asyn
       child.on("close", (code) => resolve(code));
     });
     assert.equal(result, 2, bin);
+  }
+});
+
+test("raw source and transform guards reject oversized UTF-8 before EOF", async (t) => {
+  const root = consumer(t);
+  for (const [args, code] of [
+    [
+      ["check", "--stdin", "--no-capacity-limits", "--max-source-bytes", "4"],
+      "DOCUMENT_LIMIT",
+    ],
+    [
+      ["format", "--stdin", "--transform-controls", '{"maximumSourceBytes":4}'],
+      "TRANSFORM_LIMIT",
+    ],
+  ]) {
+    const result = await streamCli(root, args, {
+      discovery: true,
+      input(child) {
+        child.stdin.write("ééa");
+      },
+    });
+    assert.equal(result.code, 2, result.stderr);
+    assert.equal(result.stdoutBytes, 0);
+    assert.match(result.stderr, new RegExp(code));
   }
 });

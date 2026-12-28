@@ -72,8 +72,15 @@ export function prepareNormalizeBatch(context, members, options) {
   const syntax = config.syntax;
   const refusals = [];
   const plans = new Map();
+  let changes = 0;
   for (const member of members) {
-    const plan = prepareNormalization(member.text, syntax);
+    const plan = prepareNormalization(
+      member.text,
+      syntax,
+      options.admitTransform
+        ? () => options.admitTransform("maximumNormalizationChanges", ++changes)
+        : undefined,
+    );
     for (const refusal of plan.refusals)
       refusals.push({ ...refusal, path: member.path });
     plans.set(member.path, { ...member, ...plan, fragmentEdits: [] });

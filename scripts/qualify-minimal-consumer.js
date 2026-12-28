@@ -537,8 +537,9 @@ export function qualifyMinimalConsumer({
       "inspect",
       "--root",
       rootArgument,
-      "--resource-limit-mode",
-      "unlimited",
+      ...(backend === "first-party"
+        ? ["--no-capacity-limits", "--no-runtime-controls"]
+        : ["--resource-limit-mode", "unlimited"]),
       "--json",
       ...standalone("a.md"),
     ],

@@ -5,7 +5,6 @@ import {
   isEntrypoint,
   packageVersion,
   usage,
-  cliResourceInvocation,
   cliFailureControls,
 } from "./cli-admission.js";
 import { writeFailure } from "./cli-streams.js";
@@ -13,9 +12,11 @@ import { writeFailure } from "./cli-streams.js";
 export async function main(args = process.argv.slice(2)) {
   let failureDelivery = cliFailureControls();
   try {
-    const invocation = cliResourceInvocation(args, true);
-    failureDelivery = cliFailureControls(invocation);
-    const admitted = admitCli(args, true);
+    const admitted = admitCli(args, true, {
+      onControls(invocation) {
+        failureDelivery = cliFailureControls(invocation);
+      },
+    });
     if (admitted.discovery !== undefined || admitted.version) {
       const { writeOutput } = await import("./cli-streams.js");
       await writeOutput(
@@ -24,7 +25,7 @@ export async function main(args = process.argv.slice(2)) {
       );
       return;
     }
-    const { values } = admitted;
+    const { values, invocation } = admitted;
     const { qualifyGitMarkdown } = await import("./qualification.js");
     if (!/^[a-f0-9]{40}$/u.test(values["workflow-commit-id"] ?? ""))
       throw new Error(
@@ -55,6 +56,7 @@ export async function main(args = process.argv.slice(2)) {
         },
       },
       {
+        analyzerLimits: invocation.analyzerLimits,
         profileObserved(profile) {
           failureDelivery = {
             cleanupTimeoutMs: profile.cleanupTimeoutMs,

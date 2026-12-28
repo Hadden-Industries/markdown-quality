@@ -142,7 +142,13 @@ export function residualAllowed(mode, diagnostic) {
  * tracked and ordinarily excluded files and every `.md` file whatever the include
  * scope: a read scope, never a write selection.
  */
-function reverseInventory(context, options, admitDirectory, members) {
+function reverseInventory(
+  context,
+  options,
+  admitDirectory,
+  members,
+  gitLimits,
+) {
   const search = {
     ...context,
     config: {
@@ -155,6 +161,7 @@ function reverseInventory(context, options, admitDirectory, members) {
     const trackedStages = [];
     const inventory = selectDocuments(search, undefined, {
       trackedStages,
+      gitLimits,
       stagedPath,
       admitDirectory,
       reconciliationInventory: options.reconciliationInventory,
@@ -223,6 +230,7 @@ export async function analyzeOperation(
   const cancellation = () =>
     new OperationError("CANCELLED", "Markdown operation was cancelled.");
   function assertActive() {
+    internal.checkpoint?.();
     if (signal?.aborted) throw cancellation();
   }
   let analyzer,
@@ -348,6 +356,23 @@ export async function analyzeOperation(
     peers = new Set(internal.peers?.map((item) => item.path));
     const memberMode = (file) => (peers.has(file) ? "check" : mode);
     setRecords(result.selection.files);
+    // Existing raised and null Markdown limits carry through to transforms.
+    // These are additional bounds. Never let them enlarge analyzer authority.
+    const transform = internal.transformControls && {
+      maximumSourceBytes: budgets.maxDocumentBytes,
+      maximumOutputBytes: budgets.maxDocumentBytes,
+      maximumWritePaths: budgets.maxPathsPerSelectionStage,
+      ...internal.transformControls,
+    };
+    function admitTransform(field, count) {
+      if (transform && exceeds(count, transform[field]))
+        fail("TRANSFORM_LIMIT", "Transform exceeds " + field + ".");
+    }
+    if (!document)
+      admitTransform(
+        "maximumWritePaths",
+        result.selection.files.length - peers.size,
+      );
     // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
       if (result.selection.files.length) {
@@ -507,6 +532,8 @@ export async function analyzeOperation(
         records.get(file).analysisStatus = "completed";
         if (peers.has(file)) continue;
         if (mode === "format")
+          admitTransform("maximumOutputBytes", outputBytes);
+        if (mode === "format")
           candidates.push({ file, item, output: formatted.output });
         // Normalization writes its own source-edited candidate, never a printer pass.
         if (mode === "normalize")
@@ -589,10 +616,14 @@ export async function analyzeOperation(
       await flushPrepared();
     }
     const readMember = (file) => {
+      assertActive();
       const item = document
         ? { bytes: document.content }
         : readDocument(context.root, file, budgets, {
             allowHardLinks,
+            maximumSourceBytes: peers.has(file)
+              ? null
+              : transform?.maximumSourceBytes,
             admitDirectory,
           });
       if (
@@ -617,6 +648,7 @@ export async function analyzeOperation(
           .map(([path, { text }]) => ({ path, text })),
         {
           updateLinks: options.updateLinks === true,
+          admitTransform,
           // Only a proven anchor change authorizes widening the read scope.
           listReverseInventory() {
             reverse = reverseInventory(
@@ -624,6 +656,7 @@ export async function analyzeOperation(
               options,
               admitDirectory,
               members,
+              authority?.selectionOptions.gitLimits,
             );
             return reverse.files;
           },
@@ -633,7 +666,10 @@ export async function analyzeOperation(
               : graph.indexDependency(path),
         },
       );
-      for (const [path, plan] of batch.plans) normalized.set(path, plan.output);
+      for (const [path, plan] of batch.plans) {
+        admitTransform("maximumOutputBytes", Buffer.byteLength(plan.output));
+        normalized.set(path, plan.output);
+      }
     }
     for (const file of result.selection.files) {
       let item, original;
@@ -772,6 +808,7 @@ export async function analyzeOperation(
           candidate.output,
           {
             signal,
+            checkpoint: internal.checkpoint,
             validateCommit: (stagedPath) => {
               recheckAuthority?.({ target: candidate.file, stagedPath });
               reverse?.recheck(stagedPath);
@@ -801,6 +838,7 @@ export async function analyzeOperation(
       }
       result.qualityBasis = "applied";
     }
+    assertActive();
     result.operationStatus = "completed";
     result.exitCode = 0;
   } catch (error) {

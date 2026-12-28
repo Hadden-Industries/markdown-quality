@@ -75,7 +75,7 @@ export async function replaceDocument(
   root,
   item,
   output,
-  { signal, validateCommit, onPublished } = {},
+  { signal, checkpoint, validateCommit, onPublished } = {},
 ) {
   assertActive(signal);
   assertReplacementPreimage(root, item);
@@ -118,6 +118,7 @@ export async function replaceDocument(
     unchanged(root, item);
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     assertActive(signal);
+    checkpoint?.();
     renameSync(temp, item.path);
     created = false;
     onPublished?.();

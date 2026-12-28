@@ -422,7 +422,7 @@ test("bootstrap ceilings apply before reading a profile and cannot be self-autho
   assert.notEqual(admitted.status, 2, JSON.stringify(admitted.report.errors));
   const removed = run(root, "check", "--no-limits");
   assert.equal(removed.status, 2);
-  assert.match(removed.report.errors[0].message, /--no-analyzer-limits/u);
+  assert.match(removed.report.errors[0].message, /--no-capacity-limits/u);
 });
 
 test("closed SDK admission rejects removed and unknown option spellings", async (t) => {

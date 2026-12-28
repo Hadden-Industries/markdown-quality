@@ -22,7 +22,7 @@ export async function main(args = process.argv.slice(2)) {
   let outputCeiling = failureDelivery.maxOutputBytes;
   let json = false;
   let failureCommand = null;
-  const cancel = () => cancellation?.abort();
+  let cancel;
   try {
     const admitted = admitCli(args, false, {
       onTokens(tokens, command) {
@@ -67,7 +67,7 @@ export async function main(args = process.argv.slice(2)) {
       profiles,
       { resolveConsumerRoot },
       { resolveResourcePolicy },
-      { decode, digest },
+      { decode, digest, OperationError },
       { validateRawResult, validateCliOutcome },
       { assertCliRoot, bindCliScope, cliOutcome, cliAuthority },
       { writeOutput, renderSummary },
@@ -82,10 +82,6 @@ export async function main(args = process.argv.slice(2)) {
       import("./cli-scope.js"),
       import("./cli-output.js"),
     ]);
-    const mode = invocation.resourceLimitMode;
-    invocation.analyzerLimits = values["no-analyzer-limits"]
-      ? false
-      : undefined;
     const root = raw
       ? undefined
       : resolveConsumerRoot(values.root ?? process.cwd());
@@ -95,27 +91,60 @@ export async function main(args = process.argv.slice(2)) {
       profile: raw ? {} : values["execution-profile"],
       invocation,
     });
-    const limits = resolveResourcePolicy([
+    const resources = resolveResourcePolicy([
       profiles.profileLayer(profileSnapshot.value),
       invocation,
-    ]).executionLimits;
+    ]);
+    const limits = resources.executionLimits;
+    let inputLimits = resources.analyzerLimits;
     outputCeiling = limits.maxOutputBytes;
     failureDelivery = {
       cleanupTimeoutMs: limits.cleanupTimeoutMs,
       maxOutputBytes: limits.maxOutputBytes,
     };
-    if (command === "inspect-profile") {
-      await writeOutput(
-        process.stdout,
-        JSON.stringify(
-          profiles.readExecutionProfile({
-            root,
-            profile: values["execution-profile"],
-            invocation,
-          }),
-        ) + "\n",
-        { maxOutputBytes: limits.maxOutputBytes },
+    cancellation = new AbortController();
+    cancel = () =>
+      cancellation.abort(
+        new OperationError("CANCELLED", "Operation cancelled."),
       );
+    process.once("SIGINT", cancel);
+    process.once("SIGTERM", cancel);
+    // Stdin cancellation has an established stream error code. Physical
+    // invocations retain the execution timeout code used by the runner.
+    const timeout = () =>
+      cancellation.abort(
+        new OperationError(
+          stdin ? "CANCELLED" : "EXECUTION_TIMEOUT",
+          "Operation exceeded its deadline.",
+        ),
+      );
+    // Keep elapsed time separate from the policy sent to the worker. Synchronous
+    // stages must check the same clock before effects even if timers cannot run.
+    const end =
+      limits.executionTimeoutMs === null
+        ? Infinity
+        : started + limits.executionTimeoutMs;
+    function checkpoint() {
+      if (performance.now() >= end) timeout();
+      cancellation.signal.throwIfAborted();
+    }
+    function expire() {
+      const remaining = end - performance.now();
+      if (remaining <= 0) timeout();
+      else timer = setTimeout(expire, Math.min(remaining, 2147483647));
+    }
+    checkpoint();
+    if (Number.isFinite(end)) expire();
+    if (command === "inspect-profile") {
+      const report =
+        JSON.stringify(
+          profiles.resolveLoadedProfile(root, profileSnapshot, invocation),
+        ) + "\n";
+      checkpoint();
+      await writeOutput(process.stdout, report, {
+        signal: cancellation.signal,
+        maxOutputBytes: limits.maxOutputBytes,
+      });
       return;
     }
     if (
@@ -127,18 +156,6 @@ export async function main(args = process.argv.slice(2)) {
         "RUNTIME_MISMATCH",
         "Installed Node differs from the execution profile.",
       );
-    cancellation = new AbortController();
-    process.once("SIGINT", cancel);
-    process.once("SIGTERM", cancel);
-    if (stdin && limits.executionTimeoutMs !== null) {
-      const end = started + limits.executionTimeoutMs;
-      const expire = () => {
-        const remaining = end - performance.now();
-        if (remaining <= 0) cancel();
-        else timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
-      };
-      expire();
-    }
     const request = {
       mode: command,
       ...(raw ? {} : { root }),
@@ -147,9 +164,7 @@ export async function main(args = process.argv.slice(2)) {
       ...(values.concurrency === undefined
         ? {}
         : { concurrency: Number(values.concurrency) }),
-      ...(invocation.analyzerLimits === undefined
-        ? {}
-        : { analyzerLimits: false }),
+      analyzerLimits: invocation.analyzerLimits,
     };
     const cliScope = !raw
       ? bindCliScope(root, command, stdin ? [inputPath] : files, {
@@ -159,6 +174,20 @@ export async function main(args = process.argv.slice(2)) {
       : undefined;
     const trusted = {
       profileSnapshot,
+      checkpoint,
+      // Synchronous host Git cannot service the timer while blocked.
+      gitTimeoutMs() {
+        checkpoint();
+        if (end === Infinity) return limits.gitTimeoutMs;
+        return Math.max(
+          1,
+          Math.min(
+            limits.gitTimeoutMs ?? Infinity,
+            Math.ceil(end - performance.now()),
+          ),
+        );
+      },
+      transformControls: admitted.transformControls,
       raw,
       signal: cancellation.signal,
       ...(cliScope ? { cliScope, peers: [] } : {}),
@@ -172,6 +201,7 @@ export async function main(args = process.argv.slice(2)) {
         // The worker repeats admission against these observations after EOF.
         const options = { ...request, ...invocation };
         const context = loadConfiguration(options, trusted);
+        inputLimits = context.resources.analyzerLimits;
         recheckInput = cliAuthority(context, options, trusted).admit({
           files: [inputPath],
         });
@@ -186,6 +216,7 @@ export async function main(args = process.argv.slice(2)) {
         );
     }
 
+    checkpoint();
     if (stdin) {
       if (process.stdin.isTTY)
         throw new CliError(
@@ -195,18 +226,30 @@ export async function main(args = process.argv.slice(2)) {
       const chunks = [];
       let bytes = 0;
       const abortInput = () =>
-        process.stdin.destroy(
-          Object.assign(
-            new Error("Input was cancelled or exceeded its deadline."),
-            { code: "CANCELLED" },
-          ),
-        );
+        process.stdin.destroy(cancellation.signal.reason);
       cancellation.signal.addEventListener("abort", abortInput, { once: true });
       try {
         if (cancellation.signal.aborted)
           throw new CliError("CANCELLED", "Input was cancelled.");
         for await (const chunk of process.stdin) {
           bytes += chunk.length;
+          checkpoint();
+          const sourceLimit = admitted.transformControls?.maximumSourceBytes;
+          if (sourceLimit != null && bytes > sourceLimit)
+            throw new CliError(
+              "TRANSFORM_LIMIT",
+              "Input exceeds maximumSourceBytes.",
+            );
+          if (
+            [
+              inputLimits.maxDocumentBytes,
+              inputLimits.maxTotalDocumentBytes,
+            ].some((limit) => limit !== null && bytes > limit)
+          )
+            throw new CliError(
+              "DOCUMENT_LIMIT",
+              "Input exceeds the selected source byte limit.",
+            );
           if (limits.maxRequestBytes !== null && bytes > limits.maxRequestBytes)
             throw new CliError(
               "REQUEST_LIMIT",
@@ -230,11 +273,11 @@ export async function main(args = process.argv.slice(2)) {
       !stdin &&
       ["format", "normalize"].includes(command) &&
       values.write === true;
+    checkpoint();
     result = physicalWrite
       ? await analyzeOperation(
           {
             ...request,
-            ...(mode === undefined ? {} : { resourceLimitMode: mode }),
             executionLimits: invocation.executionLimits,
           },
           null,
@@ -244,22 +287,11 @@ export async function main(args = process.argv.slice(2)) {
           request,
           {
             ...invocation.executionLimits,
-            ...(mode === undefined ? {} : { resourceLimitMode: mode }),
             ...(values["reject-hard-linked-document-reads"]
               ? { allowHardLinkedDocumentReads: false }
               : values["allow-hard-linked-document-reads"]
                 ? { allowHardLinkedDocumentReads: true }
                 : {}),
-            ...(stdin && limits.executionTimeoutMs !== null
-              ? {
-                  executionTimeoutMs: Math.max(
-                    1,
-                    Math.floor(
-                      limits.executionTimeoutMs - (performance.now() - started),
-                    ),
-                  ),
-                }
-              : {}),
             signal: cancellation.signal,
           },
           trusted,
@@ -274,11 +306,10 @@ export async function main(args = process.argv.slice(2)) {
         cliScope.preflight,
       );
     else validateRawResult(result);
+    if (!physicalWrite || result.exitCode !== 2) checkpoint();
     const delivery = {
       signal: cancellation.signal,
-      maxOutputBytes:
-        result.resourcePolicy?.executionLimits.maxOutputBytes ??
-        limits.maxOutputBytes,
+      maxOutputBytes: limits.maxOutputBytes,
     };
     async function deliver(stream, content) {
       if (physicalWrite && cancellation.signal.aborted) {
@@ -289,7 +320,10 @@ export async function main(args = process.argv.slice(2)) {
           stream,
         );
         if (error) throw error;
-      } else await writeOutput(stream, content, delivery);
+      } else {
+        checkpoint();
+        await writeOutput(stream, content, delivery);
+      }
     }
     if (streamTransform && result.exitCode === 0) {
       const bytes = Buffer.from(result.document.contentBase64, "base64");
@@ -312,9 +346,9 @@ export async function main(args = process.argv.slice(2)) {
         diagnosticLevel: values["diagnostic-display-level"],
         quiet: values.quiet,
       });
-      await writeOutput(process.stderr, explanation, delivery);
+      await deliver(process.stderr, explanation);
       outputStarted = true;
-      await writeOutput(process.stdout, bytes, delivery);
+      await deliver(process.stdout, bytes);
     } else if (json) {
       outputStarted = true;
       await deliver(
@@ -346,6 +380,8 @@ export async function main(args = process.argv.slice(2)) {
       );
     process.exitCode = result.exitCode;
   } catch (error) {
+    if (error.code === "CANCELLED" && cancellation?.signal.aborted)
+      error = cancellation.signal.reason;
     const code = String(error.code ?? "CLI_INPUT").startsWith("ERR_PARSE_ARGS")
       ? "CLI_INPUT"
       : (error.code ?? "CLI_INPUT");
@@ -392,8 +428,10 @@ export async function main(args = process.argv.slice(2)) {
     process.exitCode = 2;
   } finally {
     clearTimeout(timer);
-    process.removeListener("SIGINT", cancel);
-    process.removeListener("SIGTERM", cancel);
+    if (cancel) {
+      process.removeListener("SIGINT", cancel);
+      process.removeListener("SIGTERM", cancel);
+    }
   }
 }
 if (isEntrypoint(import.meta.url)) await main();

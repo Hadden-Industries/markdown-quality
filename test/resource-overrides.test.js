@@ -7,11 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
 import { qualifyGitMarkdown, stageCandidateData } from "../src/quality.js";
-import {
-  cliResourceInvocation,
-  cliFailureControls,
-  admitCli,
-} from "../src/cli-admission.js";
+import { cliFailureControls, admitCli } from "../src/cli-admission.js";
 import {
   resolveResourcePolicy,
   resourceInvocation,
@@ -72,13 +68,13 @@ function qualificationFixture(t) {
 test("independent CLI resource controls agree with the owning resolver and reject malformed controls", () => {
   for (const args of [
     [],
-    ["--resource-limit-mode", "unlimited"],
+    ["--no-capacity-limits", "--no-runtime-controls"],
     [
       "--max-profile-bytes",
       "null",
       "--cleanup-timeout-ms",
       "null",
-      "--max-output-bytes",
+      "--max-tool-output-bytes",
       "null",
     ],
     [
@@ -86,11 +82,11 @@ test("independent CLI resource controls agree with the owning resolver and rejec
       "131072",
       "--cleanup-timeout-ms",
       "9000",
-      "--max-output-bytes",
+      "--max-tool-output-bytes",
       "99",
     ],
   ]) {
-    const invocation = cliResourceInvocation(["check", ...args]),
+    const invocation = admitCli(["check", ...args]).invocation,
       expected = resolveResourcePolicy([invocation]).executionLimits;
     assert.deepEqual(cliFailureControls(invocation), {
       cleanupTimeoutMs: expected.cleanupTimeoutMs,
@@ -100,20 +96,15 @@ test("independent CLI resource controls agree with the owning resolver and rejec
   }
   for (const args of [
     ["--cleanup-timeout-ms", "0"],
-    ["--max-output-bytes", "-1"],
+    ["--max-tool-output-bytes", "-1"],
     ["--max-profile-bytes", "garbage"],
-    ["--resource-limit-mode", "unlimited", "--max-output-bytes", "100"],
-    ["--max-output-bytes", "1", "--max-output-bytes", "2"],
+    ["--capacity-limits", "--no-capacity-limits"],
+    ["--max-tool-output-bytes", "1", "--max-tool-output-bytes", "2"],
   ])
-    assert.throws(() => cliResourceInvocation(["check", ...args]));
+    assert.throws(() => admitCli(["check", ...args]).invocation);
   assert.equal(
     cliFailureControls(
-      cliResourceInvocation([
-        "check",
-        "--",
-        "--resource-limit-mode",
-        "unlimited",
-      ]),
+      admitCli(["check", "--", "--no-capacity-limits"]).invocation,
     ).maxOutputBytes,
     8388608,
   );
@@ -241,11 +232,11 @@ test("early malformed-profile reporting honors output overrides before profile a
   assert.equal(bounded.status, 2);
   assert.equal(bounded.stderr, "");
   for (const controls of [
-    ["--max-output-bytes", "null"],
-    ["--resource-limit-mode", "unlimited"],
+    ["--max-tool-output-bytes", "null"],
+    ["--no-capacity-limits", "--no-runtime-controls"],
   ]) {
     const result = run(cli, [
-      ...(controls[0] === "--resource-limit-mode" ? args.slice(0, -2) : args),
+      ...(controls[0] === "--no-capacity-limits" ? args.slice(0, -2) : args),
       ...controls,
     ]);
     assert.equal(result.status, 2);
@@ -259,7 +250,7 @@ test("both bins honor early finite and disabled cleanup budgets on a genuine blo
   for (const bin of [cli, qualifier])
     for (const budget of ["40", "null"]) {
       const result = await new Promise((resolve, reject) => {
-        const source = `const {main}=await import(${JSON.stringify(new URL("file:///" + bin.replaceAll("\\", "/")).href)});await main(${bin === cli ? "['check'," : "["}'--'+'x'.repeat(1048576),'--cleanup-timeout-ms',${JSON.stringify(budget)},'--max-output-bytes','null']);`;
+        const source = `const {main}=await import(${JSON.stringify(new URL("file:///" + bin.replaceAll("\\", "/")).href)});await main(${bin === cli ? "['check'," : "["}'--'+'x'.repeat(1048576),'--cleanup-timeout-ms',${JSON.stringify(budget)},'--max-tool-output-bytes','null']);`;
         const child = spawn(
           process.execPath,
           ["--input-type=module", "-e", source],
@@ -311,4 +302,316 @@ test("both bins honor early finite and disabled cleanup budgets on a genuine blo
           "Disabled timeout must reach actual output",
         );
     }
+});
+
+function invoke(args, environment = {}, input = "") {
+  return spawnSync(process.execPath, [cli, ...args], {
+    env: { ...process.env, ...environment },
+    input,
+    maxBuffer: 8 * 1024 * 1024,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: fixtureCommandTimeoutMs,
+  });
+}
+test("CLI grouped resources preserve individual provenance and the whole deadline through transport", () => {
+  const child = invoke(
+    [
+      "check",
+      "--stdin",
+      "--json",
+      "--capacity-limits",
+      "--max-source-bytes",
+      "8",
+      "--max-check-time-ms",
+      "30000",
+    ],
+    {
+      MARKDOWN_QUALITY_CAPACITY_LIMITS: "false",
+      MARKDOWN_QUALITY_RUNTIME_CONTROLS: "false",
+      MARKDOWN_QUALITY_TRANSFORM_CONTROLS: "invalid",
+    },
+    "Text.\n",
+  );
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const { resourcePolicy, configuration } = JSON.parse(child.stdout).result;
+  assert.equal(configuration.analyzerLimits.maxDocumentBytes, 8);
+  assert.equal(configuration.analyzerLimits.maxTotalDocumentBytes, 33554432);
+  assert.equal(resourcePolicy.executionLimits.executionTimeoutMs, 30000);
+  assert.equal(resourcePolicy.executionLimits.gitTimeoutMs, null);
+  assert.equal(
+    resourcePolicy.origins["analyzerLimits.maxDocumentBytes"],
+    "invocation",
+  );
+  assert.equal(resourcePolicy.origins.gitTimeoutMs, "invocation");
+});
+test("CLI grouped resources refuse malformed scalars and retain independent failure ceilings", () => {
+  for (const bad of [
+    "0",
+    "01",
+    "1e2",
+    "+1",
+    "0x2",
+    "9007199254740992",
+    "1.0",
+    "-1",
+    " ",
+  ])
+    assert.throws(
+      () => admitCli(["check", "--max-source-bytes", bad]),
+      /positive safe integer/,
+    );
+  for (const args of [
+    ["--max-source-bytes", "0", "--max-tool-output-bytes", "1"],
+    ["--max-tool-output-bytes", "1", "--max-source-bytes", "0"],
+  ]) {
+    const child = invoke(["check", ...args]);
+    assert.equal(child.status, 2);
+    assert.equal(child.stdout + child.stderr, "");
+  }
+  const child = invoke(["check", "--no-capacity-limits"], {
+    MARKDOWN_QUALITY_CAPACITY_LIMITS: '{"maxSourceBytes":0}',
+  });
+  assert.equal(child.status, 2);
+  assert.match(child.stderr, /maxSourceBytes/);
+});
+test("CLI grouped resources apply transform budgets before emitting or replacing any candidate", (t) => {
+  const text = "e\u0301 e\u0301.\n";
+  for (const field of [
+    "maximumSourceBytes",
+    "maximumOutputBytes",
+    "maximumNormalizationChanges",
+  ]) {
+    const child = invoke(
+      [
+        "normalize",
+        "--stdin",
+        "--transform-controls",
+        JSON.stringify({ [field]: 1 }),
+      ],
+      {},
+      text,
+    );
+    assert.equal(child.status, 2, child.stdout);
+    assert.equal(child.stdout, "");
+    assert.match(child.stderr, new RegExp(field));
+  }
+  const root = consumer(t, { "a.md": text, "b.md": text });
+  const child = invoke(
+    ["normalize", "--root", root, "--write", "a.md", "b.md"],
+    { MARKDOWN_QUALITY_TRANSFORM_CONTROLS: '{"maximumWritePaths":1}' },
+  );
+  assert.equal(child.status, 2);
+  assert.match(child.stderr, /maximumWritePaths/);
+  for (const path of ["a.md", "b.md"])
+    assert.equal(readFileSync(join(root, path), "utf8"), text);
+  const accepted = invoke(
+    [
+      "normalize",
+      "--stdin",
+      "--transform-controls",
+      '{"maximumNormalizationChanges":2}',
+    ],
+    { MARKDOWN_QUALITY_TRANSFORM_CONTROLS: "invalid" },
+    text,
+  );
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(accepted.stdout, text.normalize("NFC"));
+});
+test("CLI grouped resources expire during bootstrap and preserve failure reporting", (t) => {
+  const child = invoke([
+    "inspect-profile",
+    "--root",
+    consumer(t),
+    "--max-check-time-ms",
+    "1",
+  ]);
+  assert.equal(child.status, 2);
+  assert.match(child.stderr, /CANCELLED|TIMEOUT/);
+});
+
+test("CLI failure delivery preserves valid ambient limits and respects consumed token boundaries", () => {
+  for (const bin of [cli, qualifier]) {
+    const prefix = bin === cli ? ["check"] : [];
+    const consumed = run(bin, [
+      ...prefix,
+      "--max-profile-bytes",
+      "--max-tool-output-bytes",
+      "1",
+    ]);
+    assert.equal(consumed.status, 2);
+    assert.match(consumed.stderr, /max-profile-bytes/);
+    for (const args of [
+      ["--no-capacity-limits", "--no-capacity-limits"],
+      ["--no-capacity-limits", "--capacity-limits"],
+      ["--no-capacity-limits=true"],
+    ]) {
+      const child = spawnSync(process.execPath, [bin, ...prefix, ...args], {
+        env: {
+          ...process.env,
+          MARKDOWN_QUALITY_CAPACITY_LIMITS: '{"maxToolOutputBytes":1}',
+        },
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: fixtureCommandTimeoutMs,
+      });
+      assert.equal(child.status, 2);
+      assert.equal(child.stderr + child.stdout, "");
+    }
+  }
+});
+test("Structured CLI inputs respect request admission before JSON decoding", () => {
+  for (const args of [
+    ["check", "--stdin", "--raw", "--contract", "invalid"],
+    ["format", "--stdin", "--transform-controls", "invalid"],
+  ]) {
+    const child = invoke([...args, "--max-request-bytes", "1"]);
+    assert.equal(child.status, 2);
+    assert.match(child.stderr, /maxRequestBytes/);
+  }
+});
+test("CLI stdin honors raised document envelopes and singular transform overrides", () => {
+  const text = "~~~text\n" + "x".repeat(2097152) + "\n~~~\n";
+  const accepted = invoke(
+    ["format", "--quiet", "--stdin", "--max-source-bytes", "8388608"],
+    {},
+    text,
+  );
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(
+    accepted.stdout,
+    "\x60\x60\x60text\n" + "x".repeat(2097152) + "\n\x60\x60\x60\n",
+  );
+});
+test("CLI grouped resources reject retired spellings and foreign fields", () => {
+  for (const args of [
+    ["--max-output-bytes", "1"],
+    ["--no-analyzer-limits"],
+    ["--resource-limit-mode", "unlimited"],
+    ["--transform-controls", "{}"],
+    ["--max-records", "1"],
+  ])
+    assert.throws(() => admitCli(["check", ...args]));
+  for (const payload of [
+    "false",
+    "null",
+    "[]",
+    '{"maximumWritePaths":0}',
+    '{"maxSourceBytes":1}',
+  ])
+    assert.throws(() =>
+      admitCli(["format", "--stdin", "--transform-controls", payload]),
+    );
+});
+test("CLI grouped resources enforce each scalar at the existing resolver and report its origin", () => {
+  const mapping = {
+    maxDocumentBytes: "max-source-bytes",
+    maxTotalDocumentBytes: "max-total-source-bytes",
+    maxPathsPerSelectionStage: "max-paths-per-selection-stage",
+    maxEnumeratedEntries: "max-enumerated-entries",
+    maxConfigurationBytes: "max-policy-bytes",
+    sentenceFormatterTimeoutMs: "sentence-formatter-timeout-ms",
+    maxSentenceFormatterOutputBytes: "max-sentence-formatter-output-bytes",
+    maxTotalDiagnostics: "max-diagnostics",
+    maxDocumentDiagnostics: "max-document-diagnostics",
+    maxDiagnosticJsonBytes: "max-diagnostic-json-bytes",
+    maxInventoryBytes: "max-inventory-bytes",
+    documentAnalysisTimeoutMs: "document-analysis-timeout-ms",
+    maxWorkerOldGenerationMiB: "max-worker-old-generation-mib",
+    workerStackMiB: "worker-stack-mib",
+    privateDirectoryAccessTimeoutMs: "private-directory-access-timeout-ms",
+    maxPrivateDirectoryCommandOutputBytes:
+      "max-private-directory-command-output-bytes",
+    maxPatternsPerList: "max-patterns-per-list",
+    maxPatternCodePoints: "max-pattern-code-points",
+    maxRuleOverrideCount: "max-rule-override-count",
+    maxReadDependencyDocuments: "max-read-dependency-documents",
+    maxLinkDiagnosticCodePoints: "max-link-diagnostic-code-points",
+    maxPathDiagnosticCodePoints: "max-path-diagnostic-code-points",
+    executionTimeoutMs: "max-check-time-ms",
+    maxOutputBytes: "max-tool-output-bytes",
+    maxRequestBytes: "max-request-bytes",
+    maxNodeOldGenerationMiB: "max-node-old-generation-mib",
+    maxProfileBytes: "max-profile-bytes",
+    maxRuntimeDeclarationBytes: "max-runtime-declaration-bytes",
+    gitTimeoutMs: "max-git-time-ms",
+    maxGitInventoryOutputBytes: "max-git-output-bytes",
+    maxMemoParseBytes: "max-memo-parse-bytes",
+    maxMemoLayoutBytes: "max-memo-layout-bytes",
+    maxMemoEntriesPerStage: "max-memo-entries-per-stage",
+    cleanupTimeoutMs: "cleanup-timeout-ms",
+  };
+  for (const qualification of [false, true]) {
+    if (qualification)
+      Object.assign(mapping, {
+        maxQualificationSamples: "max-qualification-samples",
+        maxRuntimeProbeOutputBytes: "max-runtime-probe-output-bytes",
+        runtimeProbeTimeoutMs: "runtime-probe-timeout-ms",
+      });
+    for (const [key, flag] of Object.entries(mapping)) {
+      const { invocation } = admitCli(
+        [
+          ...(qualification ? [] : ["check"]),
+          "--no-capacity-limits",
+          "--no-runtime-controls",
+          "--" + flag,
+          "29",
+        ],
+        qualification,
+      );
+      const policy = resolveResourcePolicy([invocation]);
+      const analyzer = Object.hasOwn(policy.analyzerLimits, key);
+      assert.equal(
+        (analyzer ? policy.analyzerLimits : policy.executionLimits)[key],
+        29,
+        flag,
+      );
+      assert.equal(
+        policy.origins[(analyzer ? "analyzerLimits." : "") + key],
+        "invocation",
+        flag,
+      );
+      if (qualification && key === "maxGitInventoryOutputBytes")
+        assert.equal(policy.executionLimits.maxGitTreeOutputBytes, 29);
+    }
+  }
+});
+
+test("writer rejects an expired deadline after analysis and reports the cause before publication", (t) => {
+  const original = "_original_\n";
+  const root = consumer(t, { "a.md": original });
+  const source = `
+ import {mock} from "node:test";
+ import {Worker} from "node:worker_threads";
+ import {main} from ${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)};
+ let elapsed=0;
+ mock.method(performance,"now",()=>elapsed);
+ const terminate=Worker.prototype.terminate;
+ mock.method(Worker.prototype,"terminate",function(){elapsed=30001;return terminate.call(this);});
+ await main(["format","--write","--json","a.md","--root",${JSON.stringify(root)},"--max-check-time-ms","30000"]);
+ `;
+  const entrypoint = join(root, "expire-after-analysis.mjs");
+  writeFileSync(entrypoint, source);
+  const child = spawnSync(process.execPath, [entrypoint], {
+    encoding: "utf8",
+    timeout: fixtureCommandTimeoutMs,
+    windowsHide: true,
+  });
+  assert.equal(child.status, 2, child.stdout + child.stderr);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
+  assert.ok(child.stdout, child.stderr);
+  assert.equal(JSON.parse(child.stdout).errors[0].code, "EXECUTION_TIMEOUT");
+});
+test("duplicate scalar controls cannot erase a valid failure ceiling", () => {
+  for (const bad of ["null", "0"]) {
+    const child = invoke([
+      "check",
+      "--max-tool-output-bytes",
+      bad,
+      "--max-tool-output-bytes",
+      "1",
+    ]);
+    assert.equal(child.status, 2);
+    assert.equal(child.stderr + child.stdout, "");
+  }
 });

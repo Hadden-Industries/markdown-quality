@@ -197,6 +197,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     request: admitted,
     internal: {
       raw: internal.raw,
+      transformControls: internal.transformControls,
       cliScope: internal.cliScope,
       policyObservations: internal.policyObservations,
       profileSnapshot: {
@@ -217,6 +218,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
   const input = Buffer.from(JSON.stringify(frame));
   if (exceeds(input.length, limits.maxRequestBytes))
     fail("REQUEST_LIMIT", "Request exceeds the input framing bound.");
+  internal.checkpoint?.();
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -292,7 +294,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       }
     }
     let timer;
-    if (limits.executionTimeoutMs !== null) {
+    if (!internal.checkpoint && limits.executionTimeoutMs !== null) {
       const deadline = performance.now() + limits.executionTimeoutMs;
       const expire = () => {
         const remaining = deadline - performance.now();

@@ -180,6 +180,10 @@ function stagedIdentity(root, profile, includeManifest) {
  * dependency graphs and candidate policy are never executed.
  */
 export function stageCandidateData(options) {
+  return stageTrustedCandidate(options);
+}
+/** The observer must reproduce the same caller policy before creating the snapshot. */
+export function stageTrustedCandidate(options, analyzerLimits) {
   admitKeys(
     options,
     [
@@ -194,6 +198,7 @@ export function stageCandidateData(options) {
     { sourceRoot: "candidateRoot" },
   );
   const invocation = resourceInvocation(options);
+  if (analyzerLimits !== undefined) invocation.analyzerLimits = analyzerLimits;
   let { candidateRoot, trustedRoot, outputRoot } = options;
   const { profile: profilePath, config } = options;
   candidateRoot = resolve(candidateRoot);

@@ -49,6 +49,7 @@ const admitted = {
 };
 const trusted = {
   raw: internal.raw,
+  transformControls: internal.transformControls,
   cliScope: internal.cliScope,
   policyObservations: internal.policyObservations,
   peers: [],

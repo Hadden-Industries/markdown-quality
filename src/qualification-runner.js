@@ -4,7 +4,10 @@ import { readFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
-import { stageCandidateData, stagedDataDigest } from "./candidate-staging.js";
+import {
+  stageTrustedCandidate,
+  stagedDataDigest,
+} from "./candidate-staging.js";
 import { runQualityRequest } from "./execution.js";
 import { admitCheckEvidence } from "./result-validation.js";
 import { fail, digest, exceeds, decode } from "./contracts.js";
@@ -55,14 +58,17 @@ const trusted = checkoutIdentity(
   request.trustedCommitId,
   request.profile,
 );
-const staging = stageCandidateData({
-  candidateRoot: request.candidateRoot,
-  trustedRoot: request.trustedRoot,
-  profile: request.profilePath,
-  outputRoot,
-  resourceLimitMode: request.resourceInvocation?.resourceLimitMode,
-  executionLimits: request.resourceInvocation?.executionLimits,
-});
+const staging = stageTrustedCandidate(
+  {
+    candidateRoot: request.candidateRoot,
+    trustedRoot: request.trustedRoot,
+    profile: request.profilePath,
+    outputRoot,
+    resourceLimitMode: request.resourceInvocation?.resourceLimitMode,
+    executionLimits: request.resourceInvocation?.executionLimits,
+  },
+  request.resourceInvocation?.analyzerLimits,
+);
 const profile = staging.profile;
 if (!isDeepStrictEqual(profile, request.profile))
   fail("PROFILE_CHANGED", "Trusted profile changed before execution.");
@@ -91,6 +97,7 @@ const started = performance.now();
 const result = await runQualityRequest(
   {
     mode: "check",
+    analyzerLimits: request.resourceInvocation?.analyzerLimits,
     root: outputRoot,
     config: staging.configPath,
     reconciliationInventory: recorded(candidate).markdownPaths,

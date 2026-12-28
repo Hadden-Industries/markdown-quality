@@ -211,6 +211,7 @@ export function selectDocuments(
   {
     reconciliationInventory,
     gitExecutablePath,
+    gitLimits,
     explicitRead = false,
     admitDirectory,
     discovery,
@@ -292,7 +293,7 @@ export function selectDocuments(
           budgets,
           gitExecutablePath,
           decide,
-          context.resources?.executionLimits,
+          gitLimits ?? context.resources?.executionLimits,
           trackedStages,
         )
       : inventory;
@@ -350,16 +351,22 @@ export function readDocument(
   root,
   file,
   budgets = defaultAnalyzerLimits,
-  { allowHardLinks = true, admitDirectory } = {},
+  { allowHardLinks = true, admitDirectory, maximumSourceBytes = null } = {},
 ) {
   assertSupportedDialect(file);
+  const transformBound =
+    maximumSourceBytes !== null &&
+    (budgets.maxDocumentBytes === null ||
+      maximumSourceBytes < budgets.maxDocumentBytes);
   try {
     const admitted = readBoundedFile(
       root,
       file,
-      budgets.maxDocumentBytes,
-      "DOCUMENT_LIMIT",
-      "Document exceeds the size limit.",
+      transformBound ? maximumSourceBytes : budgets.maxDocumentBytes,
+      transformBound ? "TRANSFORM_LIMIT" : "DOCUMENT_LIMIT",
+      transformBound
+        ? "Transform exceeds maximumSourceBytes."
+        : "Document exceeds the size limit.",
       { allowHardLinks, document: true, admitDirectory },
     );
     return {

@@ -267,7 +267,16 @@ export function cliAuthority(context, options, internal) {
   const scope = internal.cliScope;
   if (scope.virtual) options = { ...options, files: [scope.virtual] };
   const { root, resources, config } = context;
-  const limits = resources.executionLimits;
+  // Recompute the remaining wall time at each host call, including rechecks.
+  const limits = {
+    get gitTimeoutMs() {
+      return internal.gitTimeoutMs
+        ? internal.gitTimeoutMs()
+        : resources.executionLimits.gitTimeoutMs;
+    },
+    maxGitInventoryOutputBytes:
+      resources.executionLimits.maxGitInventoryOutputBytes,
+  };
   const git = scope.marker
     ? bindGitExecutable(root, options.gitExecutablePath)
     : undefined;
@@ -351,6 +360,7 @@ export function cliAuthority(context, options, internal) {
     discovery.markdownPath = ordinary.markdownPath;
   }
   const selectionOptions = {
+    gitLimits: limits,
     discovery: scope.full ? discovery : undefined,
     explicitRead: !scope.repair && !scope.full,
     admitDirectory: assertCliDirectory,

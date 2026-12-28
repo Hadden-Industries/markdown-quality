@@ -104,7 +104,7 @@ const escapeProse = (value) =>
   [...value].map((c) => (asciiPunctuation.test(c) ? "\\" + c : c)).join("");
 
 /** Plan NFC edits for one decoded value whose source is [start, end). */
-function planValue(text, start, end, value, at, refuse) {
+function planValue(text, start, end, value, at, refuse, admitChange) {
   const normalized = value.normalize("NFC");
   if (normalized === value) return [];
   const segments = alignProse(text, start, end, value);
@@ -121,12 +121,14 @@ function planValue(text, start, end, value, at, refuse) {
     rebuilt = "";
   for (const { segment } of graphemes.segment(value)) {
     const next = segment.normalize("NFC");
-    if (next !== segment)
+    if (next !== segment) {
+      admitChange?.();
       changes.push({
         valueFrom: offset,
         valueTo: offset + segment.length,
         next,
       });
+    }
     rebuilt += next;
     offset += segment.length;
   }
@@ -257,7 +259,7 @@ function coordinates(text, index) {
 /** Prepare NFC normalization of one document. Returns the candidate text, original
  * UTF-16 edit spans and refusals; a refused document returns its original text.
  */
-export function prepareNormalization(text, syntax) {
+export function prepareNormalization(text, syntax, admitChange) {
   const tree = parse(text, syntax);
   const refusals = [];
   const refuse = (at, code, message) =>
@@ -312,6 +314,7 @@ export function prepareNormalization(text, syntax) {
               part.value,
               at,
               refuse,
+              admitChange,
             ),
           );
       continue;
@@ -338,6 +341,7 @@ export function prepareNormalization(text, syntax) {
           part.value,
           part.position.start,
           refuse,
+          admitChange,
         ),
       );
   }

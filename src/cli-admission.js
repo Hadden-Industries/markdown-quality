@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Discovery and syntactic admission deliberately depend only on Node builtins.
+import {
+  groupFlags,
+  scalarFlags,
+  controlHelp,
+  readControls,
+} from "./cli-controls.js";
 import { parseArgs } from "node:util";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -53,60 +59,6 @@ export const qualificationFlags = [
   "python-executable-path",
   "output-root",
 ];
-const resourceFlags = {
-  "max-profile-bytes": "maxProfileBytes",
-  "max-output-bytes": "maxOutputBytes",
-  "cleanup-timeout-ms": "cleanupTimeoutMs",
-};
-const resourceOptions = Object.fromEntries(
-  ["resource-limit-mode", ...Object.keys(resourceFlags)].map((key) => [
-    key,
-    { type: "string" },
-  ]),
-);
-
-/** Admit only independent caller controls before command/profile admission.
- * Unknown command arguments remain errors in admitCli and grant no work. */
-export function cliResourceInvocation(args, qualification = false) {
-  return resourceInvocation(tokenize(args, qualification));
-}
-function resourceInvocation({ values, tokens }) {
-  const seen = new Map();
-  for (const token of tokens.filter(
-    (token) =>
-      token.kind === "option" && Object.hasOwn(resourceOptions, token.name),
-  )) {
-    if (seen.has(token.name) && seen.get(token.name) !== token.value)
-      throw new CliError(
-        "CLI_INPUT",
-        `Conflicting repeated --${token.name}; supply one value.`,
-      );
-    seen.set(token.name, token.value);
-  }
-  const mode = values["resource-limit-mode"];
-  if (mode !== undefined && !["configured", "unlimited"].includes(mode))
-    throw new CliError(
-      "CLI_INPUT",
-      "Resource limit mode must be configured or unlimited.",
-    );
-  const executionLimits = {};
-  for (const [flag, key] of Object.entries(resourceFlags))
-    if (Object.hasOwn(values, flag)) {
-      const value = values[flag] === "null" ? null : Number(values[flag]);
-      if (value !== null && (!Number.isSafeInteger(value) || value < 1))
-        throw new CliError(
-          "CLI_INPUT",
-          `--${flag} requires a positive safe integer or null.`,
-        );
-      if (mode === "unlimited" && value !== null)
-        throw new CliError(
-          "INVALID_RESOURCE_POLICY",
-          `Unlimited mode contradicts the finite ${key} in the same invocation layer.`,
-        );
-      executionLimits[key] = value;
-    }
-  return { origin: "invocation", resourceLimitMode: mode, executionLimits };
-}
 /** Pure projection for errors before operational metadata can be imported. */
 export function cliFailureControls(invocation = {}) {
   return Object.fromEntries(
@@ -114,15 +66,13 @@ export function cliFailureControls(invocation = {}) {
       key,
       Object.hasOwn(invocation.executionLimits ?? {}, key)
         ? invocation.executionLimits[key]
-        : invocation.resourceLimitMode === "unlimited"
-          ? null
-          : defaultExecutionLimits[key],
+        : defaultExecutionLimits[key],
     ]),
   );
 }
 export function usage(command, qualification = false) {
   if (qualification)
-    return `Usage: markdown-quality-qualify-git ${qualificationFlags.map((flag) => `--${flag} ${flag.endsWith("sha256") ? "HEX" : "VALUE"}`).join(" ")} [--resource-limit-mode configured|unlimited] [--max-profile-bytes N|null] [--max-output-bytes N|null] [--cleanup-timeout-ms N|null]\nRepeatedly checks immutable Git Markdown under trusted policy. Caller resource overrides apply before trusted profile reads and remain bound through staging and observation. Use markdown-quality inspect-profile for profile inspection.\n`;
+    return `Usage: markdown-quality-qualify-git ${qualificationFlags.map((flag) => `--${flag} ${flag.endsWith("sha256") ? "HEX" : "VALUE"}`).join(" ")} \n${controlHelp(true)}\nRepeatedly checks immutable Git Markdown under trusted policy. Caller resource overrides apply before trusted profile reads and remain bound through staging and observation. Use markdown-quality inspect-profile for profile inspection.\n`;
   const operation = commands.includes(command)
     ? command
     : "<check|format|normalize|inspect|inspect-profile>";
@@ -137,8 +87,8 @@ Root defaults to cwd. Use --root for another directory. Named repairs in Git req
 UTF-8 filters: check|format|normalize --stdin [--stdin-filepath docs/a.md]. A named input uses project policy. With no name or with --raw, only intrinsic GFM checks apply. --raw accepts --contract '{"path":"a.md","format":"gfm"}' and rejects project options and --update-links.
 Pipe or redirect input. Transforms emit only source on stdout, reject --json and repair modes, and never write checkout files. Stream check supports --json.
 Output: --json emits one complete result on stdout; human findings and summaries use stderr. --quiet suppresses routine success summaries, never findings or failures. --diagnostic-display-level info|warning|error filters only human presentation; --strict makes warnings block.
-Execution: --concurrency N, --execution-profile PATH, --resource-limit-mode configured|unlimited, --max-profile-bytes N|null, --max-output-bytes N|null, --cleanup-timeout-ms N|null, --no-analyzer-limits. Caller overrides also govern early failure delivery. Profile defaults to .markdown-quality-execution.json at the root. Limits include actual JSON/base64 framing and complete result bytes. Unlimited removes package ceilings, not OS/runtime limits.
-inspect-profile emits profile JSON without analysis and accepts only root, execution-profile, resource-limit-mode, max-profile-bytes, max-output-bytes, cleanup-timeout-ms and json.
+Execution: --concurrency N, --execution-profile PATH, ${controlHelp(false)} Caller overrides also govern early failure delivery. Profile defaults to .markdown-quality-execution.json at the root. Limits include actual JSON/base64 framing and complete result bytes. Unlimited removes package ceilings, not OS/runtime limits.
+inspect-profile emits profile JSON without analysis and accepts only root, execution-profile, resource controls and json.
 Exit: 0 completed operation (preview/repair is not check evidence), 1 completed policy failure or refused repair, 2 invalid input, incomplete operation, cleanup or delivery failure. Discard partial stdout after failure.\n`;
 }
 const strings = [
@@ -148,10 +98,8 @@ const strings = [
   "concurrency",
   "diagnostic-display-level",
   "execution-profile",
-  "resource-limit-mode",
-  "max-profile-bytes",
-  "max-output-bytes",
-  "cleanup-timeout-ms",
+  ...scalarFlags(false),
+  "transform-controls",
   "stdin-filepath",
   "contract",
 ];
@@ -161,7 +109,7 @@ const booleans = [
   "reject-hard-linked-document-reads",
   "json",
   "strict",
-  "no-analyzer-limits",
+  ...groupFlags,
   "raw",
   "stdin",
   "dry-run",
@@ -174,12 +122,13 @@ const booleans = [
 function tokenize(args, qualification) {
   const options = Object.fromEntries([
     ...(qualification
-      ? [...qualificationFlags, ...Object.keys(resourceOptions)]
+      ? [...qualificationFlags, ...scalarFlags(true)]
       : strings
     ).map((name) => [name, { type: "string" }]),
-    ...(qualification
-      ? []
-      : booleans.map((name) => [name, { type: "boolean" }])),
+    ...(qualification ? groupFlags : booleans).map((name) => [
+      name,
+      { type: "boolean" },
+    ]),
   ]);
   return {
     ...parseArgs({
@@ -235,14 +184,21 @@ export function admitCli(args, qualification = false, delivery = {}) {
   const command =
     !qualification && first?.kind === "positional" ? first.value : null;
   delivery.onTokens?.(tokens, command);
-  const invocation = resourceInvocation(parsed);
-  delivery.onControls?.(invocation);
+  const { invocation, transformControls } = readControls(
+    parsed,
+    command,
+    qualification,
+    delivery,
+    bad,
+  );
   const terminator = tokens.find((t) => t.kind === "option-terminator");
   const seen = new Set();
   for (const token of tokens.filter((t) => t.kind === "option")) {
     const { name, value, rawName } = token;
     if (!qualification && name === "no-limits")
-      bad("--no-limits was removed; use --no-analyzer-limits.");
+      bad(
+        "--no-limits was removed; use --no-capacity-limits and --no-runtime-controls.",
+      );
     if (qualification && name === "native-archive-sha256")
       bad(
         "--native-archive-sha256 was removed. Use the core archive and its trusted first-party engine profile.",
@@ -265,7 +221,7 @@ export function admitCli(args, qualification = false, delivery = {}) {
       bad(
         "markdown-quality-qualify-git accepts flags only; the consumer token was removed.",
       );
-    return { values };
+    return { values, invocation };
   }
   const positionals = parsed.positionals.slice(1);
   if (!commands.includes(command))
@@ -309,16 +265,14 @@ export function admitCli(args, qualification = false, delivery = {}) {
           ![
             "root",
             "execution-profile",
-            "resource-limit-mode",
-            "max-profile-bytes",
-            "max-output-bytes",
-            "cleanup-timeout-ms",
+            ...groupFlags,
+            ...scalarFlags(false),
             "json",
           ].includes(key),
       ))
   )
     bad(
-      "inspect-profile accepts only root, execution-profile, resource-limit-mode, max-profile-bytes, max-output-bytes, cleanup-timeout-ms and json.",
+      "inspect-profile accepts only root, execution-profile, resource controls and json.",
     );
   if (!repair && (has("write") || has("dry-run")))
     bad("--write and --dry-run apply only to format or normalize.");
@@ -395,5 +349,14 @@ export function admitCli(args, qualification = false, delivery = {}) {
       !Number.isSafeInteger(Number(values.concurrency)))
   )
     bad("--concurrency requires a positive safe integer.");
-  return { command, values, files, raw, stdin, inputPath, invocation };
+  return {
+    command,
+    values,
+    files,
+    raw,
+    stdin,
+    inputPath,
+    invocation,
+    transformControls,
+  };
 }

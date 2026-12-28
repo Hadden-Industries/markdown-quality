@@ -221,6 +221,8 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     },
   );
   const invocation = resourceInvocation(options);
+  if (internal.analyzerLimits !== undefined)
+    invocation.analyzerLimits = internal.analyzerLimits;
   let {
     candidateRoot,
     trustedRoot,
