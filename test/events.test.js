@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import Ajv from "ajv";
 import { consumer } from "./helpers.js";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureGit } from "./fixture-git.js";
 import { eventState } from "../src/event-state.js";
@@ -1386,6 +1386,70 @@ test("an incomplete source with findings has passed aggregate admission", (t) =>
     );
   });
 });
+function virtualFixture(open, path, root = "/", profile = {}) {
+  const stat = (file) => lstatSync(file, { bigint: true });
+  const id = ({ dev, ino, birthtimeNs }) => [dev, ino, birthtimeNs].join(":");
+  const measured = root !== "/";
+  const identity = measured ? id(stat(root)) : "0:0:0";
+  const observation = (role, member, sha256, maxBytes) => ({
+    role,
+    member,
+    root,
+    rootIdentity: identity,
+    ...(sha256 === null
+      ? { kind: "absent" }
+      : {
+          kind: "file",
+          sha256,
+          parentIdentity: identity,
+          identity: measured ? id(stat(join(root, member))) : identity,
+          linkCount: "1",
+          mode: measured ? String(stat(join(root, member)).mode) : "32768",
+          size: measured
+            ? Number(stat(join(root, member)).size)
+            : role === "profile"
+              ? JSON.stringify(profile).length
+              : 2,
+          maxBytes,
+          allowHardLinks: false,
+          document: false,
+        }),
+  });
+  return {
+    cliScope: {
+      virtual: path,
+      full: false,
+      repair: false,
+      marker: null,
+      actual: root,
+      identity,
+    },
+    policyObservations: [
+      open,
+      ...(open.rootPolicy ? [open.rootPolicy] : []),
+    ].map((policy) =>
+      observation(
+        "configuration",
+        policy.configurationOrigin.path,
+        policy.configurationBytesSha256,
+        profile.analyzerLimits === false
+          ? null
+          : (profile.analyzerLimits?.maxConfigurationBytes ?? 262144),
+      ),
+    ),
+    profileSnapshot: {
+      origin: open.profile,
+      value: profile,
+      observation: observation(
+        "profile",
+        open.profile.path,
+        open.profile.bytesSha256,
+        65536,
+      ),
+      runtimeObservations: [],
+    },
+  };
+}
 for (const virtual of [false, true])
   for (const input of ["Plain.\n", ""])
     test(`stdin requires request capacity, virtual=${virtual}, bytes=${input.length}`, (t) => {
@@ -1406,27 +1470,17 @@ for (const virtual of [false, true])
             mode: "check",
             analyzerLimits: {},
             document: { path, requestId: null, contentBase64 },
-            ...(virtual ? { root: "" } : {}),
+            ...(virtual ? { root: "/" } : {}),
           },
           internal: {
             raw: !virtual,
-            ...(virtual
-              ? {
-                  cliScope: {
-                    virtual: path,
-                    full: false,
-                    repair: false,
-                    marker: null,
-                  },
-                  policyObservations: [],
-                }
-              : {}),
             profileSnapshot: {
               origin: records[0].profile,
               value: {},
-              observation: virtual ? {} : null,
+              observation: null,
               runtimeObservations: [],
             },
+            ...(virtual ? virtualFixture(records[0], path) : {}),
             invocation: { executionLimits: {} },
           },
         }),
@@ -1446,6 +1500,72 @@ for (const virtual of [false, true])
       ])
         rejectEvidence(records, 0, ([open]) => setLimit(open, String(value)));
     });
+for (const [config, profile] of [
+  [undefined, {}],
+  [".markdown-quality.json", { analyzerLimits: false }],
+  [
+    "other.json",
+    { analyzerLimits: { maxConfigurationBytes: 512 }, maxProfileBytes: 512 },
+  ],
+])
+  test(`virtual request counts every policy and profile observation, config=${config}`, (t) => {
+    const root = consumer(
+      t,
+      config
+        ? {
+            "other.json": "{}",
+            ".markdown-quality-execution.json": JSON.stringify(profile),
+          }
+        : {},
+    );
+    if (!config) unlinkSync(join(root, ".markdown-quality.json"));
+    const args = [
+      "check",
+      "--stdin",
+      "--stdin-filepath",
+      "a.md",
+      ...(config ? ["--config", config] : []),
+      "--max-request-bytes",
+    ];
+    const records = receive(root, [...args, "9999"], 0, "");
+    const size = (root) => {
+      let maxRequestBytes = 1;
+      for (;;) {
+        const frame = {
+          request: {
+            mode: "check",
+            root,
+            config,
+            analyzerLimits: {},
+            document: { path: "a.md", requestId: null, contentBase64: "" },
+          },
+          internal: {
+            raw: false,
+            ...virtualFixture(records[0], "a.md", root, profile),
+            invocation: { executionLimits: { maxRequestBytes } },
+          },
+        };
+        const length = Buffer.byteLength(JSON.stringify(frame));
+        if (length === maxRequestBytes) return length;
+        maxRequestBytes = length;
+      }
+    };
+    const setLimit = (open, n) => {
+      open.limits.find((x) => x.name === "maxRequestBytes").value = String(n);
+    };
+    const minimum = size("/");
+    const open = structuredClone(records[0]);
+    setLimit(open, minimum);
+    eventState(open).accept(records.find((e) => e.type === "source"));
+    if (!config) rejectEvidence(records, 0, ([open]) => setLimit(open, 500));
+    rejectEvidence(records, 0, ([open]) => setLimit(open, minimum - 1));
+    const actual = size(root);
+    receive(root, [...args, String(actual)], 0, "");
+    assert.equal(
+      receive(root, [...args, String(actual - 1)], 2, "")[0].code,
+      "REQUEST_LIMIT",
+    );
+  });
 test("raw stdin includes the request ceiling in its own frame", (t) => {
   const root = consumer(t);
   const args = ["check", "--stdin", "--max-request-bytes"];

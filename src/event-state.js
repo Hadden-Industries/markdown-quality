@@ -1,27 +1,96 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
+import { constants } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { canonicalJson, digest, residualAllowed } from "./contracts.js";
 import { isCanonicalRelativePath } from "./canonical-path.js";
 import { inventory } from "./cli-controls.js";
 import { failureFacts } from "./event-contract.js";
 import { executionFrame, stdinDocument } from "./execution-frame.js";
+import { defaultAnalyzerLimits } from "./analyzer-limits.js";
+import { defaultExecutionLimits } from "./execution-defaults.js";
+import { fileIdentity } from "./regular-file.js";
 
-// Project only mandatory wire fields. Private roots, profile data and
-// observations contribute at least their empty encodings. Base64 never
-// needs JSON escaping, so count its padding without allocating the content.
+// Shortest absolute root and decimal stat components, never checkout data.
+const rootMinimum = "/";
+const identityMinimum = fileIdentity({ dev: 0, ino: 0, birthtimeNs: 0 });
+function observationMinimum(role, member, sha256, maxBytes, value = {}) {
+  const common = {
+    role,
+    member,
+    root: rootMinimum,
+    rootIdentity: identityMinimum,
+  };
+  if (sha256 === null) return { ...common, kind: "absent" };
+  return {
+    ...common,
+    kind: "file",
+    parentIdentity: identityMinimum,
+    identity: identityMinimum,
+    linkCount: "1",
+    mode: String(constants.S_IFREG),
+    // Count required JSON keys without assuming how numbers were authored.
+    size: Buffer.byteLength(
+      JSON.stringify(value, (_, v) => (typeof v === "number" ? 1 : v)),
+    ),
+    sha256,
+    maxBytes,
+    allowHardLinks: false,
+    document: false,
+  };
+}
+
+// Project only mandatory wire fields. Base64 never needs JSON escaping,
+// so count its padding without allocating the content.
 function stdinFrameMinimum(open, raw, { path, byteLength }) {
   const overrides = { analyzerLimits: {}, executionLimits: {} };
+  const profile = {};
+  let canDisableAnalyzer = true;
   const controls = new Map(open.limits.map((item) => [item.name, item]));
   for (const { name, scope, key } of inventory(false)) {
     const { origin, value } = controls.get(name);
-    if (scope !== "admission" && ["invocation", "environment"].includes(origin))
-      overrides[scope][key] = value === null ? null : Number(value);
+    if (scope === "admission") continue;
+    if (
+      scope === "analyzerLimits" &&
+      !["invocation", "environment"].includes(origin) &&
+      (origin !== "execution-profile" || value !== null)
+    )
+      canDisableAnalyzer = false;
+    const scalar = value === null ? null : Number(value);
+    if (["invocation", "environment"].includes(origin))
+      overrides[scope][key] = scalar;
+    else if (!raw && origin === "execution-profile") {
+      if (scope === "analyzerLimits")
+        (profile.analyzerLimits ??= {})[key] = scalar;
+      else profile[key] = scalar;
+    } else if (!raw && origin === "unlimited:execution-profile")
+      profile.resourceLimitMode = "unlimited";
   }
+  // The profile can disable every analyzer ceiling with one boolean.
+  if (profile.analyzerLimits && canDisableAnalyzer)
+    profile.analyzerLimits = false;
+  // Configuration cannot set its own bootstrap ceiling, nor can a profile.
+  const policyLimit = controls.get("maxPolicyBytes");
+  const configurationCeiling =
+    policyLimit.origin === "configuration"
+      ? defaultAnalyzerLimits.maxConfigurationBytes
+      : policyLimit.value === null
+        ? null
+        : Number(policyLimit.value);
+  const { maxProfileBytes = defaultExecutionLimits.maxProfileBytes } =
+    overrides.executionLimits;
+  const policyObservation = (policy) =>
+    observationMinimum(
+      "configuration",
+      policy.configurationOrigin.path,
+      policy.configurationBytesSha256,
+      configurationCeiling,
+    );
   const frame = executionFrame(
     {
       mode: open.operation,
-      ...(raw ? {} : { root: "" }),
+      ...(raw ? {} : { root: rootMinimum }),
+      ...(open.rootPolicy ? { config: open.configurationOrigin.path } : {}),
       ...(open.strict ? { strict: true } : {}),
       analyzerLimits: overrides.analyzerLimits,
       document: stdinDocument(path, ""),
@@ -33,17 +102,30 @@ function stdinFrameMinimum(open, raw, { path, byteLength }) {
         : {
             cliScope: {
               virtual: path,
+              actual: rootMinimum,
+              identity: identityMinimum,
               full: false,
               repair: false,
               marker: null,
             },
-            policyObservations: [],
+            // Explicit overrides also bind the default, even for the same file.
+            policyObservations: open.rootPolicy
+              ? [policyObservation(open), policyObservation(open.rootPolicy)]
+              : [policyObservation(open)],
           }),
     },
     {
       origin: open.profile,
-      value: {},
-      observation: raw ? null : {},
+      value: profile,
+      observation: raw
+        ? null
+        : observationMinimum(
+            "profile",
+            open.profile.path,
+            open.profile.bytesSha256,
+            maxProfileBytes,
+            profile,
+          ),
       runtimeObservations: [],
     },
     overrides,
