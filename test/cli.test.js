@@ -4,10 +4,11 @@ import { validateCliOutcome } from "../src/result-validation.js";
 import { fixtureGit } from "./fixture-git.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { linkSync, unlinkSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { linkSync, unlinkSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import Ajv from "ajv";
 import { Worker } from "node:worker_threads";
 import { bindCliScope } from "../src/cli-scope.js";
@@ -619,6 +620,69 @@ test("CLI scope distinguishes hard-linked checks, bare repositories and competin
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), "_text_\n");
 });
 
+test(
+  "CLI scope preserves tabs in tracked and untracked Git pathnames",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const tracked = "tracked\tv2.md";
+    const untracked = "notes\tv2.md";
+    const resemblesStage = "100644 " + "a".repeat(40) + " 0\tv2.md";
+    const names = [tracked, untracked, resemblesStage, "v2.md"];
+    const root = consumer(
+      t,
+      Object.fromEntries(names.map((name) => [name, "_text_\n"])),
+    );
+    fixtureGit(root, "init", "-q");
+    fixtureGit(root, "add", "--", tracked);
+    for (const name of names)
+      assert.equal(
+        fixtureGit(
+          root,
+          "ls-files",
+          "-z",
+          name === tracked ? "--cached" : "--others",
+          "--",
+          name,
+        ),
+        name + "\0",
+      );
+    scopeCommand(root, ["format", "--dry-run", "--all"], 0);
+    scopeCommand(root, ["format", "--write", "--all"], 0);
+    for (const name of names)
+      assert.equal(readFileSync(join(root, name), "utf8"), "*text*\n");
+  },
+);
+
+test("CLI scope refuses a stage-shaped untracked name instead of its suffix", async (t) => {
+  const root = consumer(t, { "a.md": "_text_\n" });
+  fixtureGit(root, "init", "-q");
+  const launch = childProcess.spawnSync;
+  const unexpected = "100644 " + "a".repeat(40) + " 0\ta.md";
+  t.mock.method(childProcess, "spawnSync", (exe, args, options) => {
+    const child = launch(exe, args, options);
+    if (args.includes("--others") && !args.includes("--ignored")) {
+      assert.equal(child.stdout.toString(), "a.md\0");
+      child.stdout = Buffer.from(unexpected + "\0");
+    }
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const files = ["a.md"];
+  const result = await analyzeOperation({ root, mode: "format", files }, null, {
+    cliScope: bindCliScope(root, "format", files),
+    peers: [],
+  });
+  assert.equal(result.exitCode, 2, JSON.stringify(result.errors));
+  assert.equal(result.errors[0].code, "UNSAFE_SELECTION");
+  assert.ok(result.errors[0].message.includes(unexpected));
+  assert.deepEqual(result.writtenPaths, []);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_text_\n");
+});
+
 test("CLI scope keeps full root obligations while intersecting bulk repair permissions", (t) => {
   const root = consumer(
     t,
@@ -805,6 +869,64 @@ test("CLI scope preserves root NFC exemptions under an override", (t) => {
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Cafe\u0301.\n");
 });
 
+for (const policy of [true, false])
+  test(
+    "CLI scope rejects distinct paths to one single-link " +
+      (policy ? "policy" : "repair target"),
+    async (t) => {
+      const bytes = policy ? "{}" : "_text_\n";
+      const source = "other/settings.md",
+        alias = "docs/settings.md";
+      const root = consumer(t, { [source]: bytes, "docs/a.md": "_peer_\n" });
+      const first = join(root, source),
+        second = join(root, alias);
+      linkSync(first, second);
+      assert.notEqual(
+        fs.realpathSync.native(first),
+        fs.realpathSync.native(second),
+      );
+      const { ino } = fs.lstatSync(first, { bigint: true });
+      assert.equal(fs.lstatSync(second, { bigint: true }).ino, ino);
+      // Model two bind-mounted directory paths without mounting anything.
+      // Keep real path and handle identities, changing only the link count.
+      for (const key of ["lstatSync", "fstatSync"]) {
+        const observe = fs[key];
+        t.mock.method(fs, key, (...args) => {
+          const stat = observe(...args);
+          if (stat && (stat.ino === ino || stat.ino === Number(ino)))
+            stat.nlink = typeof stat.nlink === "bigint" ? 1n : 1;
+          return stat;
+        });
+      }
+      syncBuiltinESMExports();
+      t.after(() => {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+      const files = policy ? ["docs/a.md", alias] : [source, alias];
+      const request = {
+        root,
+        mode: "format",
+        files,
+        ...(policy ? { config: source } : {}),
+      };
+      const result = await analyzeOperation(request, null, {
+        cliScope: bindCliScope(root, request.mode, files),
+        peers: [],
+      });
+      assert.equal(result.exitCode, 2, JSON.stringify(result.errors));
+      assert.equal(result.errors[0].code, "UNSAFE_SELECTION");
+      assert.match(
+        result.errors[0].message,
+        policy ? /policy-protected/u : /same file/u,
+      );
+      assert.deepEqual(result.writtenPaths, []);
+      assert.equal(readFileSync(first, "utf8"), bytes);
+      assert.equal(readFileSync(second, "utf8"), bytes);
+      assert.equal(readFileSync(join(root, "docs/a.md"), "utf8"), "_peer_\n");
+    },
+  );
+
 test("CLI scope recognizes policy files through physical aliases", (t) => {
   const root = consumer(t, { "Policy.md": "{}" });
   for (const mode of ["--dry-run", "--write"])
@@ -893,6 +1015,15 @@ test("CLI scope reports root policy bytes or verified absence alongside the over
       loadConfiguration({ root }),
     ].map((context) => context.observations[0]);
     validateCliOutcome(frame, request, 0, observed);
+    assert.equal(frame.result.root, request.root);
+    for (const other of [null, consumer(t)]) {
+      const forged = structuredClone(frame);
+      forged.result.root = other;
+      assert.throws(
+        () => validateCliOutcome(forged, request, 0, observed),
+        /admitted request/u,
+      );
+    }
     for (const key of absent ? ["result"] : ["result", "rootPolicy"]) {
       const forged = structuredClone(frame);
       forged[key].configurationBytesSha256 = "0".repeat(64);

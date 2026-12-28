@@ -291,6 +291,9 @@ export function validateCliOutcome(
   if (
     result.strict !== (request.strict ?? false) ||
     result.document !== null ||
+    (request.mode === "inspect" &&
+      result.exitCode === 0 &&
+      result.root !== resolve(request.root ?? process.cwd())) ||
     (request.files &&
       result.exitCode !== 2 &&
       !sameOrderedItems(

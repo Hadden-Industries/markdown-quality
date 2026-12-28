@@ -117,9 +117,11 @@ function exactPath(root, file, scope) {
   const physical = realpathSync.native(path);
   if (relative(scope.actual, physical).split(sep).join("/") !== file)
     refuse("Use the exact physical spelling: " + file);
-  if (scope.repair && lstatSync(path).nlink !== 1)
+  if (!scope.repair) return;
+  const stat = lstatSync(path, { bigint: true });
+  if (stat.nlink !== 1n)
     refuse("Repair requires a single-link document: " + file);
-  return physical;
+  return { physical, identity: fileIdentity(stat) };
 }
 
 function rejectCompetingNames(files) {
@@ -161,22 +163,29 @@ function membership(root, git, limits, files, exclusions) {
           exclusions,
         },
       );
-      // Untracked and ignored records start directly with pathname bytes.
       const entries = decode(bytes, { preserveBOM: true }).split("\0");
       if (entries.pop() !== "") refuse("Incomplete Git membership.");
       return entries;
     }
     const pending = new Set(files.slice(offset - batch.length, offset));
-    for (const row of query(["--cached", "--stage", "--others"])) {
+    // A raw untracked pathname can begin with a valid stage header and tab.
+    // Keep streams separate and require exactly one record across both.
+    for (const row of query(["--cached", "--stage"])) {
       const tab = row.indexOf("\t");
       const path = row.slice(tab + 1),
-        stage = tab < 0 ? null : row.slice(0, tab);
+        stage = row.slice(0, tab);
       if (
-        !pending.delete(path) ||
-        (stage !== null && !/^100(?:644|755) [a-f0-9]+ 0$/u.test(stage))
+        tab < 0 ||
+        !/^100(?:644|755) [a-f0-9]+ 0$/u.test(stage) ||
+        !pending.delete(path)
       )
         refuse("Ambiguous or conflicted Git membership: " + path);
       rows.set(path, stage);
+    }
+    for (const path of query(["--others"])) {
+      if (!pending.delete(path))
+        refuse("Ambiguous untracked Git membership: " + path);
+      rows.set(path, null);
     }
     if (pending.size) refuse("Git could not identify every selected document.");
     for (const path of query(["--others", "--ignored", "--exclude-standard"])) {
@@ -233,13 +242,17 @@ export function cliAuthority(context, options, internal) {
     fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
   recheckObservations(context.observations);
   const decisions = policies.map(createPathDecision);
-  // Use the same physical path observation for controls and targets.
-  // Handle and path device numbers can differ on Windows.
-  const controls = new Set(
-    context.observations
-      .filter((item) => item.kind === "file")
-      .map((item) => realpathSync.native(join(item.root, item.member))),
-  );
+  // Bind mounts can expose a single-link control under another real path.
+  // Compare path stats on both sides because Windows handle devices can differ.
+  const controlPaths = new Set(),
+    controlIdentities = new Set();
+  if (scope.repair)
+    for (const item of context.observations) {
+      if (item.kind !== "file") continue;
+      const path = join(item.root, item.member);
+      controlPaths.add(realpathSync.native(path));
+      controlIdentities.add(fileIdentity(lstatSync(path, { bigint: true })));
+    }
   // Worker context must stay structured-cloneable.
   context.cliInclude = policies.flatMap((policy) => policy.include);
   // Full assessment is the union of discovery obligations, with root exclusions
@@ -272,16 +285,28 @@ export function cliAuthority(context, options, internal) {
       const { files } = selection;
       if (git && scope.repair) rejectCompetingNames(files);
       const protectedPaths = new Set();
-      function inspect(paths) {
+      function inspect(paths, initial = false) {
+        const identities = new Set();
         for (const path of paths) {
-          const physical = exactPath(root, path, scope);
-          if (controls.has(physical)) protectedPaths.add(path);
+          const target = exactPath(root, path, scope);
+          if (!target) continue;
+          if (identities.has(target.identity))
+            refuse("Multiple repair paths identify the same file: " + path);
+          identities.add(target.identity);
+          if (
+            controlPaths.has(target.physical) ||
+            controlIdentities.has(target.identity)
+          ) {
+            if (!initial && !protectedPaths.has(path))
+              refuse("Repair target became a policy input: " + path);
+            protectedPaths.add(path);
+          }
         }
         return git && scope.repair
           ? membership(root, git, limits, paths, scope.exclusions)
           : new Map();
       }
-      const original = inspect(files);
+      const original = inspect(files, true);
       if (scope.repair)
         for (const path of files) {
           const reason =
