@@ -13,7 +13,7 @@ import { writeFailure } from "./cli-streams.js";
 export async function main(args = process.argv.slice(2)) {
   const started = performance.now();
   let result,
-    admittedStrict = false,
+    admittedOptions,
     rawTransform = false,
     outputStarted = false,
     cancellation,
@@ -48,7 +48,13 @@ export async function main(args = process.argv.slice(2)) {
       return;
     }
     const { command, values, files, raw, envelope, invocation } = admitted;
-    admittedStrict = values.strict ?? false;
+    // Policy and root admission can fail before the operation builds its receipt.
+    admittedOptions = {
+      ...(values["dry-run"] ? { dryRun: true } : {}),
+      ...(values["update-links"] ? { updateLinks: true } : {}),
+      ...(files === undefined ? {} : { files }),
+      ...(values.strict === undefined ? {} : { strict: values.strict }),
+    };
     json = values.json ?? false;
     rawTransform = raw && command !== "check";
     const [
@@ -211,15 +217,12 @@ export async function main(args = process.argv.slice(2)) {
     const request = {
       mode: command,
       root,
-      ...(values["dry-run"] ? { dryRun: true } : {}),
-      ...(values["update-links"] ? { updateLinks: true } : {}),
+      ...admittedOptions,
       ...(raw || envelope ? { document } : {}),
       ...(values.config === undefined ? {} : { config: values.config }),
       ...(values.concurrency === undefined
         ? {}
         : { concurrency: Number(values.concurrency) }),
-      ...(files === undefined ? {} : { files }),
-      ...(values.strict === undefined ? {} : { strict: values.strict }),
       ...(invocation.analyzerLimits === undefined
         ? {}
         : { analyzerLimits: false }),
@@ -359,8 +362,12 @@ export async function main(args = process.argv.slice(2)) {
       ) {
         const { createInitialQualityResult } =
           await import("./result-construction.js");
-        const failure = createInitialQualityResult(failureCommand);
-        failure.strict = admittedStrict;
+        const failure = createInitialQualityResult(
+          failureCommand,
+          admittedOptions?.files !== undefined,
+          admittedOptions,
+        );
+        failure.strict = admittedOptions?.strict ?? false;
         failure.errors = [{ code, message: error.message }];
         const deliveryError = await writeFailure(
           JSON.stringify(failure) + "\n",

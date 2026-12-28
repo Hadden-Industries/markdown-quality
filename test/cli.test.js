@@ -348,6 +348,68 @@ function scopeCommand(cwd, args, expected, extra = {}) {
   assert.equal(child.status, expected, args.join(" ") + " " + child.stderr);
   return child.stderr;
 }
+test("CLI policy failures retain admitted scope and repair flags", (t) => {
+  const root = consumer(t, { "a.md": "_text_\n" });
+  fixtureGit(root, "init", "-q");
+  for (const [args, expected] of [
+    [
+      ["normalize", "--dry-run", "--update-links", "a.md"],
+      ["explicit", true, true, false],
+    ],
+    [
+      ["format", "--write", "a.md"],
+      ["explicit", false, false, false],
+    ],
+    [
+      ["check", "--strict", "a.md"],
+      ["explicit", false, false, true],
+    ],
+    [
+      ["format", "--dry-run", "--all"],
+      ["full", true, false, false],
+    ],
+  ]) {
+    const child = spawnSync(
+      process.execPath,
+      [cli, ...args, "--config", "missing.json", "--json"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 30000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(child.status, 2, child.stderr);
+    const report = JSON.parse(child.stdout);
+    assert.equal(report.errors[0].code, "MISSING_CONFIG");
+    assert.equal(report.operation, args[0]);
+    assert.deepEqual(
+      [report.selection.mode, report.dryRun, report.updateLinks, report.strict],
+      expected,
+    );
+    assert.deepEqual(report.writtenPaths, []);
+    validateQualityResult(report);
+  }
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_text_\n");
+});
+
+test("CLI Git boundaries preserve trailing whitespace in checkout names", (t) => {
+  // Windows strips ordinary trailing spaces, but permits a nonbreaking space.
+  for (const suffix of process.platform === "win32"
+    ? ["\u00a0"]
+    : [" ", "\r", "\n"]) {
+    const name = "checkout" + suffix;
+    const parent = consumer(t, { [name + "/a.md"]: "Plain.\n" });
+    const root = join(parent, name);
+    fixtureGit(root, "init", "-q");
+    assert.ok(
+      fixtureGit(root, "rev-parse", "--show-toplevel").endsWith(name + "\n"),
+    );
+    scopeCommand(parent, ["check", "--root", root], 0);
+    scopeCommand(parent, ["format", "--dry-run", "--root", root, "a.md"], 0);
+  }
+});
+
 test("CLI scope keeps named reads independent of repair eligibility", (t) => {
   const root = consumer(
     t,

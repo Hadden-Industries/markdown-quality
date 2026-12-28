@@ -109,7 +109,10 @@ export function verifyGitBoundary(
   // 8.3 short names such as RUNNER~1, so both sides use it.
   let top;
   try {
-    top = realpathSync.native(resolve(output.toString("utf8").trim()));
+    // Git appends one LF. Even CR and earlier LFs can belong to a POSIX name.
+    top = realpathSync.native(
+      resolve(output.toString("utf8").replace(/\n$/u, "")),
+    );
   } catch {
     fail("UNSAFE_ROOT", "Host Git reported an inaccessible checkout root.");
   }
