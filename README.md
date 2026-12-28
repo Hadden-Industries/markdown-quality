@@ -21,7 +21,9 @@ See [exit and status](#exit-and-status) for refusals and operational failures.
 
 A local dependency does not put a bare `markdown-quality` executable on every shell's PATH.
 Run it through [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/), an npm script, or another runner that resolves local package binaries.
-Without `--root`, the root is the nearest Git checkout verified with host Git, else the nearest package root, else the current directory.
+The CLI starts in the current directory.
+Use `--root PATH` to select another directory.
+Full checks require the Git worktree root.
 The optional `.markdown-quality.json` is looked up only at that root.
 
 ## What changed in 5.0.0
@@ -31,7 +33,7 @@ Installing the core brings in no production npm dependencies or WebAssembly payl
 Check your include and exclude patterns against the [version 5 glob grammar](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/consumer-guide.md#version-5-glob-patterns) before upgrading.
 Ambiguous patterns are rejected before writes.
 
-Results use schema 7 and name the Markdown rules in `policy.markdownRules`.
+SDK results use schema 7 and name the Markdown rules in `policy.markdownRules`.
 Use the installed `validateQualityResult` for current results.
 Archived comparisons accept the exact schemas of published Markdown Quality releases.
 Trusted qualification requires an execution profile regenerated for the new core.
@@ -87,7 +89,8 @@ npm exec -- markdown-quality check --root . -- "docs/literal [1].md"
 
 Use `--strict` to make warnings blocking.
 Put literal paths after `--`.
-The explicit empty selection `--files-json '[]'` succeeds without launching tools.
+Supply at least one path after that delimiter.
+Omitting names checks the full inventory, just like `check --all`.
 
 ### Preview a repair before writing
 
@@ -97,18 +100,19 @@ A layout repair preserves decoded prose, and Unicode repair can leave layout dri
 
 ```sh
 npm exec -- markdown-quality format --dry-run --root . -- README.md
-npm exec -- markdown-quality normalize --root . --dry-run
+npm exec -- markdown-quality normalize --root . --dry-run --all
 ```
 
 Review the candidates, then use `--write` in the chosen command to apply the repair.
 Run `check` afterwards for the policy verdict.
 Both repair orders work.
 
-Each filesystem repair requires exactly one of `--dry-run` and `--write`.
+Choose exactly one effect and either literal names or `--all`.
+Add `--preflight=repository` to check peers while limiting changes to the named files.
 A preview reports input and output hashes, byte counts and proposed changes.
 A write validates the whole selected batch first, then rechecks each file immediately before replacing it.
 
-If normalization changes a generated heading anchor, preview with `normalize --dry-run --update-links`.
+If normalization changes a generated heading anchor, preview with `normalize --dry-run --update-links --all`.
 It can update supported local fragments inside the selected set.
 Raw HTML, ambiguous targets and dependent edits outside the set can prevent a repair.
 External backlinks remain unverified.
@@ -122,17 +126,18 @@ In a POSIX shell, use a separate input path for redirection.
 npm exec -- markdown-quality format --stdin --stdin-filepath docs/buffer.md --root . < editor-buffer.md
 ```
 
-Raw transforms read UTF-8 and write the admitted source bytes to stdout.
+Stream transforms read UTF-8 and write the admitted source bytes to stdout.
 Redirect to a different file if you need to save the result.
 Redirecting onto the input can truncate it before the shell starts the command.
 
-For complete results or excluded arbitrary bytes, use `format --stdin-request --root . --json` or the corresponding `normalize` command with a bounded JSON envelope containing `path`, `requestId` and `contentBase64`.
+Omit `--stdin-filepath` and `--root` for a raw GFM filter without project context.
+Use `check --stdin --ndjson` for raw diagnostics.
 
 ### Inspect the selected policy
 
 ```sh
-npm exec -- markdown-quality inspect --root . --json
-npm exec -- markdown-quality inspect-profile --root . --json
+npm exec -- markdown-quality inspect --root . --ndjson
+npm exec -- markdown-quality inspect-profile --root . --ndjson
 npm exec -- markdown-quality --version
 npm exec -- markdown-quality format --help
 ```
@@ -149,23 +154,23 @@ Use `check` to establish the content verdict.
 | `1`  | A completed check found blocking findings or drift, or a repair or preview was refused with zero source writes     |
 | `2`  | Operational failure, such as invalid configuration or arguments, unsafe input, resource exhaustion or stale inputs |
 
-Results report `operationStatus` (`completed`, `previewed`, `refused`, `failed`) separately from `qualityStatus` (`clean`, `findings`, `incomplete`, `not-checked`) and `qualityBasis` (`input`, `candidate`, `applied` or null).
+SDK results report `operationStatus` (`completed`, `previewed`, `refused`, `failed`) separately from `qualityStatus` (`clean`, `findings`, `incomplete`, `not-checked`) and `qualityBasis` (`input`, `candidate`, `applied` or null).
 Only `check` establishes the policy verdict; a successful repair or preview is never check evidence.
 Errors block; warnings block only under `--strict`; information never blocks.
 
 `--diagnostic-display-level info|warning|error` filters human-readable output only.
-Human operation output uses stderr; help, version and complete JSON reports use stdout.
+Human reports use stderr.
+Help, version and `--ndjson` events use stdout.
+[Validate the complete event stream](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/consumer-guide.md#validate-machine-output) with the producer exit status.
 `--quiet` suppresses routine success summaries, while diagnostics, refusals and failures remain visible.
 Delivery failure is exit 2: discard partial stdout, and inspect confirmed filesystem effects before retrying a writer.
 
 ## Resource controls
 
 Every package resource ceiling has a finite default that consumers can raise, lower or disable with `null`.
-`--resource-limit-mode unlimited`, or `{"resourceLimitMode": "unlimited"}` in `.markdown-quality-execution.json`, removes all package ceilings, including bootstrap reads.
-
-`--no-analyzer-limits` removes only analyzer ceilings, and `--max-profile-bytes N` sets the profile bootstrap ceiling.
-Precedence is package defaults, configuration `analyzerLimits`, execution profile, then invocation.
-Unlimited mode cannot remove Node, V8, operating-system or hosting-provider limits and is not a speed claim.
+Use `--max-source-bytes` for each document, `--max-profile-bytes` for the profile bootstrap read and `--max-tool-output-bytes` for delivery.
+Keep finite limits for untrusted inputs.
+See `--help` for capacity and runtime controls.
 
 ## Guides
 

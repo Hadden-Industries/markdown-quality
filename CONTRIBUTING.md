@@ -57,7 +57,8 @@ The projection checks for obsolete companion lock entries before writing and pre
 `npm run check:version` detects drift before packing or full verification.
 
 For CLI changes, use exact Node test selectors and the existing installed consumer corpus's `selection: "cli"` subset before broader release qualification.
-The 3.0 CLI requires `--write` for physical repair; SDK calls retain their existing semantics.
+For physical repairs, test `--dry-run` and `--write` with explicit targets.
+Validate CLI events separately from SDK results.
 
 Use JavaScript ES modules and repository-native parser, schema and CLI boundaries.
 Describe the consumer problem and scope before a substantive change; keep unrelated edits separate.
@@ -110,7 +111,8 @@ A `sentence/fused` finding marked `info` means the formatter left the text as wr
 If the text contains separate sentences, add the missing space or soft line break where you intend the boundary.
 Review the diff and run the focused check again.
 
-`format:markdown` and `check:markdown` invoke this source CLI directly with `--reconcile-inventory git`, so selection is reconciled with tracked Git Markdown; no self-dependency is installed.
+`format:markdown` and `check:markdown` invoke this source CLI directly with `--all` for full Git inventory reconciliation.
+Neither script requires a self-dependency.
 `format` combines `format:code` and guarded Markdown formatting; Prettier's generic invocation excludes Markdown.
 
 The `prettier` package script declares the generic formatting scope once: the repository root with `.gitignore` and `.prettierignore` boundaries, including every supported file under `.github`.

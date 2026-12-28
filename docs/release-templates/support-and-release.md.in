@@ -13,7 +13,8 @@ Development dependencies remain available for independent comparisons.
 
 Keep configuration schema 4 and preset `authored-gfm@2`.
 Review glob patterns before upgrading and regenerate trusted producer profiles with execution schema 4.
-Use result schema 7 and the matching installed validator.
+Use result schema 7 for SDK calls and [event schema 1](consumer-guide.md#validate-machine-output) for the CLI.
+Select physical repair targets explicitly and run full checks from the Git worktree root.
 The [migration guide](migration-guide.md#{{release.migrationAnchor}}) describes the changed tool fields and diagnostic sources.
 The [comparison contract](consumer-guide.md#published-report-comparison) requires exact published schemas.
 

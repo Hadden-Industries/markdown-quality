@@ -31,6 +31,7 @@ These are the contracts for the first-party v5 core.
 | Configuration           | 4       |
 | Effective configuration | 4       |
 | Result                  | 7       |
+| CLI event               | 1       |
 | Execution               | 4       |
 | Qualification           | 4       |
 | Release manifest        | 3       |
@@ -39,7 +40,8 @@ These are the contracts for the first-party v5 core.
 
 Current configuration admission rejects schemas 1 through 3 with migration guidance; omitted markers select the installed contract.
 Every package resource ceiling is overridable and `null` disables one; configuration `analyzerLimits: false` removes only analyzer ceilings.
-`resourceLimitMode: "unlimited"` in an execution profile, or `--resource-limit-mode unlimited`, removes every package ceiling, including bootstrap reads.
+An execution profile can set `resourceLimitMode: "unlimited"` for its policy.
+Only caller controls can raise the limit for reading the profile itself.
 
 Unlimited mode cannot remove Node/V8, operating-system or hosted-provider limits and makes no speed claim.
 Each shipped schema compiles independently without a sibling schema registry.
@@ -83,11 +85,9 @@ Failure retains original content and prevents the caller from treating returned 
 A request refused before its document is admitted, such as an unsafe path, returns `document: null` with its real code in `errors`.
 `validateQualityResult` skips the `requestId` check for that failed report only, so callers see the refusal rather than an identity error.
 
-`markdown-quality format --stdin-request --root PATH --json`, or the same with `normalize`, reads one JSON object from standard input with `path`, optional `requestId`, and canonical `contentBase64`.
-Its request framing is bounded by the effective `maxRequestBytes` (8 MiB by default), resolved from the execution profile and invocation before standard input is read.
-
-The command returns a schema-7 result for the supplied logical path.
-Non-JavaScript callers own framing, request correlation and domain freshness, then write only admitted bytes.
+The CLI accepts strict UTF-8 through [standard input](consumer-guide.md#editor-buffers-and-virtual-filenames).
+Use the SDK for structured requests and schema-7 results.
+Callers own correlation, domain freshness and application of admitted bytes.
 
 `runQuality`, `inspectSelection` and `processLogicalDocument` analyze in the current process.
 `executeQualityRequest(request, options)` invokes the installed analyzer in a fresh Node process with sanitized environment, resolved request/output/deadline/heap ceilings and optional `AbortSignal`.
@@ -142,7 +142,7 @@ Trusted callers may pass `resourceLimitMode` and `executionLimits` to `qualifyGi
 For example, `executionLimits: { maxProfileBytes: null }` disables only that bootstrap ceiling; `resourceLimitMode: "unlimited"` disables all package ceilings.
 
 The qualification request retains the caller layer separately from the profile bytes, reapplies it during staging and checking, and binds the complete effective profile rather than its file hash alone.
-Both bins expose `--resource-limit-mode`, `--max-profile-bytes`, `--max-output-bytes` and `--cleanup-timeout-ms`; the numeric ceiling flags also accept `null`.
+Both binaries expose [capacity and runtime controls](consumer-guide.md#execution-profiles-and-resource-controls), including `--max-profile-bytes`, `--max-tool-output-bytes` and `--cleanup-timeout-ms`.
 
 Early failure reporting uses admitted caller controls before imports or profile admission, then adopts the actual admitted profile policy.
 No candidate document or unread profile can change its own admission budget, and failed/partial output remains an operational failure.
@@ -211,7 +211,7 @@ It also requires explicit `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStage
 `resourceLimitMode` is `configured` by default; `unlimited` removes every package ceiling and is recorded in the resolved policy.
 Resolution precedence is package defaults, configuration `analyzerLimits`, the execution profile, then invocation flags.
 
-The profile itself is read under the bootstrap `maxProfileBytes` ceiling (64 KiB); `--max-profile-bytes N` or unlimited mode sets it before the profile is read.
+The profile itself is read under the bootstrap `maxProfileBytes` ceiling (64 KiB); `--max-profile-bytes N` or an unlimited caller override sets it before the profile is read.
 Runtime declarations are contained regular files bounded by `maxRuntimeDeclarationBytes` (64 KiB).
 Text declares an exact version; Node requires all three version components.
 
@@ -247,11 +247,11 @@ Every staged path and byte, including non-Markdown link targets, contributes to 
 Candidate JavaScript/configuration/dependencies are never executed.
 Failed staging can leave owned partial data; retain it as failure evidence and clean it only after its consumers finish.
 
-Full CLI/API requests with `--reconcile-inventory git` reconcile tracked Markdown within their consumer root, including paths below operational directories skipped by filesystem discovery.
-Root discovery happens before host Git binding and profile resolution; both in-process and bounded operations resolve absolute host Git outside consumer inputs.
-Selected unsafe tracked content fails explicitly; root exclusions can explain it.
+Full CLI checks require the worktree root and reconcile tracked Markdown, including paths below operational boundaries.
+The SDK also supports filesystem discovery outside Git.
+Qualification supplies the verified commit inventory.
+Selected unsafe tracked content fails explicitly.
 
-Non-Git data roots use filesystem discovery; qualification always supplies the verified commit inventory.
 Explicit file requests remain their explicitly chosen scope.
 Missing selected members fail with `MISSING_DOCUMENT` and their canonical relative path.
 Excluded directory names still consume the finite discovery entry budget; their bytes are never read for omission accounting.
@@ -259,8 +259,20 @@ Excluded directory names still consume the finite discovery entry budget; their 
 `qualifyGitMarkdown` requires full `candidateCommitId`/`trustedCommitId` values, absolute native `gitExecutablePath`/`pythonExecutablePath`, the trusted profile, a locked producer archive tuple and an external fresh `outputRoot`.
 It verifies regular committed file bytes through metadata-only Git reads and native Git blob hashes, without status/diff filters or hooks.
 
-For the CLI, read the producer coordinate from the admitted profile.
-Set the root paths, revision IDs and executable paths to those of the approved inputs before running this from the installed capability.
+Run `markdown-quality-qualify-git` from the installed trusted capability.
+Use real disjoint checkout paths and a fresh private output directory outside both trees with an existing parent.
+Avoid linked ancestors.
+Use a trusted-root-relative profile, which defaults to `.markdown-quality-execution.json`.
+Supply the actual workflow revision independently.
+It must match the profile's approved producer commit.
+The producer and workflow IDs require 40 lowercase hex digits, the archive digest 64 and the checkout commits 40 or 64.
+
+Flags override the corresponding child environment inputs `MARKDOWN_QUALITY_CANDIDATE_ROOT`, `MARKDOWN_QUALITY_TRUSTED_ROOT`, `MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID` and `MARKDOWN_QUALITY_TRUSTED_COMMIT_ID`.
+With no operational inputs the binary shows help.
+Any identity requires the full invocation.
+Omit operands, a trailing delimiter, selectors, transform options and `--ndjson`.
+Syntax errors go to stderr.
+Admitted operations emit NDJSON automatically.
 
 ```powershell
 $profile = ".markdown-quality-execution.json"
@@ -270,9 +282,22 @@ npm exec --offline -- markdown-quality-qualify-git `
   --candidate-commit-id $candidateCommitId --trusted-commit-id $trustedCommitId `
   --producer-commit-id $approved.trustedProducer.sourceCommitId `
   --core-archive-sha256 $approved.trustedProducer.coreArchiveSha256 `
+  --workflow-commit-id $workflowCommitId --request-id qualification-1 `
   --git-executable-path $gitExecutablePath --python-executable-path $pythonExecutablePath `
   --output-root $outputRoot
+$status = $LASTEXITCODE
 ```
+
+For automation, capture the original stdout bytes and [validate the stream](consumer-guide.md#validate-machine-output) with operation `qualify-git`, the request ID and a `qualification` object containing the expected `candidateCommitId` and `trustedCommitId`.
+Include other independently verified fields when available.
+The opening `execution` record identifies `immutable-git-markdown`.
+Its `qualification` object also binds `candidateTreeId`, `trustedTreeId`, `producerCommitId`, `coreArchiveSha256`, `workflowCommitId`, `engineSha256`, `profileSha256`, `stagedDataSha256`, `observerSha256`, `windowSha256`, `requiredConsecutiveSamples`, ordered `receiptSha256` hashes and `exitCode`.
+Require `execution-terminal` and the matching producer status.
+Exit 0 means the observed check passed.
+Exit 1 means a completed failing assessment.
+Exit 2 indicates invalid or incomplete execution.
+Keep private receipts and verify their contents before relying on the observation.
+An ordinary checkout check cannot supply this evidence.
 
 In an SDK caller that has loaded the same approved profile, pass its source commit and core digest through the producer option.
 

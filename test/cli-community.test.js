@@ -639,6 +639,66 @@ test("published schema 4 and 6 checks compare and reject a logical substitution"
     message: /read-only physical check reports/u,
   });
 });
+test("consumer guide examples preserve literal scope, effects and editor bytes", (t) => {
+  const guide = readFileSync(
+    join(repository, "docs/consumer-guide.md"),
+    "utf8",
+  ).split(/\r?\n/u);
+  const file = "docs/my [draft].md";
+  const root = consumer(t, { [file]: "Plain.\n", "peer.md": "_text_\n" });
+  fixtureGit(root, "init", "--quiet");
+  fixtureGit(root, "-c", "core.autocrlf=false", "add", ".");
+  function example(line, args, input) {
+    assert.ok(guide.includes("npm exec -- markdown-quality " + line), line);
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      input,
+      windowsHide: true,
+      timeout: fixtureCommandTimeoutMs,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr.toString());
+    return child;
+  }
+  const check = example('check -- "docs/my [draft].md"', ["check", "--", file]);
+  assert.equal(check.stdout.length, 0);
+  assert.ok(check.stderr.length > 0);
+  const inspected = example(
+    'inspect --ndjson --request-id guide-1 -- "docs/my [draft].md"',
+    ["inspect", "--ndjson", "--request-id", "guide-1", "--", file],
+  );
+  const events = readEvents(inspected, {
+    operation: "inspect",
+    requestId: "guide-1",
+    files: [file],
+  });
+  assert.deepEqual(paths(events, "source"), [file]);
+  assert.equal(events.at(-1).type, "inspection-terminal");
+  const raw = example(
+    "check --stdin --ndjson < buffer.txt",
+    ["check", "--stdin", "--ndjson"],
+    "Plain.\n",
+  );
+  const stream = readEvents(raw, { operation: "check" });
+  assert.equal(stream.at(-1).type, "terminal");
+  assert.ok(BigInt(stream[0].stdinRequestBytes) > 7n);
+  example("format --dry-run --all", ["format", "--dry-run", "--all"]);
+  const peer = join(root, "peer.md");
+  assert.equal(readFileSync(peer, "utf8"), "_text_\n");
+  example("format --write --all", ["format", "--write", "--all"]);
+  assert.equal(readFileSync(peer, "utf8"), "*text*\n");
+  for (const [line, args] of [
+    ["format --stdin < buffer.txt", ["format", "--stdin"]],
+    [
+      'format --stdin --stdin-filepath "docs/my [draft].md" < buffer.txt',
+      ["format", "--stdin", "--stdin-filepath", file],
+    ],
+  ]) {
+    const result = example(line, args, "_buffer_\n");
+    assert.deepEqual(result.stdout, Buffer.from("*buffer*\n"));
+    assert.equal(readFileSync(join(root, file), "utf8"), "Plain.\n");
+  }
+});
 test("version projection preserves dependency resolution and validates all inputs before writing", (t) => {
   const root = consumer(t);
   for (const path of [".json-quality.json", ...releaseDocumentationInputs]) {

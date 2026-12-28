@@ -20,14 +20,36 @@ npm exec -- markdown-quality check --root .
 ```
 
 Keep configuration schema 4 and `authored-gfm@2`.
+The CLI now starts in the current directory.
+Pass `--root` explicitly when running elsewhere and use the worktree root for complete checks.
 Regenerate execution profiles against the exact new installed core.
 Use profile schema 4 and the new package, engine, archive and lock identities.
 A schema-3 profile belongs to its original producer.
-Use result schema 7 for new reports.
+Use result schema 7 for new SDK reports.
 Use the installed validator for new results from that package version.
 If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
 Consumers that use the serialized JSON contract can continue to parse reports before validating them.
 [Release notes](support-and-release.md#version-500)
+
+### Migrate command lines
+
+Retired options fail with exit 2.
+Use the [consumer guide](consumer-guide.md#choose-a-command-and-scope) to update scripts and editors.
+
+- Replace `--files-json` with literal arguments.
+  Skip the call when your list is empty.
+  An empty delimiter fails and omitting names on a check requests full discovery.
+- Remove `--reconcile-inventory git`.
+  Full commands reconcile automatically.
+  Supply `--all` or names alongside `--write` or `--dry-run` for physical repairs.
+- Replace `--json` with `--ndjson` and validate the event stream through EOF.
+  Replace `--stdin-request` with UTF-8 `--stdin` and a virtual filename for project policy.
+  Keep JSON/base64 requests in the SDK transport.
+- Replace `--resource-limit-mode` and `--no-analyzer-limits` with explicit [resource controls](consumer-guide.md#execution-profiles-and-resource-controls) appropriate to each measurement.
+  Use `--max-source-bytes`, `--max-total-source-bytes`, `--max-policy-bytes` and `--max-diagnostics` for document, aggregate source, configuration and total diagnostic limits.
+  Use `--max-tool-output-bytes` for delivery and `--max-check-time-ms` for the operation deadline.
+- For [immutable qualification](centralized-contracts.md#trusted-staging-and-observation), remove positional arguments and supply the approved workflow revision.
+  Read NDJSON directly.
 
 ## First-party result identity
 
@@ -75,11 +97,11 @@ Rewrite entries according to the filenames you intend to select or omit.
 | Multi-dot suffixes in `docs/!(*.draft).en.md`                                                 | To select English Markdown and omit draft basenames, put `docs/*.en.md` in `include` and add `docs/*.draft.en.md` to `exclude`. Keep your other entries and extensions as needed.                                      |
 
 Use the [version 5 glob grammar](consumer-guide.md#version-5-glob-patterns) to check bracket classes and supported extglobs.
-For a one-off literal selection, pass `-- 'docs/[draft].md'` or use `--files-json`.
-Literal selection still applies the policy's exclusions.
+For a one-off literal selection, pass `-- 'docs/[draft].md'`.
+Named checks can read ordinary exclusions, while repairs still require permission.
 
 Compare the selected file set with a saved check from the previous package before applying a write.
-With `--reconcile-inventory git`, the report explains how the policy treated each tracked Markdown path.
+A full check explains how the policy treated each tracked Markdown path.
 
 ### Archived check reports
 

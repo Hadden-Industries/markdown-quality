@@ -171,7 +171,8 @@ A packaging error fails the job; an uploaded partial directory is not passing qu
 
 The reusable workflow takes `trusted-repository`, `trusted-commit-id`, `candidate-repository`, `candidate-commit-id`, `profile` and the Boolean `retain-qualification-evidence` inputs.
 It exposes the full identities to its steps as `MQ_TRUSTED_COMMIT_ID`, `MQ_CANDIDATE_COMMIT_ID` and `MQ_WORKFLOW_COMMIT_ID`.
-Local qualification uses the `markdown-quality-qualify-git` bin, which accepts named flags only, or the `qualifyGitMarkdown` API.
+For local qualification, use [the trusted Git checker](centralized-contracts.md#trusted-staging-and-observation) or the `qualifyGitMarkdown` API.
+Pass the approved workflow revision to the checker and verify the NDJSON stream against the expected commits and private receipts.
 
 The repository's own qualification lanes keep finite ceilings.
 An owner-requested profile with `resourceLimitMode: "unlimited"` is a distinct policy; its receipts and window record that mode rather than presenting it as a finite lane.
