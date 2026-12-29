@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the qualifier's oracle admission, correctness and measurement."""
 import gzip
-from contextlib import contextmanager
+from io import BytesIO
 import importlib.util
 import inspect
 import json
@@ -89,17 +89,28 @@ class GeneratedTests(unittest.TestCase):
                 self.attempts.append(prefix)
                 if change == "signal":
                     script = """
-import os, signal, sys, time
+import importlib.util, os, sys
 from pathlib import Path
-owner = os.getppid()
+spec = importlib.util.spec_from_file_location('observer', sys.argv[2])
+observer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(observer)
 Path(sys.argv[1]).write_text(str(os.getpid()))
 print("ready", flush=True)
-time.sleep(0.2)
-if os.getppid() == owner:
-    os.kill(owner, signal.SIGTERM)
-time.sleep(5)
+prefix = Path(sys.argv[3])
+child = '''
+import os, signal, sys, time
+print("ready", file=sys.stderr, flush=True)
+time.sleep(0.5)
+if os.getppid() == int(sys.argv[1]):
+    os.kill(int(sys.argv[2]), signal.SIGTERM)
+time.sleep(10)
+'''
+observer.observe_process([sys.executable, "-B", "-c", child, str(os.getpid()), str(os.getppid())],
+                         prefix.parent, os.environ, prefix.with_suffix(".stdout.json"),
+                         prefix.with_suffix(".stderr.txt"), generated=True)
 """
-                    return fresh([sys.executable, "-B", "-c", script, str(root / "ready")], prefix, generated=True)
+                    return fresh([sys.executable, "-B", "-c", script, str(root / "ready"),
+                                  qualifier.__file__, str(prefix)], prefix, generated=True)
                 if change == "term":
                     handler = signal.getsignal(signal.SIGTERM)
                     self.assertTrue(callable(handler))
@@ -187,6 +198,8 @@ time.sleep(5)
                                  "staging" if change == "staging" else "verification")
                         self.assertEqual(failure["phase"], phase)
                         self.assertTrue(failure["error"])
+                        if change == "cleanup":
+                            self.assertEqual(failure["error"], self.expected_failure)
                         if final:
                             self.assertFalse(list((root / "output").glob("*.tmp")))
                         if change == "signal":
@@ -195,6 +208,7 @@ time.sleep(5)
                                 os.waitpid(pid, os.WNOHANG)
                             self.assertFalse(Path(f"/proc/{pid}").exists())
                             self.assertEqual(self.attempts[0].with_suffix(".driver.stdout.txt").read_bytes(), b"ready\n")
+                            self.assertEqual(self.attempts[0].with_suffix(".stderr.txt").read_bytes(), b"ready\n")
             self.assertFalse((root / "output/failure.json").exists())
             report = json.loads((root / "output/qualification.json").read_bytes())
             self.assertEqual((root / "output/qualification.json").read_bytes(), canonical(report) + b"\n")
@@ -251,22 +265,98 @@ time.sleep(5)
         with patch.object(os, "link", side_effect=OSError("cannot publish")), self.assertRaisesRegex(OSError, "publish"):
             self.exercise(change="publication")
 
-    def test_interruption_during_write_or_cleanup_never_admits_a_report(self):
+    def test_interrupted_report_write(self):
         create = tempfile.NamedTemporaryFile
-        for change in ("write", "cleanup"):
-            @contextmanager
-            def interrupt(**options):
-                with create(**options) as stream:
-                    if change == "write":
-                        stream.write(b'{"partial":')
-                        raise KeyboardInterrupt("write interrupted")
-                    yield stream
-                self.assertTrue((Path(options["dir"]) / "qualification.json").is_file())
+        def partial(**options):
+            stream = create(**options)
+            write = stream.write
+            def interrupt(data):
+                write(data[:5])
+                raise KeyboardInterrupt("write interrupted")
+            stream.write = interrupt
+            return stream
+
+        with (patch.object(tempfile, "NamedTemporaryFile", partial),
+              self.assertRaisesRegex(KeyboardInterrupt, "write interrupted")):
+            self.exercise(change="write", correctness=True)
+
+    def test_interrupted_first_unlink_before_and_after_publication(self):
+        # Audit events occur before the actual OS removal, including tempfile cleanup.
+        pending = []
+        def interrupt(event, args):
+            if pending and event == "os.remove" and Path(args[0]) == Path(pending[-1]):
+                pending.pop()
                 raise KeyboardInterrupt("cleanup interrupted")
 
-            with (self.subTest(change=change), patch.object(tempfile, "NamedTemporaryFile", interrupt),
-                  self.assertRaisesRegex(KeyboardInterrupt, change)):
-                self.exercise(change=change, correctness=True)
+        sys.addaudithook(interrupt)
+        try:
+            for linked in (True, False):
+                self.expected_failure = ("KeyboardInterrupt: cleanup interrupted" if linked
+                                         else "OSError: publication failed")
+                def link(source, destination, publish=os.link):
+                    if linked:
+                        publish(source, destination)
+                    pending.append(source)
+                    if not linked:
+                        raise OSError("publication failed")
+
+                with (self.subTest(linked=linked), patch.object(os, "link", link),
+                      self.assertRaisesRegex(KeyboardInterrupt if linked else OSError,
+                                             "cleanup interrupted" if linked else "publication failed")):
+                    self.exercise(change="cleanup", correctness=True)
+                self.assertFalse(pending)
+        finally:
+            pending.clear()
+
+    def test_rollback_preserves_unrelated_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            published = root / "qualification.json"
+            published.write_bytes(b"existing")
+
+            def replace(source, destination):
+                Path(source).rename(root / "moved")
+                Path(source).write_bytes(b"replacement")
+                raise FileExistsError(destination)
+
+            with (patch.object(os, "link", replace), self.assertRaises(FileExistsError),
+                  qualifier._generated_attempt(root, {}) as attempt):
+                attempt["lastCompleteObservation"] = 6
+            self.assertEqual(published.read_bytes(), b"existing")
+            self.assertEqual([path.read_bytes() for path in root.glob("*.tmp")], [b"replacement"])
+            self.assertEqual(json.loads((root / "failure.json").read_bytes())["lastCompleteObservation"], 6)
+
+    def test_generated_capture_visible_while_child_is_alive(self):
+        script = """
+import sys, time
+from pathlib import Path
+sys.stderr.buffer.write(b"ready\\n")
+sys.stderr.buffer.flush()
+deadline = time.monotonic() + 2
+while Path(sys.argv[1]).read_bytes() != b'ready\\n':
+    if time.monotonic() >= deadline:
+        sys.exit(1)
+    time.sleep(0.01)
+"""
+        with (tempfile.TemporaryDirectory() as temporary,
+              patch.object(qualifier, "sys", SimpleNamespace(platform="win32")),
+              patch.object(qualifier, "windows_job", return_value=lambda: dict(activeDescendants=0))):
+            root = Path(temporary)
+            stderr = root / "child.stderr.txt"
+            command = [sys.executable, "-B", "-c", script, str(stderr)]
+            code, _, _ = qualifier.observe_process(command, root, os.environ, root / "child.stdout.json",
+                                                   stderr, generated=True)
+            self.assertEqual(code, 0)
+
+    def test_short_writes_preserve_the_bounded_prefix(self):
+        class ShortWriter(BytesIO):
+            def write(self, data):
+                return super().write(data[:2])
+
+        target, status = ShortWriter(), {}
+        qualifier._drain(BytesIO(b"abcdef"), target, 5, status)
+        self.assertEqual(target.getvalue(), b"abcde")
+        self.assertEqual(status, dict(truncated=True, complete=True))
 
     def test_only_positive_rss_contributes_to_sample(self):
         members = {os.getpid(): 1, 21: 2, 22: 3, 23: 4}

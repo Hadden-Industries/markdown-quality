@@ -292,7 +292,13 @@ def _drain(pipe, target, limit, status):
         with pipe:
             while chunk := pipe.read1(65536):
                 if limit:
-                    target.write(chunk[:limit])
+                    pending = memoryview(chunk)[:limit]
+                    while pending:
+                        written = target.write(pending)
+                        if not written:
+                            raise OSError("Generated capture made no progress.")
+                        pending = pending[written:]
+                    target.flush()
                 if len(chunk) > limit:
                     status["truncated"] = True
                 limit = max(0, limit - len(chunk))
@@ -777,6 +783,14 @@ def _owner_signals():
         signal.signal(signal.SIGTERM, previous)
 
 
+def _unlink_original(path, original):
+    try:
+        if os.path.samestat(original, path.lstat()):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
 @contextmanager
 def _generated_attempt(output, report):
     from performance_workloads import canonical
@@ -789,16 +803,24 @@ def _generated_attempt(output, report):
         attempt["phase"] = "finalization"
         data = canonical(report) + b"\n"
         ensure(len(data) <= REPORT_LIMIT, "Generated original exceeds the evidence reader limit.")
-        with tempfile.NamedTemporaryFile(dir=output, suffix=".tmp", delete_on_close=False) as stream:
+        with tempfile.NamedTemporaryFile(dir=output, suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            original = os.fstat(stream.fileno())
             stream.write(data)
-            stream.close()
-            original = os.stat(stream.name)
-            # Atomically expose only a closed original, without replacing existing evidence.
-            os.link(stream.name, published)
+        # Atomically expose only a closed original, without replacing existing evidence.
+        os.link(temporary, published)
+        _unlink_original(temporary, original)
     except BaseException as error:
-        # A signal can arrive after linking, including during temporary cleanup.
-        if original is not None and published.exists() and os.path.samestat(original, published.stat()):
-            published.unlink()
+        # The first unlink may itself be interrupted, even when publication failed.
+        if original is not None:
+            for path in (published, temporary):
+                for retry in (True, False):
+                    try:
+                        _unlink_original(path, original)
+                        break
+                    except (KeyboardInterrupt, OSError) as cleanup:
+                        if not retry:
+                            error.add_note(f"Could not remove {path}: {cleanup}")
         bindings = {key: value for key, value in report.items() if key != "corpora"}
         failure = dict(**bindings, **attempt, error=f"{type(error).__name__}: {error}"[:8192])
         with (output / "failure.json").open("xb") as stream:
