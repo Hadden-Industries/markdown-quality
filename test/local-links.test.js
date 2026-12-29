@@ -149,6 +149,18 @@ test("path components require exact directory-entry spelling on every platform",
   assert.equal(findings(report, ["local-target"]).length, 0);
 });
 
+test("named link check reports incomplete spelling observation through the SDK", async (t) => {
+  const root = consumer(t, { "a.md": "[B](b.md)\n", "b.md": "Plain.\n" });
+  const report = await runQuality({
+    root,
+    files: ["a.md"],
+    analyzerLimits: { maxEnumeratedEntries: 1 },
+  });
+  assert.equal(report.exitCode, 2);
+  assert.equal(report.errors[0].code, "LINK_LIMIT");
+  assert.deepEqual(findings(report, linkRules), []);
+});
+
 test("dependency ceilings and freshness are enforced for link targets", async (t) => {
   const root = consumer(
     t,

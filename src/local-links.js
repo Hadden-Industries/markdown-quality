@@ -19,7 +19,12 @@ import {
   isOperationalEntry,
   operationalBoundary,
 } from "./operational-boundaries.js";
-import { exceeds, fail, diagnosticExcerpt } from "./contracts.js";
+import {
+  exceeds,
+  fail,
+  diagnosticExcerpt,
+  OperationError,
+} from "./contracts.js";
 import { collectAnchors, createFragmentResolver } from "./anchors.js";
 import { qualityRuleDefaults } from "./preset.js";
 import { markdownPathPredicate } from "./documents.js";
@@ -150,6 +155,13 @@ export function retainPeerTarget(targets, path, actual, identity) {
     previous.identity = null;
 }
 
+// An unsafe path is a target verdict. Other operation failures leave the
+// observation incomplete and must reach the caller unchanged.
+function propagateObservationFailure(error) {
+  if (error instanceof OperationError && error.code !== "UNSAFE_PATH")
+    throw error;
+}
+
 /** Recheck the peer's original spelling and leaf identity without opening assets.
  * Already published documents have a stronger, handle-based output observation.
  */
@@ -183,8 +195,7 @@ export function createPeerTargetGuard(
               (target.identity === identity || published(actual));
           });
         } catch (error) {
-          if (error.code === "LINK_LIMIT" || error.code === "UNSAFE_SELECTION")
-            throw error;
+          propagateObservationFailure(error);
         }
         if (!valid)
           fail("DEPENDENCY_CHANGED", "A peer's local link target changed.");
@@ -369,7 +380,7 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
           });
       }
     } catch (error) {
-      if (error.code === "UNSAFE_SELECTION") throw error;
+      propagateObservationFailure(error);
       push(
         "links/local-target",
         "error",

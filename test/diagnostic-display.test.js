@@ -2,7 +2,7 @@
 import { readEvents, records } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -27,6 +27,40 @@ function run(root, ...args) {
   );
   assert.equal(child.error, undefined);
   return child;
+}
+
+for (const [limit, present, status] of [
+  ["1", true, 2],
+  ["2", true, 0],
+  ["2", false, 1],
+]) {
+  test(`named link check with entry limit ${limit} and target present=${present} exits ${status}`, (t) => {
+    const files = {
+      "a.md": "[B](b.md)\n",
+      ...(present && { "b.md": "Plain.\n" }),
+    };
+    const root = consumer(t, files);
+    // Count only the source and its target, without a fixture policy file.
+    unlinkSync(join(root, ".markdown-quality.json"));
+    const args = ["check", "--max-enumerated-entries", limit];
+    const human = run(root, ...args);
+    assert.equal(human.status, status, human.stderr);
+    assert.equal(human.stdout, "");
+    assert.equal(human.stderr.includes("LINK_LIMIT"), status === 2);
+    assert.equal(human.stderr.includes("links/local-target"), status === 1);
+    const child = run(root, ...args, "--ndjson");
+    assert.equal(child.status, status);
+    assert.equal(child.stderr.length, 0);
+    const events = readEvents(child, { operation: "check", files: ["a.md"] });
+    assert.deepEqual(
+      records(events, "diagnostic").map((d) => d.rule),
+      status === 1 ? ["local-target"] : [],
+    );
+    if (status === 2) assert.equal(events.at(-1).code, "LINK_LIMIT");
+    assert.deepEqual(readdirSync(root).sort(), Object.keys(files));
+    for (const [path, bytes] of Object.entries(files))
+      assert.equal(readFileSync(join(root, path), "utf8"), bytes);
+  });
 }
 
 test("human display thresholds preserve verdicts and conflict with NDJSON", (t) => {
