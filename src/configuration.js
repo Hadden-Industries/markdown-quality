@@ -226,13 +226,20 @@ function readConfigurationInput(root, config, ceiling, snapshot, checkpoint) {
 /** Independently bind CLI reports to the files admitted before dispatch.
  * Keep only observations, never a second retained copy of the input bytes.
  */
-export function observeCliPolicies({ root, config }, profile, invocation) {
+export function observeCliPolicies(
+  { root, config },
+  profile,
+  invocation,
+  checkpoint,
+) {
   const ceiling = bootstrapCeiling("maxConfigurationBytes", [
     profileLayer(profile.value),
     invocation,
   ]);
   return (config === undefined ? [undefined] : [config, undefined]).map(
-    (path) => readConfigurationInput(root, path, ceiling).observation,
+    (path) =>
+      readConfigurationInput(root, path, ceiling, undefined, checkpoint)
+        .observation,
   );
 }
 

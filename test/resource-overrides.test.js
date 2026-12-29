@@ -771,6 +771,112 @@ test("CLI grouped resources enforce each scalar at the existing resolver and rep
   }
 });
 
+test("ordinary CLI deadline wins over a late profile error", (t) => {
+  const root = consumer(t, {
+    ".markdown-quality-execution.json": " ".repeat(65536 * 20) + "!",
+    "a.md": "_original_\n",
+  });
+  for (const [budget, code] of [
+    ["1", "EXECUTION_TIMEOUT"],
+    ["60000", "INVALID_PROFILE"],
+    ["null", "INVALID_PROFILE"],
+  ]) {
+    const child = invoke([
+      "format",
+      "--write",
+      "a.md",
+      "--root",
+      root,
+      "--ndjson",
+      "--max-check-time-ms",
+      budget,
+      "--max-profile-bytes",
+      "null",
+    ]);
+    assert.equal(child.status, 2, child.stdout + child.stderr);
+    const [failure] = readEvents(child);
+    assert.equal(failure.code, code);
+    assert.equal(failure.stage, "input");
+    assert.equal(failure.writtenPathCount, "0");
+    assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_original_\n");
+  }
+});
+
+test("ordinary CLI deadline interrupts each bootstrap file during reading", (t) => {
+  const profile = ".markdown-quality-execution.json";
+  const policy = ".markdown-quality.json";
+  const invalid = " ".repeat(65536 * 20) + "!";
+  const runtime = JSON.stringify({
+    schemaVersion: 4,
+    runtimes: {
+      node: { file: ".node-version" },
+      python: { file: ".python-version" },
+    },
+  });
+  for (const [target, files, args] of [
+    [profile, {}, []],
+    [".node-version", { [profile]: runtime }, []],
+    [policy, {}, []],
+    ["override.json", {}, ["--config", "override.json"]],
+    [policy, { "override.json": "{}" }, ["--config", "override.json"]],
+  ]) {
+    const root = consumer(t, {
+      ...files,
+      [target]: invalid,
+      "a.md": "_original_\n",
+    });
+    // Only the padded fixture has this size. Expire the clock on its first
+    // actual read, independently of startup cost or other checkpoint counts.
+    const entrypoint = join(root, "expire-during-read.mjs");
+    writeFileSync(
+      entrypoint,
+      `
+      import fs from "node:fs";
+      import {syncBuiltinESMExports} from "node:module";
+      import {mock} from "node:test";
+      import {main} from ${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)};
+      let reads = 0;
+      mock.method(performance, "now", () => reads ? 60001 : 0);
+      const read = fs.readSync;
+      mock.method(fs, "readSync", (fd, ...args) => {
+        const n = read(fd, ...args);
+        if (n && fs.fstatSync(fd).size === ${invalid.length}) reads++;
+        return n;
+      });
+      syncBuiltinESMExports();
+      await main(process.argv.slice(2));
+      process.stderr.write(String(reads));
+    `,
+    );
+    const child = spawnSync(
+      process.execPath,
+      [
+        entrypoint,
+        "format",
+        "--write",
+        "a.md",
+        "--root",
+        root,
+        "--ndjson",
+        ...args,
+        "--max-check-time-ms",
+        "60000",
+        "--max-profile-bytes",
+        "null",
+        "--max-runtime-declaration-bytes",
+        "null",
+        "--max-policy-bytes",
+        "null",
+      ],
+      { windowsHide: true, timeout: fixtureCommandTimeoutMs },
+    );
+    assert.equal(child.status, 2, child.stdout + child.stderr);
+    assert.equal(child.stderr.toString(), "1", target);
+    assert.equal(readEvents(child).at(-1).code, "EXECUTION_TIMEOUT");
+    assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_original_\n");
+  }
+});
+
 test("writer rejects an expired deadline after analysis and reports the cause before publication", (t) => {
   const original = "_original_\n";
   const root = consumer(t, { "a.md": original });

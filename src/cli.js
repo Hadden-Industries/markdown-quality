@@ -105,7 +105,7 @@ export async function main(args = process.argv.slice(2)) {
       { stdinDocument },
       profiles,
       { resolveConsumerRoot },
-      { resolveResourcePolicy },
+      { bootstrapCeiling, resolveResourcePolicy },
       { decode, digest, OperationError },
       { validateRawResult, validateCliOutcome },
       { assertCliRoot, bindCliScope, cliOutcome, cliAuthority },
@@ -126,11 +126,34 @@ export async function main(args = process.argv.slice(2)) {
       ? undefined
       : resolveConsumerRoot(values.root ?? process.cwd());
     if (!raw) assertCliRoot(root);
-    const profileSnapshot = profiles.loadExecutionProfile({
-      root,
-      profile: raw ? {} : values["execution-profile"],
-      invocation,
-    });
+    // The profile can change the resolved deadline, but cannot refund time
+    // spent reading itself or replace an explicit invocation limit.
+    const controller = new AbortController();
+    function applyDeadline(maximum) {
+      cancellation?.dispose();
+      cancellation = createDeadline(
+        maximum,
+        () =>
+          new OperationError(
+            stdin ? "CANCELLED" : "EXECUTION_TIMEOUT",
+            "Operation exceeded its deadline.",
+          ),
+        started,
+        controller,
+      );
+      cancellation.remaining();
+    }
+    applyDeadline(bootstrapCeiling("executionTimeoutMs", [invocation]));
+    cancel = () =>
+      cancellation.abort(
+        new OperationError("CANCELLED", "Operation cancelled."),
+      );
+    process.once("SIGINT", cancel);
+    process.once("SIGTERM", cancel);
+    const profileSnapshot = profiles.loadExecutionProfile(
+      { root, profile: raw ? {} : values["execution-profile"], invocation },
+      cancellation.remaining,
+    );
     const resources = resolveResourcePolicy([
       profiles.profileLayer(profileSnapshot.value),
       invocation,
@@ -142,29 +165,12 @@ export async function main(args = process.argv.slice(2)) {
       cleanupTimeoutMs: limits.cleanupTimeoutMs,
       maxOutputBytes: limits.maxOutputBytes,
     };
-    // Preserve the established stream cancellation code for stdin.
-    cancellation = createDeadline(
-      limits.executionTimeoutMs,
-      () =>
-        new OperationError(
-          stdin ? "CANCELLED" : "EXECUTION_TIMEOUT",
-          "Operation exceeded its deadline.",
-        ),
-      started,
-    );
-    cancel = () =>
-      cancellation.abort(
-        new OperationError("CANCELLED", "Operation cancelled."),
-      );
-    process.once("SIGINT", cancel);
-    process.once("SIGTERM", cancel);
+    applyDeadline(limits.executionTimeoutMs);
     function checkpoint() {
       const remaining = cancellation.remaining();
       delivery?.checkpoint();
       return remaining;
     }
-    checkpoint();
-
     delivery = createDelivery({
       ...failureDelivery,
       checkpoint: cancellation.remaining,
@@ -186,6 +192,8 @@ export async function main(args = process.argv.slice(2)) {
       root,
       profileSnapshot,
       invocation,
+      "ordinary",
+      checkpoint,
     );
     if (command === "inspect-profile") {
       if (ndjson) {
@@ -262,6 +270,7 @@ export async function main(args = process.argv.slice(2)) {
           request,
           profileSnapshot,
           invocation,
+          checkpoint,
         );
     }
 
