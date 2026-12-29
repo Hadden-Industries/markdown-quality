@@ -2,8 +2,8 @@
 /** Temporary SLICE-002 diagnostic. Never produce a lane or release receipt. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { release as osRelease } from "node:os";
 import { downloadEvidence } from "./download-evidence.js";
 import { createRepositoryReader } from "./github-evidence.js";
@@ -13,7 +13,7 @@ import {
 } from "./installed-diagnostic.js";
 import { verifyCoreTree } from "./qualify-distribution-sbom.js";
 import { projectGeneratedCorpusEvidence } from "./generated-corpus-evidence.js";
-import { hash } from "./release-bytes.js";
+import { hash, releaseBytes } from "./release-bytes.js";
 import { nodeSupport } from "./node-matrix.js";
 import { hostIdentity } from "./ci-host.js";
 import { repositoryPython } from "./python-target.js";
@@ -42,7 +42,6 @@ const transports = {
   },
 };
 const env = process.env;
-const python = repositoryPython();
 const probe = (command, ...args) =>
   execFileSync(command, args, { encoding: "utf8", windowsHide: true }).trim();
 
@@ -89,7 +88,7 @@ export function installSubject(root) {
     node: process.version,
     runtime: { node, icu: icu ?? null, unicode: unicode ?? null },
     python: probe(
-      python,
+      repositoryPython(),
       "-I",
       "-c",
       "import platform; print(platform.python_version())",
@@ -110,8 +109,55 @@ subject=json.loads(identity)
 owner["_qualify_generated"](node,package,output,engine=subject["engine"],source=subject["source"])
 `;
 
-function observe(kind, root, { installedCore, subject }) {
-  const output = join(root, kind);
+function runOwner(args) {
+  return spawnSync(repositoryPython(), args, { windowsHide: true });
+}
+
+const workloads = {
+  old: ["owlapi", "webvowl"],
+  generated: ["large-document", "linked-tree"],
+};
+const suffixes = [
+  "stdout.json",
+  "stderr.txt",
+  "workers.json",
+  "process.json",
+  "resources.json",
+  "driver.stdout.txt",
+  "driver.stderr.txt",
+];
+const original = (dir, name) =>
+  releaseBytes(join(dir, name), 64 * 1024 * 1024, name);
+
+// Keep the legacy SDK's Git reconciliation inside the checkout. Only copy
+// named observations, including partial ones, never the staged input trees.
+function retainOld(output, retained) {
+  mkdirSync(retained);
+  if (!lstatSync(output, { throwIfNoEntry: false })) return;
+  assert.ok(lstatSync(output).isDirectory());
+  const entries = new Set(readdirSync(output));
+  const copy = (name) => {
+    if (entries.has(name))
+      writeFileSync(join(retained, name), original(output, name), {
+        flag: "wx",
+      });
+  };
+  copy("qualification.json");
+  for (const name of workloads.old)
+    for (let i = 1; i <= 6; i++)
+      for (const suffix of suffixes) copy(`${name}-${i}.${suffix}`);
+}
+
+export function observe(
+  kind,
+  root,
+  { installedCore, subject },
+  run = runOwner,
+  workspace = process.cwd(),
+) {
+  const retained = join(root, kind);
+  const output =
+    kind === "old" ? join(workspace, basename(root), kind) : retained;
   const args =
     kind === "old"
       ? [
@@ -121,7 +167,7 @@ function observe(kind, root, { installedCore, subject }) {
           "--cli",
           join(installedCore, "src/cli.js"),
           "--corpora",
-          resolve("performance-corpora"),
+          join(workspace, "performance-corpora"),
           "--output",
           output,
         ]
@@ -134,25 +180,105 @@ function observe(kind, root, { installedCore, subject }) {
           output,
           JSON.stringify(subject),
         ];
-  const result = spawnSync(python, args, { windowsHide: true });
+  let result;
+  try {
+    result = run(args);
+  } finally {
+    if (kind === "old") retainOld(output, retained);
+  }
   // Keep owner failures alongside the raw driver streams, out of the job log.
-  mkdirSync(output, { recursive: true });
+  mkdirSync(retained, { recursive: true });
   for (const stream of ["stdout", "stderr"])
     if (result[stream])
-      writeFileSync(join(output, `owner.${stream}.txt`), result[stream], {
+      writeFileSync(join(retained, `owner.${stream}.txt`), result[stream], {
         flag: "wx",
       });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, kind + " observer failed");
-  const bytes = readFileSync(join(output, "qualification.json"));
-  if (kind === "generated") projectGeneratedCorpusEvidence(bytes, subject);
-  const report = JSON.parse(bytes);
+  const digests = readObservations(kind, root, subject, undefined, workspace);
+  if (kind === "generated") {
+    const report = original(retained, "qualification.json");
+    assert.equal(hash(report), digests["qualification.json"]);
+    projectGeneratedCorpusEvidence(report, subject);
+  }
+  return digests;
+}
+
+export function readObservations(
+  kind,
+  root,
+  subject,
+  expected,
+  workspace = process.cwd(),
+) {
+  const dir = join(root, kind);
+  assert.ok(lstatSync(dir).isDirectory());
+  const digests = {};
+  function read(name) {
+    const bytes = original(dir, name);
+    digests[name] = hash(bytes);
+    if (expected) assert.equal(digests[name], expected[name], name);
+    return bytes;
+  }
+  const report = JSON.parse(read("qualification.json"));
   assert.equal(report.node, subject.node);
   assert.equal(report.platform, process.platform);
-  assert.equal(Object.keys(report.corpora).length, 2);
-  for (const corpus of Object.values(report.corpora))
-    assert.equal(corpus.observations.length, 6);
-  return hash(bytes);
+  assert.equal(read("owner.stderr.txt").length, 0);
+  const out = read("owner.stdout.txt");
+  if (kind === "old")
+    assert.deepEqual(JSON.parse(out), {
+      passed: true,
+      output: join(workspace, basename(root), kind),
+    });
+  else assert.equal(out.length, 0);
+  readSamples(kind, report, read);
+  assert.deepEqual(readdirSync(dir).sort(), Object.keys(digests).sort());
+  return digests;
+}
+
+export function readSamples(kind, report, read) {
+  assert.deepEqual(Object.keys(report.corpora), workloads[kind]);
+  for (const [name, { observations }] of Object.entries(report.corpora)) {
+    assert.equal(observations.length, 6);
+    for (const [index, observation] of observations.entries()) {
+      const prefix = `${name}-${index + 1}.`;
+      const sample = (suffix) => read(prefix + suffix);
+      const receipt = { ...observation };
+      if (kind === "generated") delete receipt.semanticResultSha256;
+      assert.equal(hash(sample("stdout.json")), receipt.resultSha256);
+      assert.equal(hash(sample("stderr.txt")), receipt.stderrSha256);
+      const workers = sample("workers.json");
+      assert.equal(hash(workers), receipt.workerCountSha256);
+      assert.ok(
+        Number.isSafeInteger(receipt.workerCount) && receipt.workerCount > 0,
+      );
+      assert.equal(workers.toString(), `{"workers":${receipt.workerCount}}\n`);
+      assert.equal(sample("driver.stderr.txt").length, 0);
+      for (const suffix of ["resources.json", "driver.stdout.txt"])
+        assert.deepEqual(JSON.parse(sample(suffix)), receipt, prefix + suffix);
+      const fields = [
+        "elapsedMs",
+        "peakTreeBytes",
+        "memoryMetric",
+        "cpuIncludesUnreapedDescendants",
+        "userCpuMsIncludingDriver",
+        "kernelCpuMsIncludingDriver",
+        "activeDescendants",
+        "timedOut",
+        "exitCode",
+        "resultSha256",
+        "stderrSha256",
+        ...(process.platform === "win32"
+          ? ["processesIncludingDriver"]
+          : ["sampledProcessesIncludingDriver", "memorySamples"]),
+      ];
+      assert.deepEqual(
+        JSON.parse(sample("process.json")),
+        Object.fromEntries(fields.map((key) => [key, receipt[key]])),
+        prefix + "process.json",
+      );
+    }
+  }
 }
 
 function measure(root) {
@@ -202,12 +328,34 @@ function measure(root) {
   binding.subject = installation.subject;
   binding.receipt = installation.receipt;
   const failures = [];
+  const originals = {};
   for (const kind of ["old", "generated"]) {
     try {
       phase(kind, () => {
-        binding.phases[kind].reportSha256 = observe(kind, root, installation);
+        originals[kind] = observe(kind, root, installation);
+        binding.phases[kind].reportSha256 =
+          originals[kind]["qualification.json"];
       });
     } catch (error) {
+      failures.push(error);
+    }
+  }
+  // The other owner may have run for minutes since the first read.
+  for (const [kind, expected] of Object.entries(originals)) {
+    try {
+      const retained = readObservations(
+        kind,
+        root,
+        installation.subject,
+        expected,
+      );
+      assert.equal(
+        retained["qualification.json"],
+        binding.phases[kind].reportSha256,
+      );
+    } catch (error) {
+      binding.phases[kind].status = "failed";
+      save();
       failures.push(error);
     }
   }

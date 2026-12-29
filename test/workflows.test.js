@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join } from "node:path";
+import { consumer } from "./helpers.js";
+import { observe, readObservations } from "../scripts/calibrate-workloads.mjs";
+import { hash } from "../scripts/release-bytes.js";
+import { defaultReconciliationInventory } from "../src/documents.js";
 import { parse } from "yaml";
 import { checkWorkflows } from "../scripts/check-workflows.js";
 import { candidateJobNames } from "../scripts/node-matrix.js";
@@ -595,6 +606,142 @@ test("temporary workload calibration is opt-in, read-only and retains only obser
     ),
   ]);
   assert.equal(upload.with["if-no-files-found"], "error");
+});
+
+test("legacy calibration stages under checkout Git and retains only observer files on failure", (t) => {
+  const root = consumer(t);
+  const workspace = consumer(t);
+  mkdirSync(join(workspace, ".git"));
+  let staged;
+  const run = (args) => {
+    const output = args.at(-1);
+    staged = join(output, "owlapi-data");
+    mkdirSync(staged, { recursive: true });
+    writeFileSync(join(staged, "input.json"), "{}");
+    writeFileSync(join(output, "extra.txt"), "unrelated");
+    writeFileSync(join(output, "owlapi-1.stdout.json"), "partial");
+    return {
+      status: 1,
+      stderr: Buffer.from("failed"),
+      stdout: Buffer.alloc(0),
+    };
+  };
+  assert.throws(
+    () => observe("old", root, { installedCore: root }, run, workspace),
+    /observer failed/u,
+  );
+  assert.equal(staged, join(workspace, basename(root), "old", "owlapi-data"));
+  assert.equal(defaultReconciliationInventory(staged), "git");
+  assert.deepEqual(readdirSync(join(root, "old")).sort(), [
+    "owlapi-1.stdout.json",
+    "owner.stderr.txt",
+    "owner.stdout.txt",
+  ]);
+});
+
+test("calibration reopens both phases and rejects missing, exchanged or modified originals", (t) => {
+  const root = consumer(t);
+  const subject = { node: process.version };
+  for (const [kind, names] of Object.entries({
+    old: ["owlapi", "webvowl"],
+    generated: ["large-document", "linked-tree"],
+  })) {
+    const dir = join(root, kind);
+    mkdirSync(dir);
+    const put = (name, data) => writeFileSync(join(dir, name), data);
+    put(
+      "owner.stdout.txt",
+      kind === "old"
+        ? JSON.stringify({
+            passed: true,
+            output: join(process.cwd(), basename(root), kind),
+          })
+        : "",
+    );
+    put("owner.stderr.txt", "");
+    const corpora = {};
+    for (const name of names) {
+      const observations = [];
+      corpora[name] = { observations };
+      for (let i = 1; i <= 6; i++) {
+        const prefix = name + "-" + i + ".";
+        const raw = JSON.stringify({ name });
+        const workers = '{"workers":1}\n';
+        const timing = {
+          elapsedMs: i,
+          peakTreeBytes: 100,
+          activeDescendants: 0,
+          timedOut: false,
+          exitCode: 1,
+          memoryMetric: "fixture",
+          cpuIncludesUnreapedDescendants: process.platform === "win32",
+          userCpuMsIncludingDriver: 1,
+          kernelCpuMsIncludingDriver: 0,
+          ...(process.platform === "win32"
+            ? { processesIncludingDriver: 2 }
+            : { sampledProcessesIncludingDriver: 2, memorySamples: 1 }),
+          resultSha256: hash(raw),
+          stderrSha256: hash(""),
+        };
+        const receipt = {
+          ...timing,
+          workerCount: 1,
+          workerCountSha256: hash(workers),
+        };
+        observations.push(
+          kind === "old"
+            ? receipt
+            : { ...receipt, semanticResultSha256: hash(raw) },
+        );
+        for (const [suffix, data] of Object.entries({
+          "stdout.json": raw,
+          "stderr.txt": "",
+          "process.json": JSON.stringify(timing),
+          "resources.json": JSON.stringify(receipt),
+          "workers.json": workers,
+          "driver.stdout.txt": JSON.stringify(receipt),
+          "driver.stderr.txt": "",
+        }))
+          put(prefix + suffix, data);
+      }
+    }
+    put(
+      "qualification.json",
+      JSON.stringify({ ...subject, platform: process.platform, corpora }),
+    );
+    const read = () => readObservations(kind, root, subject);
+    const original = read();
+    const first = names[0] + "-1.";
+    for (const name of ["qualification.json", first + "driver.stdout.txt"]) {
+      const saved = readFileSync(join(dir, name));
+      put(name, saved.toString() + "\n");
+      assert.throws(() => readObservations(kind, root, subject, original), {
+        message: new RegExp(name, "u"),
+      });
+      put(name, saved);
+    }
+    for (const [name, replacement] of [
+      [first + "stdout.json", null],
+      [first + "stderr.txt", "changed"],
+      [first + "workers.json", "{"],
+      [first + "process.json", "{}"],
+      [first + "resources.json", "{}"],
+      [
+        first + "driver.stdout.txt",
+        readFileSync(join(dir, names[0] + "-2.driver.stdout.txt")),
+      ],
+      [first + "driver.stderr.txt", "changed"],
+      ["qualification.json", "{}"],
+    ]) {
+      const path = join(dir, name);
+      const saved = readFileSync(path);
+      if (replacement === null) rmSync(path);
+      else put(name, replacement);
+      assert.throws(read, undefined, name);
+      put(name, saved);
+    }
+    assert.deepEqual(read(), original);
+  }
 });
 
 test("manual diagnostics and fixture qualification cannot masquerade as full CI", () => {
