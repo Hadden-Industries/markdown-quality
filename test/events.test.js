@@ -1217,27 +1217,97 @@ test("opening admission binds policy files, profile members and limits before pr
     assert.throws(() => eventState(changed), { code: "INVALID_EVENT" });
   }
 });
+test("CLI authority rejects inconsistent observed controls before write admission", async (t) => {
+  const { bindCliScope, cliAuthority } = await import("../src/cli-scope.js");
+  const { loadConfiguration } = await import("../src/configuration.js");
+  const root = consumer(t, {
+    "a.md": "_a_\n",
+    "p/one.json": '{"schemaVersion":4}',
+  });
+  const options = {
+    root,
+    mode: "format",
+    files: ["a.md"],
+    executionProfile: "p/one.json",
+  };
+  const internal = {
+    cliScope: bindCliScope(root, options.mode, options.files),
+  };
+  const context = loadConfiguration(options);
+  assert.equal(context.profile.origin.path, "p/one.json");
+  cliAuthority(context, options, internal);
+  for (const mutate of [
+    (c) => (c.profile.origin.path = "p\\one.json"),
+    (c) => (c.profile.origin.path = "p/\ud800.json"),
+    (c) => (c.observations[0].member = "p\\policy.json"),
+    (c) => c.observations.push({ ...c.profile.observation, member: "p\\node" }),
+    (c) => (c.profile.origin.bytesSha256 = sha("other")),
+  ]) {
+    const changed = structuredClone(context);
+    mutate(changed);
+    assert.throws(() => cliAuthority(changed, options, internal), {
+      code: "UNSAFE_SELECTION",
+    });
+  }
+});
 test(
-  "literal backslash profile cannot authorize a replacement",
+  "literal backslash controls cannot authorize a replacement in any output mode",
   { skip: process.platform === "win32" },
   (t) => {
-    const path = "p\\one.json";
     const root = consumer(t, {
       "a.md": "_a_\n",
-      [path]: '{"schemaVersion":4}',
+      "p\\one.json": '{"schemaVersion":4}',
+      "p\\policy.json": '{"include":["**/*.md"]}',
     });
-    for (const options of [[], ["--no-capacity-limits"]]) {
-      const failure = receive(
-        root,
-        ["format", "--write", "--execution-profile", path, ...options, "a.md"],
-        2,
-      );
-      assert.equal(failure.length, 1);
-      assert.equal(failure[0].writtenPathCount, "0");
-      assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+    for (const control of [
+      ["--execution-profile", "p\\one.json"],
+      ["--config", "p\\policy.json"],
+    ]) {
+      for (const options of [[], ["--no-capacity-limits"]]) {
+        const args = ["format", "--write", ...control, ...options, "a.md"];
+        for (const mode of [[], ["--quiet"]]) {
+          const child = spawnSync(process.execPath, [cli, ...args, ...mode], {
+            cwd: root,
+            windowsHide: true,
+            timeout: 30000,
+          });
+          assert.ifError(child.error);
+          assert.equal(child.status, 2);
+          assert.match(child.stderr.toString(), /UNSAFE_SELECTION/);
+          assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+        }
+        const failure = receive(root, args, 2);
+        assert.equal(failure.length, 1);
+        assert.equal(failure[0].code, "UNSAFE_SELECTION");
+        assert.equal(failure[0].writtenPathCount, "0");
+        assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
+      }
     }
   },
 );
+test("native separators resolve to canonical control names before replacement", (t) => {
+  const root = consumer(t, {
+    "a.md": "_a_\n",
+    "p/one.json": '{"schemaVersion":4}',
+    "p/policy.json": '{"include":["**/*.md"]}',
+  });
+  const [opening] = receive(
+    root,
+    [
+      "format",
+      "--write",
+      "--execution-profile",
+      join("p", "one.json"),
+      "--config",
+      join("p", "policy.json"),
+      "a.md",
+    ],
+    0,
+  );
+  assert.equal(opening.profile.path, "p/one.json");
+  assert.equal(opening.configurationOrigin.path, "p/policy.json");
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*a*\n");
+});
 test("completed backlink inventory includes even unrelated Markdown reads", (t) => {
   const root = consumer(t, {
     "a.md": "# Cafe\u0301\n",

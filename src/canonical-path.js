@@ -12,6 +12,15 @@ export function isCanonicalRelativePath(path) {
   );
 }
 
+/** A control observed in multiple roles must retain one canonical name and
+ * byte identity. A null digest records a verified absence. */
+export function recordControlIdentity(identities, path, sha) {
+  if (!isCanonicalRelativePath(path) || !path.isWellFormed()) return false;
+  if (identities.has(path)) return identities.get(path) === sha;
+  identities.set(path, sha);
+  return true;
+}
+
 /** A virtual identity and a discovered document use the same dialect rule. */
 export function hasUnsupportedDialect(path) {
   return path.split("/").at(-1).toLowerCase().endsWith(".mdx");

@@ -4,6 +4,7 @@ import { dirname, join, parse, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { safePath, verifyGitBoundary } from "./consumer-root.js";
 import { fail, decode } from "./contracts.js";
+import { recordControlIdentity } from "./canonical-path.js";
 import { bindGitExecutable, bindGitExclusions, readGit } from "./host-git.js";
 import { fileIdentity } from "./regular-file.js";
 import { directoryIdentity } from "./private-directory.js";
@@ -270,6 +271,20 @@ function membership(root, git, limits, files, exclusions, virtual) {
   return rows;
 }
 
+/** Admit observed names after native separator resolution, independently of
+ * rendering. Inspection has no policy inputs, and inline profiles have no file. */
+export function assertCliControls({ origin }, observations) {
+  const identities = new Map();
+  function admit(path, sha) {
+    if (!recordControlIdentity(identities, path, sha))
+      refuse(
+        "CLI control paths must be canonical and identify consistent inputs.",
+      );
+  }
+  if (origin.kind !== "inline") admit(origin.path, origin.bytesSha256);
+  for (const item of observations) admit(item.member, item.sha256 ?? null);
+}
+
 /** Reobserve the same boundary in the worker and writer. No caller-supplied
  * claim of standalone status substitutes for filesystem or Git inspection.
  */
@@ -325,6 +340,7 @@ export function cliAuthority(context, options, internal) {
     )
   )
     fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
+  assertCliControls(context.profile, context.observations);
   recheckObservations(context.observations, undefined, checkpoint);
   const decisions = policies.map(createPathDecision);
   if (scope.virtual)

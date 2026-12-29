@@ -6,6 +6,7 @@ import { canonicalJson, digest, residualAllowed } from "./contracts.js";
 import {
   hasUnsupportedDialect,
   isCanonicalRelativePath,
+  recordControlIdentity,
 } from "./canonical-path.js";
 import { compilePathPattern, exclusionMatch } from "./path-pattern.js";
 import { createPathDecision } from "./documents.js";
@@ -395,10 +396,7 @@ function validateOpening(open) {
   // A file observed in more than one opening role still has one byte identity.
   const identities = new Map();
   function member(path, sha) {
-    if (!isCanonicalRelativePath(path) || !path.isWellFormed()) return false;
-    if (identities.has(path)) return identities.get(path) === sha;
-    identities.set(path, sha);
-    return true;
+    return recordControlIdentity(identities, path, sha);
   }
   const policy = ({
     configurationOrigin: origin,

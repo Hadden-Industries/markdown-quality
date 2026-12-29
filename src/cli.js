@@ -108,7 +108,13 @@ export async function main(args = process.argv.slice(2)) {
       { bootstrapCeiling, resolveResourcePolicy },
       { decode, digest, OperationError },
       { validateRawResult, validateCliOutcome },
-      { assertCliRoot, bindCliScope, cliOutcome, cliAuthority },
+      {
+        assertCliRoot,
+        assertCliControls,
+        bindCliScope,
+        cliOutcome,
+        cliAuthority,
+      },
       { renderSummary },
     ] = await Promise.all([
       import("./operation.js"),
@@ -196,6 +202,7 @@ export async function main(args = process.argv.slice(2)) {
       checkpoint,
     );
     if (command === "inspect-profile") {
+      assertCliControls(profileSnapshot, profileSnapshot.runtimeObservations);
       if (ndjson) {
         await sendEvents({ profile, trusted: { profileSnapshot } });
         return;
@@ -265,13 +272,18 @@ export async function main(args = process.argv.slice(2)) {
         trusted.policyObservations = context.observations.filter(
           (item) => item.role === "configuration",
         );
-      } else
+      } else {
         trusted.policyObservations = observeCliPolicies(
           request,
           profileSnapshot,
           invocation,
           checkpoint,
         );
+        assertCliControls(profileSnapshot, [
+          ...profileSnapshot.runtimeObservations,
+          ...trusted.policyObservations,
+        ]);
+      }
     }
 
     checkpoint();
