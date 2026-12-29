@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the qualifier's oracle admission, correctness and measurement."""
 import gzip
+from contextlib import contextmanager
 import importlib.util
 import inspect
 import json
@@ -10,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -42,7 +44,16 @@ class GeneratedTests(unittest.TestCase):
             policy = b'{"preset":"authored-gfm@2"}\n'
             staged = {}
             self.attempts = []
-            def prepare(name, directory, *, timings):
+            original_prepare = workloads.prepare_workload
+            definitions = json.loads(workloads.DEFINITIONS.read_bytes())
+            definitions["large-document"]["policy"]["layout"]["tabWidth"] = 4
+            altered = root / "definitions.json"
+            altered.write_bytes(workloads.canonical(definitions))
+
+            def prepare(name, directory, *, timings, attempt):
+                if change == "construction":
+                    with patch.object(workloads, "DEFINITIONS", altered):
+                        return original_prepare(name, directory, timings=timings, attempt=attempt)
                 self.assertNotIn(name, staged)
                 self.assertFalse(directory.is_relative_to(root / "output"))
                 answer = dict(schemaVersion=7, selection=dict(files=["a.md"]), errors=[],
@@ -60,19 +71,35 @@ class GeneratedTests(unittest.TestCase):
                 manifest = workloads.generated_manifest(directory, name, 1, "", [("a.md", "# A\n")], policy)
                 definition["manifestSha256"] = manifest["sha256"]
                 manifest["definitionSha256"] = qualifier.digest(workloads.canonical(definition))
+                attempt["definitionSha256"] = manifest["definitionSha256"]
                 case = workloads.Workload(name, directory, definition, manifest, policy, answer)
                 case.verify_staging()
                 staged[name] = case
                 timings.update(constructionMs=1, verificationMs=[1])
                 return case
 
-            def launch(command, prefix):
+            fresh = qualifier._fresh_observer
+            def launch(command, prefix, *, generated):
+                self.assertTrue(generated)
                 name = command[-1]
                 case = staged[name]
                 self.assertEqual(command[-4:], [POLICY_PATH, str(package), "5.0.0", name])
                 self.assertEqual(command[5], str(case.root))
                 self.assertEqual(command[2], "--observe-correctness" if correctness else "--observe")
                 self.attempts.append(prefix)
+                if change == "signal":
+                    script = """
+import os, signal, sys, time
+from pathlib import Path
+owner = os.getppid()
+Path(sys.argv[1]).write_text(str(os.getpid()))
+print("ready", flush=True)
+time.sleep(0.2)
+if os.getppid() == owner:
+    os.kill(owner, signal.SIGTERM)
+time.sleep(5)
+"""
+                    return fresh([sys.executable, "-B", "-c", script, str(root / "ready")], prefix, generated=True)
                 if change == "term":
                     handler = signal.getsignal(signal.SIGTERM)
                     self.assertTrue(callable(handler))
@@ -125,7 +152,14 @@ class GeneratedTests(unittest.TestCase):
                     prefix.with_suffix(".resources.json").write_text(json.dumps(receipt))
                 return receipt
 
-            with (patch.object(workloads, "prepare_workload", side_effect=prepare),
+            canonical = workloads.canonical
+            def serialize(value):
+                if change == "serialization" and isinstance(value, dict) and "corpora" in value:
+                    raise KeyboardInterrupt("report interrupted")
+                return canonical(value)
+
+            with (patch.object(workloads, "canonical", side_effect=serialize),
+                  patch.object(workloads, "prepare_workload", side_effect=prepare),
                   patch.object(qualifier, "_fresh_observer", side_effect=launch, create=True),
                   patch.object(subprocess, "check_output", return_value=b"v26.15.0\n")):
                 try:
@@ -140,16 +174,30 @@ class GeneratedTests(unittest.TestCase):
                         self.assertEqual(failure["engine"], engine)
                         self.assertEqual(failure["package"], identity)
                         self.assertEqual(failure["platform"], qualifier.sys.platform)
-                        self.assertEqual(failure["workload"], "large-document")
-                        self.assertEqual(failure["definitionSha256"], staged["large-document"].manifest["definitionSha256"])
-                        self.assertEqual(failure["observation"], len(self.attempts))
-                        self.assertEqual(failure["lastCompleteObservation"], len(self.attempts) - 1)
-                        phase = ("observer" if change in ("killed", "term") else
+                        final = change in ("serialization", "publication", "cleanup", "write")
+                        name = "linked-tree" if final else "large-document"
+                        self.assertEqual(failure["workload"], name)
+                        definition = definitions[name] if change == "construction" else staged[name].definition
+                        self.assertEqual(failure["definitionSha256"], qualifier.digest(canonical(definition)))
+                        index = (1 if correctness else 6) if final else len(self.attempts)
+                        self.assertEqual(failure["observation"], index)
+                        self.assertEqual(failure["lastCompleteObservation"], index if final else max(0, index - 1))
+                        phase = ("finalization" if final else "construction" if change == "construction" else
+                                 "observer" if change in ("killed", "term", "signal") else
                                  "staging" if change == "staging" else "verification")
                         self.assertEqual(failure["phase"], phase)
                         self.assertTrue(failure["error"])
+                        if final:
+                            self.assertFalse(list((root / "output").glob("*.tmp")))
+                        if change == "signal":
+                            pid = int((root / "ready").read_text())
+                            with self.assertRaises(ChildProcessError):
+                                os.waitpid(pid, os.WNOHANG)
+                            self.assertFalse(Path(f"/proc/{pid}").exists())
+                            self.assertEqual(self.attempts[0].with_suffix(".driver.stdout.txt").read_bytes(), b"ready\n")
             self.assertFalse((root / "output/failure.json").exists())
             report = json.loads((root / "output/qualification.json").read_bytes())
+            self.assertEqual((root / "output/qualification.json").read_bytes(), canonical(report) + b"\n")
             self.assertEqual(report["schemaVersion"], 2)
             self.assertEqual(report["source"], source)
             self.assertEqual(report["mode"], "correctness" if correctness else "measured")
@@ -182,9 +230,43 @@ class GeneratedTests(unittest.TestCase):
         with patch.object(qualifier, "sys", linux):
             self.exercise(correctness=True)
             self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
-            with self.assertRaises(InterruptedError):
+            with self.assertRaises(KeyboardInterrupt):
                 self.exercise(change="term")
             self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+    @unittest.skipUnless(sys.platform == "linux", "Requires Linux sessions and SIGTERM")
+    def test_imported_owner_cancels_a_live_observer(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        with self.assertRaises(KeyboardInterrupt):
+            self.exercise(change="signal", correctness=True)
+        self.assertEqual(len(self.attempts), 1)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_construction_and_finalization_failures(self):
+        with self.assertRaisesRegex(ValueError, "policySha256"):
+            self.exercise(change="construction", correctness=True)
+        self.assertEqual(self.attempts, [])
+        with self.assertRaises(KeyboardInterrupt):
+            self.exercise(change="serialization", correctness=True)
+        with patch.object(os, "link", side_effect=OSError("cannot publish")), self.assertRaisesRegex(OSError, "publish"):
+            self.exercise(change="publication")
+
+    def test_interruption_during_write_or_cleanup_never_admits_a_report(self):
+        create = tempfile.NamedTemporaryFile
+        for change in ("write", "cleanup"):
+            @contextmanager
+            def interrupt(**options):
+                with create(**options) as stream:
+                    if change == "write":
+                        stream.write(b'{"partial":')
+                        raise KeyboardInterrupt("write interrupted")
+                    yield stream
+                self.assertTrue((Path(options["dir"]) / "qualification.json").is_file())
+                raise KeyboardInterrupt("cleanup interrupted")
+
+            with (self.subTest(change=change), patch.object(tempfile, "NamedTemporaryFile", interrupt),
+                  self.assertRaisesRegex(KeyboardInterrupt, change)):
+                self.exercise(change=change, correctness=True)
 
     def test_only_positive_rss_contributes_to_sample(self):
         members = {os.getpid(): 1, 21: 2, 22: 3, 23: 4}
@@ -227,6 +309,61 @@ class GeneratedTests(unittest.TestCase):
                         self.assertEqual(len(data), limit)
                         self.assertEqual(receipt[key], qualifier.digest(byte * limit))
 
+    def test_generated_validator_inherits_bounded_driver_streams(self):
+        script = """
+import importlib.util, json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+spec = importlib.util.spec_from_file_location('observer', sys.argv[1])
+observer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(observer)
+prefix = Path(sys.argv[2])
+def measure(*args, **kwargs):
+    result = dict(schemaVersion=7, package=dict(version='5.0.0'), engine={}, effectiveConfigurationSha256='',
+                  operationStatus='completed', qualityStatus='clean', selection=dict(files=[]),
+                  diagnostics=[], errors=[], exitCode=0)
+    prefix.with_suffix('.stdout.json').write_text(json.dumps(result))
+    prefix.with_suffix('.stderr.txt').write_bytes(b'')
+    return 0, None, dict(activeDescendants=0, timedOut=False)
+def command(node, cli, action, *args, **kwargs):
+    if action == '--validate-result':
+        return [sys.executable, '-B', '-c', "import sys; sys.stderr.buffer.write(b'x'*8388609)"]
+    return []
+observer.observe_process = measure
+observer.performance_driver_command = command
+observer.observe_owned('node', prefix, prefix.parent, prefix, 'policy', False, (prefix.parent, '5.0.0'), 'large-document')
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary) / "validator"
+            command = [sys.executable, "-B", "-c", script, qualifier.__file__, str(prefix)]
+            with self.assertRaisesRegex(ValueError, "exceeded"):
+                qualifier._fresh_observer(command, prefix, generated=True)
+            self.assertEqual(prefix.with_suffix(".driver.stderr.txt").read_bytes(), b"x" * qualifier.OUTPUT_LIMIT)
+            process = json.loads(prefix.with_suffix(".process.json").read_bytes())
+            self.assertEqual(process["resultSha256"], qualifier.digest(prefix.with_suffix(".stdout.json").read_bytes()))
+            self.assertEqual(qualifier._fresh_observer(command, prefix)["exitCode"], 0)
+            self.assertEqual(prefix.with_suffix(".driver.stderr.txt").stat().st_size, qualifier.OUTPUT_LIMIT + 1)
+
+    def test_rejects_deep_errors_before_formatting_resources(self):
+        errors = [0] * 20000
+        for _ in range(250):
+            errors = [errors]
+        result = dict(schemaVersion=7, package=dict(version="5.0.0"), engine={}, effectiveConfigurationSha256="",
+                      operationStatus="failed", qualityStatus="unknown", selection=dict(files=[]),
+                      diagnostics=[], errors=errors, exitCode=1)
+        with tempfile.TemporaryDirectory() as temporary:
+            prefix = Path(temporary) / "invalid"
+            raw = workloads.canonical(result)
+            prefix.with_suffix(".stdout.json").write_bytes(raw)
+            prefix.with_suffix(".stderr.txt").write_bytes(b"")
+            with (patch.object(qualifier, "observe_process", return_value=(1, None, dict(activeDescendants=0, timedOut=False))),
+                  self.assertRaisesRegex(ValueError, "failed")):
+                qualifier.observe_owned("node", prefix, prefix.parent, prefix, POLICY_PATH,
+                                        False, (prefix.parent, "5.0.0"), "large-document")
+            self.assertFalse(prefix.with_suffix(".resources.json").exists())
+            process = json.loads(prefix.with_suffix(".process.json").read_bytes())
+            self.assertEqual(process["resultSha256"], qualifier.digest(raw))
+
     def test_interrupted_driver_is_reaped_without_losing_partial_output(self):
         processes = []
         class ShortDeadline(subprocess.Popen):
@@ -246,6 +383,30 @@ class GeneratedTests(unittest.TestCase):
             self.assertIsNotNone(processes[0].returncode)
             self.assertEqual(prefix.with_suffix(".driver.stdout.txt").read_bytes().strip(), b"started")
             self.assertEqual(prefix.with_suffix(".driver.stderr.txt").read_bytes(), b"")
+
+    def test_generated_wait_interruption_reaps_the_started_driver(self):
+        processes = []
+        class InterruptWait(subprocess.Popen):
+            def wait(self, timeout=None):
+                if timeout == 150:
+                    processes.append(self)
+                    deadline = time.monotonic() + 5
+                    while not marker.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    raise KeyboardInterrupt()
+                return super().wait(timeout=timeout)
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "Popen", InterruptWait):
+            prefix = Path(temporary) / "aborted"
+            marker = Path(temporary) / "ready"
+            command = [sys.executable, "-B", "-c",
+                       "import pathlib, sys, time; print('started', flush=True); pathlib.Path(sys.argv[1]).touch(); time.sleep(60)",
+                       str(marker)]
+            with self.assertRaises(KeyboardInterrupt):
+                qualifier._fresh_observer(command, prefix, generated=True)
+            self.assertTrue(marker.exists())
+            self.assertIsNotNone(processes[0].returncode)
+            self.assertEqual(prefix.with_suffix(".driver.stdout.txt").read_bytes().strip(), b"started")
 
     def test_generated_refusals(self):
         for change, reason in (("slow", "30000"), ("driver", "non-driver"),

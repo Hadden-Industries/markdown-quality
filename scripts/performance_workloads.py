@@ -236,13 +236,16 @@ def _check_construction(params):
         raise ValueError("Workload construction exceeds the analyzer envelope.")
 
 
-def prepare_workload(name, root, *, timings=None):
+def prepare_workload(name, root, *, timings=None, attempt=None):
     """Create one exclusive data root and check it before any child may run."""
     started = time.perf_counter()
     definitions = json.loads(DEFINITIONS.read_bytes())
+    definition = definitions[name]
+    definition_digest = sha256(canonical(definition))
+    if attempt is not None:
+        attempt["definitionSha256"] = definition_digest
     if set(definitions) != {"large-document", "linked-tree"}:
         raise ValueError("Expected the two repository-owned workloads.")
-    definition = definitions[name]
     _compare("revision", 1, definition["revision"])
     invocation = dict(mode="check", config=CORPUS_POLICY, analyzerLimits={"maxDocumentDiagnostics": None})
     _compare("invocation", invocation, definition["invocation"])
@@ -250,7 +253,7 @@ def prepare_workload(name, root, *, timings=None):
     _check_construction(params)
     expected = _expected(params)
     policy_bytes = canonical(definition["policy"]) + b"\n"
-    manifest = generated_manifest(root, name, definition["revision"], sha256(canonical(definition)),
+    manifest = generated_manifest(root, name, definition["revision"], definition_digest,
                                   _inputs(params), policy_bytes)
     for key, value in _pins(manifest, policy_bytes, invocation, expected).items():
         _compare(key, definition[key], value)

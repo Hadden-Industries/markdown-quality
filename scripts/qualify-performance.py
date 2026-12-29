@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import ctypes
 import gzip
 import hashlib
+from io import BytesIO
 from itertools import zip_longest
 import json
 import math
@@ -275,9 +276,6 @@ def observe_in_owned_scope(operation, *arguments):
     if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), "Cannot establish Linux observer ownership")
 
-    def interrupted(signum, frame):
-        raise InterruptedError("Qualification observer interrupted")
-
     signal.signal(signal.SIGTERM, interrupted)
     try:
         return operation(*arguments)
@@ -303,6 +301,30 @@ def _drain(pipe, target, limit, status):
         status["error"] = str(error)
 
 
+def _start_capture(child, stdout, stderr, readers):
+    for name, target in (("stdout", stdout), ("stderr", stderr)):
+        status = {}
+        reader = threading.Thread(target=_drain, daemon=True,
+                                  args=(getattr(child, name), target, OUTPUT_LIMIT, status))
+        reader.start()
+        readers[name] = reader, status
+
+
+def _finish_capture(readers, metrics):
+    for name, (reader, status) in readers.items():
+        # Descendants may still hold inherited pipe handles.
+        reader.join(timeout=2)
+        if not status.get("complete"):
+            metrics.setdefault("captureErrors", {})[name] = status.get("error", "pipe still open")
+        if status.get("truncated"):
+            metrics.setdefault("truncatedStreams", []).append(name)
+
+
+def _check_capture(metrics):
+    ensure("captureErrors" not in metrics, "Generated stream capture failed.")
+    ensure("truncatedStreams" not in metrics, "Generated output exceeded the capture limit.")
+
+
 def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout_seconds=120, *,
                     measure=True, generated=False):
     """Run a bounded invocation in an owned process tree with optional measurement."""
@@ -319,12 +341,7 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
         readers = {}
         try:
             if generated:
-                for name, target in (("stdout", stdout), ("stderr", stderr)):
-                    status = {}
-                    reader = threading.Thread(target=_drain, daemon=True,
-                                              args=(getattr(child, name), target, OUTPUT_LIMIT, status))
-                    readers[name] = reader, status
-                    reader.start()
+                _start_capture(child, stdout, stderr, readers)
             if job is not None or not measure:
                 try:
                     child.wait(timeout=timeout_seconds)
@@ -365,13 +382,7 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
                 if timed_out and child.poll() is None:
                     child.kill()
                     child.wait()
-                for name, (reader, status) in readers.items():
-                    # Descendants may still hold inherited pipe handles.
-                    reader.join(timeout=2)
-                    if not status.get("complete"):
-                        metrics.setdefault("captureErrors", {})[name] = status.get("error", "pipe still open")
-                    if status.get("truncated"):
-                        metrics.setdefault("truncatedStreams", []).append(name)
+                _finish_capture(readers, metrics)
             return child.returncode, elapsed, {**metrics, "timedOut": timed_out}
         finally:
             if child.poll() is None:
@@ -507,22 +518,33 @@ def observe_owned(node, cli, corpus, output, configuration, measure, admitted_pa
                                                   encoding="utf-8", newline="\n")
     if resources["timedOut"]:
         raise TimeoutError("Corpus operation exceeded observer deadline")
-    ensure("captureErrors" not in resources, "Generated stream capture failed.")
-    ensure("truncatedStreams" not in resources, "Generated output exceeded the capture limit.")
+    _check_capture(resources)
     result = json.loads(raw)
+    def check_operation():
+        if (resources["activeDescendants"] != 0 or code not in (0, 1) or result["exitCode"] != code
+                or result["errors"] or (workload is not None and result["errors"] != [])):
+            raise ValueError("Observed operation failed or left active descendants")
+
     if workload is None:
         report = {**process, **result_telemetry(result),
                   "outcome": outcome(result), "selected": len(result["selection"]["files"]),
                   "diagnostics": result["diagnostics"], "errors": result["errors"]}
     else:
+        check_operation()
         report = {**process, **_generated_summary(workload, result, len(raw))}
     if worker_path is not None:
         worker_bytes = read(worker_path)
         report["workerCount"] = json.loads(worker_bytes)["workers"]
         report["workerCountSha256"] = digest(worker_bytes)
-    output.with_suffix(".resources.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
-    if resources["activeDescendants"] != 0 or code not in (0, 1) or result["exitCode"] != code or result["errors"]:
-        raise ValueError("Observed operation failed or left active descendants")
+    resources_path = output.with_suffix(".resources.json")
+    if workload is None:
+        resources_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+        check_operation()
+    else:
+        from performance_workloads import canonical
+        receipt = canonical(report) + b"\n"
+        ensure(len(receipt) <= OUTPUT_LIMIT, "Generated resources exceeded the capture limit.")
+        resources_path.write_bytes(receipt)
     # The installed SDK loads its own result.schema.json and checks package
     # identity. Compile/validation overhead is outside the measurement.
     subprocess.run(
@@ -530,7 +552,10 @@ def observe_owned(node, cli, corpus, output, configuration, measure, admitted_pa
                                    config=configuration if workload else ""),
         env=environment, check=True, timeout=30,
     )
-    print(json.dumps(report))
+    if workload is None:
+        print(json.dumps(report))
+    else:
+        sys.stdout.buffer.write(receipt)
 
 
 def _generated_summary(name, result, size):
@@ -642,19 +667,28 @@ def verify_corpus_sequence(name, label, expected, observed):
             raise ValueError(f"{name} {label} differ at item {index}.{describe_mismatch(wanted, actual)}")
 
 
-def _fresh_observer(command, prefix):
+def _fresh_observer(command, prefix, *, generated=False):
     """Reap one isolated observer, retaining driver output even on interruption."""
+    readers, capture = {}, {}
+    stdout, stderr = (BytesIO(), BytesIO()) if generated else (b"", b"")
     child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=sys.platform == "linux")
-    stdout, stderr = b"", b""
     try:
-        stdout, stderr = child.communicate(timeout=150)
+        if generated:
+            # The validator inherits these same pipes outside the measured interval.
+            _start_capture(child, stdout, stderr, readers)
+            child.wait(timeout=150)
+        else:
+            stdout, stderr = child.communicate(timeout=150)
     except BaseException:
         if sys.platform == "linux" and child.poll() is None:
             stop_linux_scope(child.pid)
         elif child.poll() is None:
             child.kill()
-        stdout, stderr = child.communicate(timeout=10)
+        if generated:
+            child.wait(timeout=10)
+        else:
+            stdout, stderr = child.communicate(timeout=10)
         raise
     finally:
         if sys.platform == "linux":
@@ -662,8 +696,12 @@ def _fresh_observer(command, prefix):
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        if generated:
+            _finish_capture(readers, capture)
+            stdout, stderr = stdout.getvalue(), stderr.getvalue()
         prefix.with_suffix(".driver.stdout.txt").write_bytes(stdout)
         prefix.with_suffix(".driver.stderr.txt").write_bytes(stderr)
+    _check_capture(capture)
     ensure(child.returncode == 0,
            f"{prefix.name} observer exited with status {child.returncode}. {stderr[-4096:].decode(errors='replace')}")
     return json.loads(stdout)
@@ -723,7 +761,8 @@ def _read_generated_sample(case, prefix, observation, engine, node_version, meas
 
 
 def interrupted(signum, frame):
-    raise InterruptedError("Qualification interrupted")
+    # CPython selectors and process waits can retry InterruptedError.
+    raise KeyboardInterrupt("Qualification interrupted")
 
 
 @contextmanager
@@ -739,13 +778,27 @@ def _owner_signals():
 
 
 @contextmanager
-def _generated_attempt(output, report, name):
+def _generated_attempt(output, report):
     from performance_workloads import canonical
 
-    attempt = dict(workload=name, observation=0, phase="construction", lastCompleteObservation=0)
+    attempt = {}
+    published = output / "qualification.json"
+    original = None
     try:
         yield attempt
+        attempt["phase"] = "finalization"
+        data = canonical(report) + b"\n"
+        ensure(len(data) <= REPORT_LIMIT, "Generated original exceeds the evidence reader limit.")
+        with tempfile.NamedTemporaryFile(dir=output, suffix=".tmp", delete_on_close=False) as stream:
+            stream.write(data)
+            stream.close()
+            original = os.stat(stream.name)
+            # Atomically expose only a closed original, without replacing existing evidence.
+            os.link(stream.name, published)
     except BaseException as error:
+        # A signal can arrive after linking, including during temporary cleanup.
+        if original is not None and published.exists() and os.path.samestat(original, published.stat()):
+            published.unlink()
         bindings = {key: value for key, value in report.items() if key != "corpora"}
         failure = dict(**bindings, **attempt, error=f"{type(error).__name__}: {error}"[:8192])
         with (output / "failure.json").open("xb") as stream:
@@ -757,7 +810,7 @@ def _generated_attempt(output, report, name):
 def _qualify_generated(node, package_root, output, *, engine, source, correctness_only=False):
     """Exercise an independently admitted root installation without selecting release evidence."""
     from performance_corpus import CORPUS_POLICY
-    from performance_workloads import canonical, prepare_workload
+    from performance_workloads import prepare_workload
 
     package_root = Path(package_root).resolve(strict=True)
     cli, (owner, version) = measurement_cli(package_root / "src/cli.js")
@@ -784,47 +837,43 @@ def _qualify_generated(node, package_root, output, *, engine, source, correctnes
                   layout="root", package=dict(name="@hadden-industries/markdown-quality", version=version),
                   engine=engine, source=source, corpora={})
     observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
-    for name in GENERATED_NAMES:
-        # A fresh private directory outside the output prevents a staged tree
-        # from entering an uploaded original, including on an aborted series.
-        with (_generated_attempt(output, report, name) as attempt,
-              tempfile.TemporaryDirectory(prefix="mq-workload-") as directory):
-            timings = {}
-            case = prepare_workload(name, Path(directory) / name, timings=timings)
-            attempt["definitionSha256"] = case.manifest["definitionSha256"]
-            samples = []
-            for index in range(1, count + 1):
-                prefix = output / f"{name}-{index}"
-                command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
-                           str(case.root), str(prefix), CORPUS_POLICY, str(owner), version, name]
-                attempt.update(observation=index, phase="observer")
-                try:
-                    observation = _fresh_observer(command, prefix)
-                finally:
-                    started = time.perf_counter()
+    with _generated_attempt(output, report) as attempt:
+        for name in GENERATED_NAMES:
+            attempt.clear()
+            attempt.update(workload=name, observation=0, phase="construction", lastCompleteObservation=0)
+            # Keep staging outside the retained originals even on failure.
+            with tempfile.TemporaryDirectory(prefix="mq-workload-") as directory:
+                timings = {}
+                case = prepare_workload(name, Path(directory) / name, timings=timings, attempt=attempt)
+                samples = []
+                for index in range(1, count + 1):
+                    prefix = output / f"{name}-{index}"
+                    command = [sys.executable, str(Path(__file__).resolve()), observer, node, cli,
+                               str(case.root), str(prefix), CORPUS_POLICY, str(owner), version, name]
+                    attempt.update(observation=index, phase="observer")
                     try:
-                        case.verify_staging()
-                    except BaseException:
-                        attempt["phase"] = "staging"
-                        raise
-                    timings["verificationMs"].append((time.perf_counter() - started) * 1000)
-                attempt["phase"] = "verification"
-                sample = _read_generated_sample(case, prefix, observation, engine, node_version, not correctness_only)
-                ensure(not samples or samples[0]["resultSha256"] == sample["resultSha256"],
-                       f"{name} results differ between observations.")
-                samples.append(sample)
-                attempt["lastCompleteObservation"] = index
-            attempt["phase"] = "summary"
-            corpus = dict(manifest=case.manifest, definition=case.definition, observations=samples,
-                          completeResultVerified=True, **timings)
-            if not correctness_only:
-                corpus.update(observedP95Ms=max(item["elapsedMs"] for item in samples),
-                              peakTreeBytes=max(item["peakTreeBytes"] for item in samples))
-            report["corpora"][name] = corpus
-    data = canonical(report) + b"\n"
-    ensure(len(data) <= REPORT_LIMIT, "Generated original exceeds the evidence reader limit.")
-    with (output / "qualification.json").open("xb") as stream:
-        stream.write(data)
+                        observation = _fresh_observer(command, prefix, generated=True)
+                    finally:
+                        started = time.perf_counter()
+                        try:
+                            case.verify_staging()
+                        except BaseException:
+                            attempt["phase"] = "staging"
+                            raise
+                        timings["verificationMs"].append((time.perf_counter() - started) * 1000)
+                    attempt["phase"] = "verification"
+                    sample = _read_generated_sample(case, prefix, observation, engine, node_version, not correctness_only)
+                    ensure(not samples or samples[0]["resultSha256"] == sample["resultSha256"],
+                           f"{name} results differ between observations.")
+                    samples.append(sample)
+                    attempt["lastCompleteObservation"] = index
+                attempt["phase"] = "summary"
+                corpus = dict(manifest=case.manifest, definition=case.definition, observations=samples,
+                              completeResultVerified=True, **timings)
+                if not correctness_only:
+                    corpus.update(observedP95Ms=max(item["elapsedMs"] for item in samples),
+                                  peakTreeBytes=max(item["peakTreeBytes"] for item in samples))
+                report["corpora"][name] = corpus
     return report
 
 
