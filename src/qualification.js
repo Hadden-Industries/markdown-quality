@@ -40,6 +40,7 @@ import {
   verifyEngineSources,
 } from "./engine-identity.js";
 import { admitCheckEvidence } from "./result-validation.js";
+import { runtimeIdentity } from "./result-construction.js";
 import {
   inspectCandidateData,
   resolveTrustedPolicy,
@@ -820,6 +821,14 @@ export function readObservedWindow(
     }).bytes;
   const windowBytes = evidence("window.json");
   const report = JSON.parse(decode(windowBytes));
+  // The live observer launches process.execPath. An offline verifier may
+  // legitimately run on a different host, so keep this binding here.
+  const runtime = runtimeIdentity();
+  const host = {
+    platform: process.platform,
+    architecture: process.arch,
+    node: process.version,
+  };
   // The SDK exposes diagnostic windows, even when the observer could not
   // finish a sample. Such a window never supplies a CLI quality verdict.
   const diagnostic =
@@ -827,6 +836,7 @@ export function readObservedWindow(
   if (
     (!diagnostic && ![0, 1].includes(status)) ||
     report.schemaVersion !== 4 ||
+    profile.runtimes?.node !== runtime.node ||
     !isDeepStrictEqual(report.engine, profile.engine) ||
     !isDeepStrictEqual(report.producer, verifiedProducer) ||
     !isDeepStrictEqual(report.enforcedProfile, profile) ||
@@ -883,11 +893,13 @@ export function readObservedWindow(
       receipt.schemaVersion !== 4 ||
       !isDeepStrictEqual(receipt.engine, profile.engine) ||
       !isDeepStrictEqual(receipt.producer, verifiedProducer) ||
+      !isDeepStrictEqual(receipt.host, host) ||
+      !isDeepStrictEqual(result?.runtime, runtime) ||
       !isDeepStrictEqual(result?.engine, profile.engine)
     )
       fail(
         "INVALID_RESULT",
-        "Sample receipt differs from the trusted producer.",
+        "Sample receipt differs from the trusted producer or checker runtime.",
       );
     if (diagnostic) {
       admitCheckEvidence(result, {

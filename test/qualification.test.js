@@ -308,6 +308,32 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
             for (const [path, bytes] of originals) writeFileSync(path, bytes);
           }
         }
+        for (const [section, field, value] of [
+          ["runtime", "node", "0.0.1"],
+          ["runtime", "icu", "0.1"],
+          ["runtime", "unicode", "0.1"],
+          ["host", "node", process.versions.node],
+          [
+            "host",
+            "platform",
+            process.platform === "win32" ? "linux" : "win32",
+          ],
+          ["host", "architecture", process.arch === "x64" ? "arm64" : "x64"],
+        ])
+          await t.test(`reject repeated false ${section}.${field}`, () =>
+            rejectReceipts(({ result, host }) => {
+              const identity = section === "runtime" ? result.runtime : host;
+              identity[field] = value;
+            }),
+          );
+        await t.test(
+          "reject matching false host and result Node versions",
+          () =>
+            rejectReceipts(({ result, host }) => {
+              host.node = "v0.0.1";
+              result.runtime.node = "0.0.1";
+            }),
+        );
         await t.test(
           "a duplicate directory cannot stand in for a missing file",
           () => {
