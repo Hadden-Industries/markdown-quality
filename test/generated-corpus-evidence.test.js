@@ -580,13 +580,27 @@ test("archived generated measurements require each original resolver input", () 
 });
 
 test("archived generated evidence retains its original stable Python minimum", () => {
-  for (const python of ["3.15.1", "3.15.2rc1", "3.15", null]) {
-    const { subject, bytes } = example("correctness", undefined, undefined, {
-      python,
-    });
-    if (python === null) delete subject.python;
-    assert.throws(() =>
-      project(bytes, subject, { reference: nodeSupport.reference }),
+  const { bytes, subject, expected } = example(
+    "correctness",
+    undefined,
+    undefined,
+    { python: "3.15.2" },
+  );
+  assert.deepEqual(project(bytes, subject, archive), expected);
+  for (const python of ["3.15.1", "3.15.2rc1", "3.15", undefined]) {
+    const original = JSON.parse(bytes);
+    const candidate = { ...subject };
+    if (python === undefined) {
+      delete candidate.python;
+      delete original.python;
+    } else {
+      candidate.python = python;
+      original.python = python;
+    }
+    assert.throws(
+      () => project(encode(original), candidate, archive),
+      { code: "ERR_ASSERTION", actual: false, expected: true },
+      String(python),
     );
   }
 });
