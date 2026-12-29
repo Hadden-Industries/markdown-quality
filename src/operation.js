@@ -19,6 +19,7 @@ import { effectivePolicy } from "./preset.js";
 import { reportedResourcePolicy } from "./resource-controls.js";
 import { heldDiagnostics } from "./formatting.js";
 import { createLinkGraph } from "./link-graph.js";
+import { createPeerTargetGuard } from "./local-links.js";
 import { prepareNormalizeBatch } from "./normalize-batch.js";
 import { changeRecords } from "./normalization.js";
 import { createInitialQualityResult } from "./result-construction.js";
@@ -353,6 +354,15 @@ export async function analyzeOperation(
     if (internal.cliScope) internal.selectionComplete = true;
     const admitDirectory = authority?.selectionOptions.admitDirectory;
     peers = new Set(internal.peers?.map((item) => item.path));
+    const peerTargets =
+      physicalWrite && internal.cliScope?.preflight
+        ? createPeerTargetGuard(context.root, budgets, {
+            admitDirectory,
+            checkpoint: assertActive,
+            published: (path) => records.get(path)?.writeStatus === "written",
+          })
+        : undefined;
+    if (peerTargets) context.observePeerTargets = true;
     const memberMode = (file) => (peers.has(file) ? "check" : mode);
     setRecords(result.selection.files);
     assertActive();
@@ -542,7 +552,10 @@ export async function analyzeOperation(
           formatted.links.references,
         );
         records.get(file).analysisStatus = "completed";
-        if (peers.has(file)) continue;
+        if (peers.has(file)) {
+          peerTargets?.add(formatted.links.targets);
+          continue;
+        }
         if (mode === "format")
           admitTransform("maximumOutputBytes", outputBytes);
         if (mode === "format")
@@ -743,6 +756,7 @@ export async function analyzeOperation(
     assertActive();
     recheckAuthority?.();
     recheckObservations(observations, admitDirectory, assertActive);
+    peerTargets?.recheck();
     if (repair && !document)
       for (const candidate of candidates) {
         assertActive();
@@ -862,6 +876,7 @@ export async function analyzeOperation(
             validateCommit: (stagedPath) => {
               recheckAuthority?.({ target: candidate.file, stagedPath });
               reverse?.recheck(stagedPath);
+              peerTargets?.recheck(stagedPath);
               // The replacement owner checks the current destination last.
               targetObservations.delete(candidate.file);
               recheckObservations(

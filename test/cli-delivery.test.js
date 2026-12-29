@@ -144,6 +144,111 @@ function verify(root, a) {
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), original["b.md"]);
   assert.ok(!readdirSync(root).some((p) => p.endsWith(".tmp")));
 }
+for (const [name, change, status] of [
+  ["unchanged", "", 0],
+  ["missing", 'fs.unlinkSync("manual.pdf")', 2],
+  ["replaced", 'rename("other.pdf","manual.pdf")', 2],
+  ["directory replaced", 'rename("docs","hold");fs.mkdirSync("docs")', 2],
+  [
+    "linked directory",
+    'rename("docs","hold");fs.symlinkSync("hold","docs","junction")',
+    2,
+  ],
+  ["case changed", 'rename("manual.pdf","Manual.pdf")', 2],
+  ["unrelated addition", 'fs.writeFileSync("new.pdf","")', 0],
+])
+  test("repository peer metadata at preflight delivery: " + name, (t) => {
+    const root = consumer(t, {
+      "a.md": original["a.md"],
+      "peer.md": "[Manual](manual.pdf) [Docs](docs/)\n",
+      "manual.pdf": Buffer.of(255),
+      "other.pdf": Buffer.of(255),
+      "docs/file": "",
+    });
+    fixtureGit(root, "init", "-q");
+    const path = driver(
+      root,
+      "",
+      ["format", "--write", "--preflight=repository", "a.md"],
+      `
+    const launch=cp.spawn;
+    cp.spawn=(file,args,...rest)=>{
+      const child=launch(file,args,...rest);
+      if(!args[0]?.endsWith("cli-output-worker.js"))return child;
+      const send=child.send.bind(child);
+      child.send=(message,...other)=>{
+        const sent=send(message,...other);
+        if(message.bytes?.includes("write-preflight")){ ${change} }
+        return sent;
+      };
+      return child;
+    };
+    syncBuiltinESMExports();
+  `,
+    );
+    const child = spawnSync(process.execPath, [path], {
+      cwd: root,
+      windowsHide: true,
+      timeout: 30000,
+    });
+    assert.ifError(child.error);
+    const events = receive(child, status);
+    assert.ok(events.some((e) => e.type === "write-preflight"));
+    assert.ok(!events.some((e) => e.type === "dependency"));
+    if (status === 2) assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
+    assert.equal(
+      readFileSync(join(root, "a.md"), "utf8"),
+      status === 2 ? original["a.md"] : "*a*\n",
+    );
+  });
+for (const remove of [true, false])
+  test(
+    "repository peer metadata after first publication, removed=" + remove,
+    (t) => {
+      const root = consumer(t, {
+        ...original,
+        "peer.md": "[A](a.md) [Manual](manual.pdf)\n",
+        "manual.pdf": Buffer.of(255),
+      });
+      fixtureGit(root, "init", "-q");
+      // Exactly seven root entries including the driver and Git metadata.
+      const events = receive(
+        run(root, remove ? 'fs.unlinkSync("manual.pdf");' : "", [
+          ...write,
+          "--preflight=repository",
+          "--max-enumerated-entries",
+          "7",
+          "--max-read-dependency-documents",
+          "1",
+        ]),
+        remove ? 2 : 0,
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === "written").map((e) => e.path),
+        remove ? ["a.md"] : ["a.md", "b.md"],
+      );
+      if (remove) {
+        assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
+        assert.equal(events.at(-1).pendingPathCount, "1");
+        verify(root, "*a*\n");
+      }
+    },
+  );
+test("a missing peer asset blocks repository preflight only", (t) => {
+  const root = consumer(t, {
+    "a.md": original["a.md"],
+    "peer.md": "[Manual](manual.pdf)\n",
+  });
+  fixtureGit(root, "init", "-q");
+  const args = ["format", "--write", "a.md"];
+  const events = receive(run(root, "", [...args, "--preflight=repository"]), 1);
+  assert.ok(
+    events.some((e) => e.type === "diagnostic" && e.rule === "local-target"),
+  );
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), original["a.md"]);
+  receive(run(root, "", args), 0);
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*a*\n");
+});
 test("reserve the complete UTF-8 write receipt including the last LF before publication", (t) => {
   const execute = (limit) => {
     const root = consumer(t, original);

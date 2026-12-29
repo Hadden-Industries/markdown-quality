@@ -5,7 +5,7 @@ import { holdNotices } from "./literal-protection.js";
 import { checkLinks } from "./analysis.js";
 import { lintDocument } from "./markdown-lint.js";
 import { assertCliDirectory } from "./cli-scope.js";
-import { createSpellingObserver } from "./local-links.js";
+import { createSpellingObserver, retainPeerTarget } from "./local-links.js";
 import { diagnosticBudget, OperationError } from "./contracts.js";
 import { checkTrailingWhitespace } from "./whitespace.js";
 import { checkQualityRules } from "./quality-diagnostics.js";
@@ -228,7 +228,22 @@ parentPort.on(
           ),
           reportedHolds,
         );
-        const links = checkLinks(context, proposed, file, memo, spelling);
+        const targets =
+          context.observePeerTargets && mode === "check"
+            ? new Map()
+            : undefined;
+        const links = checkLinks(
+          context,
+          proposed,
+          file,
+          memo,
+          targets
+            ? (path) =>
+                spelling(path, (actual, identity) =>
+                  retainPeerTarget(targets, path, actual, identity),
+                )
+            : spelling,
+        );
         const diagnostics = [
           ...whitespace,
           ...holdNotices(reportedHolds),
@@ -247,7 +262,11 @@ parentPort.on(
           whitespaceCount: whitespace.length,
           prechecked: formatted.prechecked,
           literalExclusions,
-          links: { anchors: links.anchors, references: links.references },
+          links: {
+            anchors: links.anchors,
+            references: links.references,
+            targets,
+          },
         });
       } catch (error) {
         // Preserve prose-before-lint failure order; no provisional result is admitted.

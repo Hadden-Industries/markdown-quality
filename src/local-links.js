@@ -3,8 +3,17 @@
 // fragment references. Nothing is fetched; site routes, directory index files and
 // extensionless targets are never inferred.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { posix, dirname, join, relative, resolve, sep } from "node:path";
+import {
+  posix,
+  basename,
+  dirname,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { directoryIdentity } from "./private-directory.js";
+import { fileIdentity } from "./regular-file.js";
 import { contained } from "./path-containment.js";
 import {
   isOperationalEntry,
@@ -60,12 +69,22 @@ export function resolveLocalPath(root, from, rawPath, policy) {
 }
 
 /** Index each observed directory once, retaining live lstat checks per component. */
-export function createSpellingObserver(root, budgets, admitDirectory) {
+export function createSpellingObserver(
+  root,
+  budgets,
+  admitDirectory,
+  stagedPath,
+) {
   const entries = new Map();
   let observed = 0;
   function list(directory) {
     if (!entries.has(directory)) {
       const names = readdirSync(directory);
+      // Match repository discovery's exclusion of our own pending replacement.
+      if (stagedPath && dirname(stagedPath) === directory) {
+        const index = names.indexOf(basename(stagedPath));
+        if (index >= 0) names.splice(index, 1);
+      }
       observed += names.length;
       if (exceeds(observed, budgets.maxEnumeratedEntries))
         fail(
@@ -85,9 +104,9 @@ export function createSpellingObserver(root, budgets, admitDirectory) {
   /** Return null for exact spelling, the expected root-relative spelling for a
    * unique case-insensitive match, or undefined when no entry matches.
    */
-  return function spelling(relativePath) {
+  return function spelling(relativePath, observe) {
     if (operationalBoundary(relativePath)) return undefined;
-    directoryIdentity(root);
+    let identity = directoryIdentity(root);
     const parts = relativePath.split("/").filter(Boolean);
     let directory = root;
     const expected = [];
@@ -106,7 +125,8 @@ export function createSpellingObserver(root, budgets, admitDirectory) {
       directory = join(directory, name);
       // Never observe through a linked or non-directory component, even when it
       // was reached by a case-insensitive match the literal path check skipped.
-      const stat = lstatSync(directory);
+      const leaf = observe && index === parts.length - 1;
+      const stat = lstatSync(directory, leaf ? { bigint: true } : undefined);
       if (
         stat.isSymbolicLink() ||
         (index < parts.length - 1 && !stat.isDirectory())
@@ -114,8 +134,62 @@ export function createSpellingObserver(root, budgets, admitDirectory) {
         return undefined;
       if (!contained(root, realpathSync(directory))) return undefined;
       if (stat.isDirectory()) admitDirectory?.(directory);
+      if (leaf) identity = fileIdentity(stat);
     }
-    return mismatch ? expected.join("/") : null;
+    const actual = mismatch ? expected.join("/") : relativePath;
+    observe?.(actual, identity);
+    return mismatch ? actual : null;
+  };
+}
+
+// A conflicting observation stays invalid even if the original name returns.
+export function retainPeerTarget(targets, path, actual, identity) {
+  const previous = targets.get(path);
+  if (!previous) targets.set(path, { actual, identity });
+  else if (previous.actual !== actual || previous.identity !== identity)
+    previous.identity = null;
+}
+
+/** Recheck the peer's original spelling and leaf identity without opening assets.
+ * Already published documents have a stronger, handle-based output observation.
+ */
+export function createPeerTargetGuard(
+  root,
+  budgets,
+  { admitDirectory, checkpoint, published },
+) {
+  const targets = new Map();
+  return {
+    add(observations) {
+      for (const [path, { actual, identity }] of observations) {
+        checkpoint();
+        retainPeerTarget(targets, path, actual, identity);
+      }
+    },
+    recheck(stagedPath) {
+      const spelling = createSpellingObserver(
+        root,
+        budgets,
+        admitDirectory,
+        stagedPath,
+      );
+      for (const [path, target] of targets) {
+        checkpoint();
+        let valid = false;
+        try {
+          spelling(path, (actual, identity) => {
+            valid =
+              target.actual === actual &&
+              (target.identity === identity || published(actual));
+          });
+        } catch (error) {
+          if (error.code === "LINK_LIMIT" || error.code === "UNSAFE_SELECTION")
+            throw error;
+        }
+        if (!valid)
+          fail("DEPENDENCY_CHANGED", "A peer's local link target changed.");
+      }
+    },
   };
 }
 
