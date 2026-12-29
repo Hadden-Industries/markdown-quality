@@ -39,11 +39,10 @@ const core = release?.archives[0];
 const incumbentFiles = ["owlapi", "webvowl"].map(
   (name) => "test/fixtures/performance-incumbents/" + name + ".json.gz",
 );
-const expected = new Set(
-  incumbentFiles.map(
-    (path) => path + "!/" + path.split("/").at(-1).slice(0, -3),
-  ),
+const incumbentPaths = incumbentFiles.map(
+  (path) => path + "!/" + path.split("/").at(-1).slice(0, -3),
 );
+const expected = new Set(incumbentPaths);
 const packedMembers = new Map(
   (core?.files ?? [])
     .filter(
@@ -58,6 +57,13 @@ const packedMembers = new Map(
 );
 for (const path of packedMembers.keys()) expected.add(path);
 const fixtureFiles = [
+  "scripts/release-bytes.js",
+  "scripts/release-coordinates.js",
+  "scripts/release-identity.js",
+  "scripts/commands.js",
+  "scripts/ci-observation.js",
+  "scripts/qualification-budgets.js",
+  "scripts/consumer-toolchain.js",
   "scripts/native-json-documents.mjs",
   "scripts/python-target.js",
   "scripts/collect-json-documents.py",
@@ -333,6 +339,174 @@ test("historical three-member stream still admits the byte-pinned native source 
   } finally {
     await supplied.close();
   }
+});
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** Build the manifest from the input bytes independently of either archive reader. */
+function packedFixture(t, extra = {}, { includeJson = true } = {}) {
+  const directory = fixture(t, releaseInputs);
+  const { name, version } = read(join(directory, "package.json"));
+  const filename = "sample.tgz";
+  const archive = packed + "/" + filename;
+  const manifest = packed + "/release-manifest.json";
+  const originals = {
+    "src/example.js": Buffer.from("export default 1;\n"),
+    ...(includeJson && {
+      "package.json": Buffer.from(JSON.stringify({ name, version })),
+      "data.JsOnLd": Buffer.from("{}\n"),
+      "scan.SARIF": Buffer.from("[]\n"),
+    }),
+    ...extra,
+  };
+  const files = Object.entries(originals).map(([path, body]) => {
+    const file = join(directory, "inputs", path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, body);
+    return { path, size: body.length, sha256: sha256(body) };
+  });
+  mkdirSync(join(directory, packed), { recursive: true });
+  python(
+    [
+      "import sys, tarfile",
+      "from pathlib import Path",
+      "with tarfile.open(sys.argv[1], 'w:gz') as archive:",
+      "    for path in sys.argv[3:]:",
+      "        archive.add(Path(sys.argv[2]) / path, 'package/' + path)",
+    ].join("\n"),
+    join(directory, archive),
+    join(directory, "inputs"),
+    ...Object.keys(originals),
+  );
+  const engineSources = {
+    "src/example.js": sha256(originals["src/example.js"]),
+  };
+  const pin = sha256(readFileSync(join(directory, archive)));
+  writeFileSync(
+    join(directory, manifest),
+    JSON.stringify({
+      schemaVersion: 3,
+      version,
+      engineSources,
+      engine: {
+        backend: "first-party",
+        target: "node",
+        version,
+        sourceSha256: sha256(JSON.stringify(engineSources)),
+      },
+      archives: [
+        { name: "core", package: name, version, filename, sha256: pin, files },
+      ],
+    }),
+  );
+  return { directory, manifest, archive, originals };
+}
+
+function mutateCollector(directory, anchor, replacement) {
+  const file = join(directory, "scripts/collect-json-documents.py");
+  const original = readFileSync(file, "utf8");
+  assert.equal(original.split(anchor).length, 2, anchor);
+  writeFileSync(file, original.replace(anchor, replacement));
+}
+
+async function consumeProvider(directory) {
+  const supplied = await fixtureProvider(directory);
+  try {
+    for await (const entry of supplied.authorities) void entry;
+    const paths = [];
+    for await (const entry of supplied.inventory) paths.push(entry.path);
+    const documents = [];
+    for await (const document of supplied.documents) {
+      for await (const chunk of document.chunks) void chunk;
+      documents.push(document.path);
+    }
+    assert.deepEqual(documents, paths);
+    return paths;
+  } finally {
+    await supplied.close();
+  }
+}
+
+test("packed inventory requires even a consistently omitted member or authority", async (t) => {
+  const { directory, manifest, archive } = packedFixture(t);
+  const prefix = archive + "!/package/";
+  assert.deepEqual(await consumeProvider(directory), [
+    ...incumbentPaths,
+    ...["package.json", "data.JsOnLd", "scan.SARIF"].map(
+      (path) => prefix + path,
+    ),
+  ]);
+  const logical = '            logical = path + "!/" + member';
+  const authority = "        for path in authority_paths():";
+  const file = join(directory, "scripts/collect-json-documents.py");
+  const original = readFileSync(file);
+  for (const [label, anchor, change] of [
+    ["one", logical, "if member == 'package/data.JsOnLd': continue"],
+    ["all", logical, "if path.endswith('.tgz'): continue"],
+    ["manifest", authority, `if path == '${manifest}': continue`],
+    ["archive", authority, `if path == '${archive}': continue`],
+    [
+      "case",
+      logical,
+      "logical = logical.replace('data.JsOnLd', 'data.jsonld')",
+    ],
+    [
+      "origin",
+      logical,
+      "if member == 'package/scan.SARIF': member = 'package/other.json'",
+    ],
+    ["bytes", logical, "if member == 'package/scan.SARIF': body = b'{}\\n'"],
+    [
+      "source size",
+      logical,
+      "if member == 'package/scan.SARIF': source['byteLength'] = '1'",
+    ],
+    [
+      "source digest",
+      logical,
+      "if member == 'package/scan.SARIF': source['sha256'] = '0' * 64",
+    ],
+    [
+      "duplicate",
+      authority,
+      "if path.endswith('.tgz'): control({'type':'authority', 'entry':identity(path, read_owned(path))})",
+    ],
+    ["extra", logical, "if member == 'package/scan.SARIF': logical += '.json'"],
+    [
+      "document origin",
+      logical,
+      "if phase == 'documents' and member == 'package/scan.SARIF': member = 'package/other.json'",
+    ],
+    [
+      "document missing",
+      logical,
+      "if phase == 'documents' and member == 'package/scan.SARIF': continue",
+    ],
+  ]) {
+    await t.test(label, async () => {
+      writeFileSync(file, original);
+      mutateCollector(directory, anchor, anchor + "\n            " + change);
+      await assert.rejects(consumeProvider(directory), /Packed JSON/u);
+    });
+  }
+});
+
+test("a packed tuple cannot declare only non-JSON members", async (t) => {
+  const { directory } = packedFixture(t, {}, { includeJson: false });
+  await assert.rejects(
+    consumeProvider(directory),
+    /Packed JSON package manifest missing/u,
+  );
+});
+
+test("packed inventory rejects mixed-case unsupported dialects", async (t) => {
+  const { directory } = packedFixture(t, {
+    "extra.JsOnC": Buffer.from("{}\n"),
+  });
+  await assert.rejects(
+    consumeProvider(directory),
+    /Packed JSON unsupported dialect/u,
+  );
 });
 
 test("closing a paused native body revokes delivery and settles its owned child", async () => {

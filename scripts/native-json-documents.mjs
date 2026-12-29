@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Native owners retain domain admission; this boundary streams bytes/census. */
 import { spawn } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { repositoryPython } from "./python-target.js";
+import { releaseBytes, hash } from "./release-bytes.js";
+import {
+  releaseQualificationDirectory,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const frameMaximum = 65536;
@@ -45,13 +52,108 @@ function timeout(ms) {
   return { promise, clear: () => clearTimeout(timer) };
 }
 
-/** Three sequential streams share one active child. No complete payload,
- * base64 envelope or aggregate inventory crosses this owner boundary.
+/** Derive obligations from the packer's bounded declarations, independently
+ * of the collector's selection. Python still admits each archive and JSON
+ * Quality verifies authority bytes and streamed bodies against these pins.
+ */
+function packedObligations(root) {
+  // Match read_owned in collect-json-documents.py. Archives are not read here.
+  const maximum = 40_000_000;
+  const { version } = JSON.parse(
+    releaseBytes(join(root, "package.json"), maximum),
+  );
+  const directory = releaseQualificationDirectory(version);
+  const manifest = directory + "/release-manifest.json";
+  const authorities = new Map(),
+    members = new Map();
+  if (!lstatSync(join(root, manifest), { throwIfNoEntry: false }))
+    return { authorities, members };
+  for (const parent of ["dist", directory]) {
+    if (lstatSync(join(root, parent)).isSymbolicLink())
+      throw new Error("Packed JSON linked directory.");
+  }
+  const bytes = releaseBytes(join(root, manifest), maximum);
+  const release = JSON.parse(bytes);
+  verifyReleaseManifestMembership(release, version);
+  authorities.set(manifest, {
+    path: manifest,
+    sha256: hash(bytes),
+    byteLength: String(bytes.length),
+  });
+  for (const archive of release.archives) {
+    const { filename, files, name } = archive;
+    if (
+      !/^[^/\\:]+\.tgz$/u.test(filename) ||
+      !Array.isArray(files) ||
+      files.length > (name === "core" ? 4096 : 100)
+    )
+      throw new Error("Packed JSON archive declaration differs.");
+    const path = directory + "/" + filename;
+    if (authorities.has(path))
+      throw new Error("Packed JSON duplicate archive.");
+    const pin = {
+      path,
+      sha256: archive.sha256,
+      byteLength: String(lstatSync(join(root, path)).size),
+    };
+    authorities.set(path, pin);
+    if (!files.some((file) => file.path === "package.json"))
+      throw new Error("Packed JSON package manifest missing.");
+    for (const file of files) {
+      if (name === "core" && file.path.startsWith("node_modules/")) continue;
+      const lower = file.path.toLowerCase();
+      if (/\.(?:jsonl|ndjson|jsonc|json5)$/u.test(lower))
+        throw new Error("Packed JSON unsupported dialect.");
+      if (!/\.(?:json|jsonld|sarif)$/u.test(lower)) continue;
+      const memberPath = "package/" + file.path;
+      const logical = path + "!/" + memberPath;
+      if (members.has(logical))
+        throw new Error("Packed JSON duplicate member.");
+      members.set(logical, {
+        path: logical,
+        sha256: file.sha256,
+        byteLength: String(file.size),
+        source: { kind: "archive-member", ...pin, memberPath },
+      });
+    }
+  }
+  return { authorities, members };
+}
+
+/** Reconcile only the packed namespace. Earlier native sources and historical
+ * reports retain their existing admission contracts.
+ */
+function checkPacked(remaining, entry, type) {
+  if (
+    !entry.path.startsWith("dist/") &&
+    !entry.source?.path.startsWith("dist/")
+  )
+    return;
+  const expected = remaining.get(entry.path);
+  if (
+    !expected ||
+    !isDeepStrictEqual(
+      type === "document" ? expected.source : expected,
+      type === "document" ? entry.source : entry,
+    )
+  )
+    throw new Error("Packed JSON " + type + " differs: " + entry.path);
+  remaining.delete(entry.path);
+}
+
+function requireComplete(remaining) {
+  if (remaining.size)
+    throw new Error("Packed JSON missing: " + remaining.keys().next().value);
+}
+
+/** Three sequential streams share one active child. No complete payload
+ * or base64 envelope crosses this owner boundary.
  */
 export async function provideRepositoryJson({ root, signal }) {
   if (resolve(root) !== resolve(repositoryRoot))
     throw new Error("Native repository context differs.");
   signal?.throwIfAborted();
+  const { authorities, members } = packedObligations(root);
   let active,
     closed = false;
 
@@ -151,11 +253,14 @@ export async function provideRepositoryJson({ root, signal }) {
   }
 
   async function* entries(phase, type) {
+    const remaining = type === "authority" ? authorities : new Map(members);
     for await (const frame of phaseFrames(phase)) {
       if (frame.kind !== "J" || frame.control.type !== type)
         throw new Error("Unexpected native provider metadata.");
+      checkPacked(remaining, frame.control.entry, type);
       yield frame.control.entry;
     }
+    requireComplete(remaining);
   }
 
   async function* documents() {
@@ -163,10 +268,14 @@ export async function provideRepositoryJson({ root, signal }) {
     try {
       while (true) {
         const next = await iterator.next();
-        if (next.done) return;
+        if (next.done) {
+          requireComplete(members);
+          return;
+        }
         const frame = next.value;
         if (frame.kind !== "J" || frame.control.type !== "document")
           throw new Error("Native provider document header missing.");
+        checkPacked(members, frame.control, "document");
         let consumed = false;
         const chunks = (async function* () {
           while (true) {
