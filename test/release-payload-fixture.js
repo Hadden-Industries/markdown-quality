@@ -15,6 +15,7 @@ import {
   recipientOrigin,
 } from "../scripts/distribution-recipient-origin.js";
 import { readInstalledLayoutEvidence } from "../scripts/installed-layout-evidence.js";
+import { releaseContract } from "../scripts/release-coordinates.js";
 import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
 import { sourceNpmCensus } from "../scripts/source-npm-sbom.js";
 import { gitSource } from "../scripts/github-release.js";
@@ -185,7 +186,9 @@ function currentCommands(layout) {
 /** Model the provider inputs, then derive the report via the real installed readback. */
 export function installedFixture(layout, context) {
   const { directory, release, core, receipt, engine, node, platform } = context;
-  const schemaVersion = context.qualificationFormat ?? 3;
+  const [schemaVersion] = releaseContract(
+    release.version,
+  ).qualificationSchemaVersions;
   const stage = join(directory, platform, node.slice(1), layout);
   const put = (path, value) => {
     const target = join(stage, path);
@@ -279,7 +282,10 @@ export function installedFixture(layout, context) {
       })),
     });
   }
-  return readInstalledLayoutEvidence(layout, context);
+  return readInstalledLayoutEvidence(layout, {
+    ...context,
+    qualificationFormat: schemaVersion,
+  });
 }
 
 function stageFixture({

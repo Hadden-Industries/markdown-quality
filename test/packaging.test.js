@@ -69,11 +69,10 @@ test("consumer results follow the installed artifact contract for either acquisi
 test("installed readback requires current commands and exits even when the receipt count is unchanged", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "markdown-quality-readback-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const context = {
+  const inputs = {
     directory,
     node: process.version,
     platform: process.platform + "-x64",
-    qualificationFormat: 4,
     engine: engineIdentity,
     core: {
       package: metadata.name,
@@ -84,15 +83,31 @@ test("installed readback requires current commands and exits even when the recei
     receipt: { lockSha256: "b".repeat(64), manifestSha256: "c".repeat(64) },
     release: { version: "5.0.0", source: { head: "d".repeat(40) } },
   };
+  const context = { ...inputs, qualificationFormat: 4 };
+  const legacy = {
+    ...inputs,
+    release: { ...inputs.release, version: "4.0.1" },
+    engine: { backend: "wasm" },
+  };
   for (const layout of ["root", "isolated"]) {
-    const historical = installedFixture(layout, {
-      ...context,
-      qualificationFormat: 3,
-      release: { ...context.release, version: "4.0.1" },
-      engine: { backend: "wasm" },
-    });
+    const historical = installedFixture(layout, legacy);
     assert.equal(historical.cli.receipts.length, 6);
-    const proof = installedFixture(layout, context);
+    assert.deepEqual(
+      readInstalledLayoutEvidence(layout, {
+        ...legacy,
+        qualificationFormat: 3,
+      }),
+      historical,
+    );
+    assert.throws(
+      () =>
+        readInstalledLayoutEvidence(layout, {
+          ...legacy,
+          qualificationFormat: 4,
+        }),
+      { actual: 3, expected: 4 },
+    );
+    const proof = installedFixture(layout, inputs);
     assert.equal(proof.cli.receipts.length, 6);
     const path = join(
       directory,
