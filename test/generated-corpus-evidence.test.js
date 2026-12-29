@@ -363,12 +363,43 @@ test("measured samples bind every raw capture to its original observation", () =
   verify(expected, subject, bytes, read);
 });
 
+const archive = { reference: nodeSupport.reference, files: resolverFiles };
+
+test("archived originals and compact correctness require the exact SDK envelope length", () => {
+  const { subject, bytes, expected } = example("correctness");
+  assert.deepEqual(project(bytes, subject, archive), expected);
+  const check = () => verify(expected, subject, undefined, undefined, archive);
+  check();
+  const original = JSON.parse(bytes);
+  for (const record of [original, expected])
+    for (const name of names)
+      record.corpora[name].observations[0].resultBytes++;
+  assert.throws(
+    () => project(encode(original), subject, archive),
+    /Invalid generated result length/u,
+  );
+  assert.throws(check, /Invalid generated result length/u);
+});
+
 test("rehashed SDK stdout still requires the admitted envelope and reviewed semantic answer", () => {
   const { subject, bytes } = example("measured");
-  for (const change of [
-    (r) => (r.runtime.icu = "00.0"),
-    (r) => (r.engine.sourceSha256 = "0".repeat(64)),
-    (r) => (r.diagnostics[0].message = "~" + r.diagnostics[0].message.slice(1)),
+  for (const [change, reason, archivedReason = reason] of [
+    [(r) => (r.runtime.icu = "00.0"), /large-document runtime/u],
+    [(r) => (r.engine.sourceSha256 = "0".repeat(64)), /large-document engine/u],
+    [
+      (r) =>
+        (r.diagnostics[0].message = "~" + r.diagnostics[0].message.slice(1)),
+      /generated semantic result/u,
+    ],
+    [
+      (r) => (r.defaultConfigurationSha256 = "0".repeat(64)),
+      /large-document defaultConfigurationSha256/u,
+    ],
+    [
+      (r) => (r.policy.dialect = "bad"),
+      /large-document policy/u,
+      /archived SDK policy/u,
+    ],
   ]) {
     const report = JSON.parse(bytes);
     const stdout = samples(bytes)["large-document-1.stdout.json"];
@@ -384,9 +415,14 @@ test("rehashed SDK stdout still requires the admitted envelope and reviewed sema
     for (const key of Object.keys(files))
       if (key.startsWith("large-document-") && key.endsWith(".stdout.json"))
         files[key] = changed;
+    const read = (name, maximum) => {
+      assert.ok(files[name].length <= maximum);
+      return files[name];
+    };
+    assert.throws(() => verify(projected, subject, original, read), reason);
     assert.throws(
-      () => verify(projected, subject, original, (name) => files[name]),
-      /generated/u,
+      () => verify(projected, subject, original, read, archive),
+      archivedReason,
     );
   }
 });

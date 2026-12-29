@@ -79,13 +79,22 @@ function archivedResolverDigest(files) {
   return hash(canonicalJson(inputs));
 }
 
-function resultEnvelope(
-  header,
-  definition,
-  resolver = policyResolverInputsSha256,
-) {
-  const { version } = header.package;
-  const { policy, invocation } = definition;
+// Generated schema 2, revision 1. Both reviewed definitions bind the same
+// policy and invocation. The original SDK defaults and compact configuration,
+// policy and resourcePolicy agree across the Linux and Windows captures.
+const archivedDefinitions = {
+  "large-document":
+    "6b39ae821a379593dfde3b412556699b4df0bd55dbf583cd14890920b7833cfb",
+  "linked-tree":
+    "afa30b61c5ae3bdac4b1309c6d1c77e3c8e1a1c3049f114a322b08cb7cc78ddf",
+};
+const archivedDefaults =
+  "9331e01f70fa2976400ab795a52d3d67b91f03fae3923498143b84c78ec8630f";
+const archivedPolicySha256 =
+  "699118361268f0ed384774778b3d967885e345ce93dd8972ed0b7ef617ab739b";
+const archivedPolicyBytes = 8053;
+
+function currentPolicy({ policy, invocation }) {
   const resources = resolveResourcePolicy([
     { origin: "invocation", analyzerLimits: invocation.analyzerLimits },
   ]);
@@ -94,14 +103,6 @@ function resultEnvelope(
     resources.analyzerLimits,
   );
   return {
-    package: header.package,
-    engine: header.engine,
-    tools: {
-      markdownLayout: version,
-      markdownLint: version,
-      sentenceLayout: version,
-    },
-    runtime: header.runtime,
     preset: configuration.preset,
     configuration,
     policy: effectivePolicy(configuration),
@@ -114,10 +115,40 @@ function resultEnvelope(
       },
     }),
     defaultConfigurationSha256,
-    policyResolverInputsSha256: resolver,
+    policyResolverInputsSha256,
+  };
+}
+
+function resultEnvelope(header, name, archivedResolver) {
+  const { version } = header.package;
+  const definition = definitions[name];
+  if (archivedResolver) {
+    assert.equal(header.schemaVersion, 2);
+    assert.equal(
+      hash(canonicalJson(definition)),
+      archivedDefinitions[name],
+      "Unknown archived workload revision",
+    );
+  }
+  return {
+    package: header.package,
+    engine: header.engine,
+    tools: {
+      markdownLayout: version,
+      markdownLint: version,
+      sentenceLayout: version,
+    },
+    runtime: header.runtime,
+    ...(archivedResolver
+      ? {
+          preset: definition.policy.preset,
+          defaultConfigurationSha256: archivedDefaults,
+          policyResolverInputsSha256: archivedResolver,
+        }
+      : currentPolicy(definition)),
     configurationOrigin: {
       kind: "file",
-      path: invocation.config,
+      path: definition.invocation.config,
       source: null,
     },
     configurationBytesSha256: definition.policySha256,
@@ -371,7 +402,7 @@ function projectCorpus(name, corpus, header, original) {
   return { ...summary, ...pins, observations };
 }
 
-function projectCorpora(corpora, header, original) {
+function projectCorpora(corpora, header, original, archive) {
   same(Object.keys(corpora), names, "workload order");
   const projected = Object.fromEntries(
     names.map((name) => [
@@ -397,16 +428,20 @@ function projectCorpora(corpora, header, original) {
     1,
     "Inconsistent generated result lengths",
   );
-  // Joining two nonempty objects replaces two braces with a comma and LF.
-  for (const [index, name] of names.entries())
+  const archivedResolver = archive && archivedResolverDigest(archive.files);
+  for (const [index, name] of names.entries()) {
+    const envelope = resultEnvelope(header, name, archivedResolver);
+    // Joining the archived policy replaces two braces with one comma.
+    // Joining the semantic answer also adds the final LF.
+    const envelopeBytes =
+      Buffer.byteLength(JSON.stringify(envelope)) +
+      (archive ? archivedPolicyBytes - 1 : 0);
     assert.equal(
       results[index].resultBytes,
-      semanticBytes(definitions[name]) +
-        Buffer.byteLength(
-          JSON.stringify(resultEnvelope(header, definitions[name])),
-        ),
+      semanticBytes(definitions[name]) + envelopeBytes,
       "Invalid generated result length for " + name,
     );
+  }
   return projected;
 }
 
@@ -448,7 +483,7 @@ function pythonRecord(bytes) {
   return report;
 }
 
-function verifyResult(bytes, header, name, resolver) {
+function verifyResult(bytes, header, name, archivedResolver) {
   const text = utf8.decode(bytes);
   const result = JSON.parse(text);
   // performance-check.mjs writes exactly one JSON.stringify result and LF.
@@ -459,10 +494,21 @@ function verifyResult(bytes, header, name, resolver) {
   );
   const definition = definitions[name];
   for (const [key, value] of Object.entries(
-    resultEnvelope(header, definition, resolver),
+    resultEnvelope(header, name, archivedResolver),
   )) {
     same(result[key], value, name + " " + key);
     delete result[key];
+  }
+  if (archivedResolver) {
+    const { configuration, policy, resourcePolicy } = result;
+    assert.equal(
+      hash(canonicalJson({ configuration, policy, resourcePolicy })),
+      archivedPolicySha256,
+      "Invalid archived SDK policy",
+    );
+    delete result.configuration;
+    delete result.policy;
+    delete result.resourcePolicy;
   }
   assert.equal(
     hash(canonicalJson(result)),
@@ -477,9 +523,7 @@ function verifyResult(bytes, header, name, resolver) {
 export function verifyGeneratedSamples(projection, read, archive) {
   assert.equal(typeof read, "function", "Missing generated sample reader");
   assert.equal(projection.mode, "measured");
-  const resolver = archive
-    ? archivedResolverDigest(archive.files)
-    : policyResolverInputsSha256;
+  const archivedResolver = archive && archivedResolverDigest(archive.files);
   const processFields = [
     "elapsedMs",
     "peakTreeBytes",
@@ -520,7 +564,7 @@ export function verifyGeneratedSamples(projection, read, archive) {
         prefix + "stdout.json",
       );
       // verifyObservations pins the same digest across all six captures.
-      if (index === 0) verifyResult(stdout, projection, name, resolver);
+      if (index === 0) verifyResult(stdout, projection, name, archivedResolver);
       assert.equal(
         hash(sample("stderr.txt")),
         observation.stderrSha256,
@@ -564,7 +608,7 @@ export function projectGeneratedCorpusEvidence(bytes, subject, archive) {
   assert.ok(Buffer.isBuffer(bytes) && bytes.length <= 64 * 1024 * 1024);
   const { corpora, ...header } = pythonRecord(bytes);
   same(header, expected, "original header");
-  const compact = projectCorpora(corpora, expected, true);
+  const compact = projectCorpora(corpora, expected, true, archive);
   return {
     ...header,
     archiveSha256: subject.archiveSha256,
@@ -603,6 +647,6 @@ export function verifyGeneratedCorpusEvidence(
       { ...expected, archiveSha256: subject.archiveSha256 },
       "correctness header",
     );
-    projectCorpora(corpora, expected, false);
+    projectCorpora(corpora, expected, false, archive);
   }
 }
