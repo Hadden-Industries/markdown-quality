@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import Ajv from "ajv";
+import schema from "../schemas/result.schema.json" with { type: "json" };
+import { loadConfiguration } from "../src/configuration.js";
+import { canonicalJson } from "../src/contracts.js";
+import { effectivePolicy } from "../src/preset.js";
+import { reportedResourcePolicy } from "../src/resource-controls.js";
+import { consumer } from "./helpers.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 import { pythonTarget, repositoryPython } from "../scripts/python-target.js";
 import definitions from "./fixtures/performance-workloads.json" with { type: "json" };
@@ -47,7 +54,72 @@ print(json.dumps({n:recipe(d) for n,d in json.loads(DEFINITIONS.read_bytes()).it
   ),
 );
 
-function example(mode, version = mode === "measured" ? "5.0.0" : "5.0.1") {
+const validate = new Ajv({ strict: true }).compile(schema);
+const policies = {};
+test.before(() => {
+  for (const name of names) {
+    const {
+      policy,
+      invocation,
+      policySha256,
+      effectiveConfigurationSha256,
+      expectedResultSha256,
+    } = definitions[name];
+    const root = consumer(
+      { after: test.after },
+      {
+        [invocation.config]: canonicalJson(policy) + "\n",
+      },
+    );
+    const { config, resources, provenance } = loadConfiguration({
+      root,
+      ...invocation,
+    });
+    assert.equal(provenance.configurationBytesSha256, policySha256);
+    assert.equal(
+      provenance.effectiveConfigurationSha256,
+      effectiveConfigurationSha256,
+    );
+    assert.equal(recipes[name].digest, expectedResultSha256);
+    policies[name] = {
+      ...provenance,
+      preset: config.preset,
+      configuration: config,
+      policy: effectivePolicy(config),
+      resourcePolicy: reportedResourcePolicy(resources),
+    };
+  }
+});
+
+const results = new Map();
+function rawIdentity(name, header, runtime) {
+  const { version } = header.package;
+  const key = canonicalJson([name, version, runtime]);
+  if (!results.has(key)) {
+    const result = {
+      ...recipes[name].answer,
+      ...policies[name],
+      package: header.package,
+      engine: header.engine,
+      runtime: { node: header.node.slice(1), ...runtime },
+      tools: {
+        markdownLayout: version,
+        markdownLint: version,
+        sentenceLayout: version,
+      },
+    };
+    assert.ok(validate(result), JSON.stringify(validate.errors));
+    const raw = encode(result);
+    results.set(key, { resultSha256: digest(raw), resultBytes: raw.length });
+  }
+  return results.get(key);
+}
+
+function example(
+  mode,
+  version = mode === "measured" ? "5.0.0" : "5.0.1",
+  runtime = { icu: "78.2", unicode: "17.0" },
+) {
   const measured = mode === "measured";
   const engine = {
     backend: "first-party",
@@ -105,8 +177,7 @@ function example(mode, version = mode === "measured" ? "5.0.0" : "5.0.1") {
         engine,
         version,
         resultSchemaVersion: 7,
-        resultSha256: (index ? "b" : "c").repeat(64),
-        resultBytes: index ? 1100000 : 1300000,
+        ...rawIdentity(name, header, runtime),
         stderrSha256: digest(""),
         activeDescendants: 0,
         timedOut: false,
@@ -274,62 +345,72 @@ for (const mode of ["measured", "correctness"]) {
   );
 }
 
-test("workloads cannot share raw output even when the sizes agree", () => {
-  for (const mode of ["correctness", "measured"]) {
-    const { bytes, subject, expected } = example(mode);
-    const report = JSON.parse(bytes);
-    for (const record of [report, expected]) {
-      const { resultSha256, resultBytes } =
-        record.corpora["large-document"].observations[0];
-      for (const sample of record.corpora["linked-tree"].observations)
-        Object.assign(sample, { resultSha256, resultBytes });
-    }
-    assert.throws(() => project(encode(report), subject));
-    if (mode === "correctness") assert.throws(() => verify(expected, subject));
-  }
-});
+for (const runtime of [
+  { icu: null, unicode: null },
+  { icu: "", unicode: "" },
+  { icu: "79.1", unicode: null },
+]) {
+  test("schema-valid runtime metadata " + JSON.stringify(runtime), () => {
+    const { bytes, subject, expected } = example(
+      "correctness",
+      "5.10.11",
+      runtime,
+    );
+    assert.deepEqual(project(bytes, subject), expected);
+    verify(expected, subject);
+  });
+}
 
-for (const name of names) {
-  test(
-    name + " result must fit the authored answer and known SDK fields",
-    () => {
-      const { bytes, subject, expected } = example("correctness", "5.10.11");
-      const report = JSON.parse(bytes);
-      const { definition } = report.corpora[name];
-      assert.equal(recipes[name].digest, definition.expectedResultSha256);
-      const minimum = encode({
-        ...recipes[name].answer,
-        package: report.package,
-        engine: report.engine,
-        runtime: { node: report.node.slice(1) },
-        preset: definition.policy.preset,
-        configurationOrigin: {
-          kind: "file",
-          path: definition.invocation.config,
-          source: null,
-        },
-        configurationBytesSha256: definition.policySha256,
-        effectiveConfigurationSha256: definition.effectiveConfigurationSha256,
-      }).length;
-      for (const size of [
-        minimum,
-        8 * 1024 * 1024,
-        minimum - 1,
-        1,
-        8 * 1024 * 1024 + 1,
-      ]) {
-        for (const record of [report, expected])
-          record.corpora[name].observations[0].resultBytes = size;
-        if (size === minimum || size === 8 * 1024 * 1024) {
-          assert.deepEqual(project(encode(report), subject), expected);
-          verify(expected, subject);
-        } else {
-          assert.throws(() => project(encode(report), subject));
-          assert.throws(() => verify(expected, subject));
-        }
-      }
+function formerMinimum(report, name) {
+  const definition = definitions[name];
+  return encode({
+    ...recipes[name].answer,
+    package: report.package,
+    engine: report.engine,
+    runtime: { node: report.node.slice(1) },
+    preset: definition.policy.preset,
+    configurationOrigin: {
+      kind: "file",
+      path: definition.invocation.config,
+      source: null,
     },
-  );
+    configurationBytesSha256: definition.policySha256,
+    effectiveConfigurationSha256: definition.effectiveConfigurationSha256,
+  }).length;
+}
+
+for (const [label, change] of Object.entries({
+  "former partial minimum": (sample, name, report) =>
+    (sample.resultBytes = formerMinimum(report, name)),
+  "one byte below complete minimum": (sample) => sample.resultBytes--,
+  "equal sizes": (sample) => (sample.resultBytes = 1300000),
+  "unequal residuals": (sample, name) => {
+    if (name === "linked-tree") sample.resultBytes++;
+  },
+  "repeated hash": (sample) => (sample.resultSha256 = "a".repeat(64)),
+  "over output limit": (sample, name) =>
+    (sample.resultBytes =
+      8 * 1024 * 1024 + 1 - (name === "linked-tree" ? 238656 : 0)),
+})) {
+  test("reject impossible raw results with " + label, () => {
+    for (const mode of ["correctness", "measured"]) {
+      const { bytes, subject, expected } = example(mode, "5.10.11", {
+        icu: "",
+        unicode: "",
+      });
+      const report = JSON.parse(bytes);
+      for (const record of [report, expected])
+        for (const name of names)
+          for (const sample of record.corpora[name].observations)
+            change(sample, name, record);
+      const changed = encode(report);
+      assert.throws(() => project(changed, subject));
+      if (mode === "measured") expected.reportSha256 = digest(changed);
+      assert.throws(() =>
+        verify(expected, subject, mode === "measured" ? changed : undefined),
+      );
+    }
+  });
 }
 
 for (const token of [
@@ -410,6 +491,27 @@ for (const change of [
     change(changed.corpora["linked-tree"].observations);
     assert.throws(() => project(encode(changed), subject), String(change));
   });
+}
+
+for (const polls of [1, 2]) {
+  test(
+    "Linux RSS must cover positive contributors across " + polls + " polls",
+    () => {
+      const { original, subject } = linuxExample();
+      const report = JSON.parse(original);
+      const sample =
+        report.corpora["linked-tree"].observations[polls === 1 ? 3 : 0];
+      sample.memorySamples = polls;
+      sample.peakTreeBytes = 2048;
+      sample.sampledProcessesIncludingDriver = 2 * polls;
+      project(encode(report), subject);
+      sample.sampledProcessesIncludingDriver++;
+      assert.throws(() => project(encode(report), subject));
+      sample.sampledProcessesIncludingDriver = 2 * polls;
+      sample.peakTreeBytes = 1024;
+      assert.throws(() => project(encode(report), subject));
+    },
+  );
 }
 
 test("only measured originals satisfy the initial major gate", () => {

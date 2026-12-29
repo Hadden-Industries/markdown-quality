@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
+import {
+  defaultConfigurationSha256,
+  policyResolverInputsSha256,
+  resolveEffectiveConfiguration,
+} from "../src/configuration.js";
+import { defaultExecutionProfilePath } from "../src/execution-defaults.js";
+import { effectivePolicy } from "../src/preset.js";
+import {
+  reportedResourcePolicy,
+  resolveResourcePolicy,
+} from "../src/resource-controls.js";
 import { canonicalJson } from "../src/contracts.js";
 import definitions from "../test/fixtures/performance-workloads.json" with { type: "json" };
 import { nodeSupport } from "./node-matrix.js";
@@ -27,25 +38,57 @@ const answerBytes = {
   a52653306f1a0b6634a5bdf8eede2915ea9926bad5e260e35f0e0ac898110ed2: 1003095,
 };
 
-function minimumResultBytes(header, definition) {
+function semanticBytes(definition) {
   const size = answerBytes[definition.expectedResultSha256];
   assert.ok(Number.isSafeInteger(size), "Unknown generated answer");
+  return size;
+}
+
+function minimumEnvelopeBytes(header, definition) {
+  const { version } = header.package;
+  const { policy, invocation } = definition;
+  const resources = resolveResourcePolicy([
+    { origin: "invocation", analyzerLimits: invocation.analyzerLimits },
+  ]);
+  const configuration = resolveEffectiveConfiguration(
+    policy,
+    resources.analyzerLimits,
+  );
   const identity = {
     package: header.package,
     engine: header.engine,
-    runtime: { node: header.node.slice(1) },
-    preset: definition.policy.preset,
+    tools: {
+      markdownLayout: version,
+      markdownLint: version,
+      sentenceLayout: version,
+    },
+    // The receipt pins Node alone. Empty strings are the shortest schema-valid
+    // encodings of the producer's nullable ICU and Unicode version fields.
+    runtime: { node: header.node.slice(1), icu: "", unicode: "" },
+    preset: configuration.preset,
+    configuration,
+    policy: effectivePolicy(configuration),
+    resourcePolicy: reportedResourcePolicy({
+      ...resources,
+      executionProfile: {
+        kind: "absent",
+        path: defaultExecutionProfilePath,
+        bytesSha256: null,
+      },
+    }),
+    defaultConfigurationSha256,
+    policyResolverInputsSha256,
     configurationOrigin: {
       kind: "file",
-      path: definition.invocation.config,
+      path: invocation.config,
       source: null,
     },
     configurationBytesSha256: definition.policySha256,
     effectiveConfigurationSha256: definition.effectiveConfigurationSha256,
   };
   // performance-check.mjs joins these nonempty objects (two braces become
-  // one comma) and appends LF. Other SDK fields can only increase the size.
-  return size + Buffer.byteLength(JSON.stringify(identity));
+  // one comma) and appends LF, leaving their combined byte length unchanged.
+  return Buffer.byteLength(JSON.stringify(identity));
 }
 
 function same(actual, expected, label) {
@@ -151,7 +194,12 @@ function measurement(sample, platform) {
   if (!windows) {
     // linux_tree converts VmRSS from KiB and sleeps between successive polls.
     assert.equal(peakTreeBytes % 1024, 0);
-    assert.ok((count(sample.memorySamples) - 1) * 10 <= elapsedMs);
+    const polls = count(sample.memorySamples);
+    assert.ok((polls - 1) * 10 <= elapsedMs);
+    // Each distinct contributor supplied at least one positive KiB reading.
+    assert.ok(
+      sample.sampledProcessesIncludingDriver <= polls * (peakTreeBytes / 1024),
+    );
   }
   return {
     elapsedMs,
@@ -181,10 +229,7 @@ function verifyObservations(name, observations, header, definition) {
   );
   const { resultSha256, resultBytes } = observations[0];
   assert.match(resultSha256, sha256);
-  assert.ok(
-    count(resultBytes, minimumResultBytes(header, definition)) <=
-      8 * 1024 * 1024,
-  );
+  assert.ok(count(resultBytes) <= 8 * 1024 * 1024);
   const {
     selected,
     diagnosticCount,
@@ -277,13 +322,26 @@ function projectCorpora(corpora, header, original) {
     ]),
   );
   // Different pinned semantic answers cannot come from the same raw bytes.
-  const results = names.map(
-    (name) => projected[name].observations[0].resultSha256,
-  );
+  const results = names.map((name) => projected[name].observations[0]);
   assert.equal(
-    new Set(results).size,
+    new Set(results.map((sample) => sample.resultSha256)).size,
     names.length,
     "Repeated generated result",
+  );
+  // Both checks share one policy, invocation and producer runtime. Only
+  // the authored semantic answer changes the compact stdout length.
+  const residuals = results.map(
+    ({ resultBytes }, index) =>
+      resultBytes - semanticBytes(definitions[names[index]]),
+  );
+  assert.equal(
+    new Set(residuals).size,
+    1,
+    "Inconsistent generated result lengths",
+  );
+  assert.ok(
+    residuals[0] >= minimumEnvelopeBytes(header, definitions[names[0]]),
+    "Incomplete generated result",
   );
   return projected;
 }
