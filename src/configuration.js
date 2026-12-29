@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { compileSchema } from "./schema-validation.js";
 import { validatePathPattern } from "./path-pattern.js";
 import { markdownRuleDescriptions } from "./markdown-rule-descriptions.js";
@@ -247,7 +248,7 @@ export function observeCliPolicies(
  * with their observations so callers can refuse stale success before results or writes.
  * `internal` is supplied only by trusted package transports, never by SDK callers.
  */
-export function loadConfiguration(options = {}, internal = {}) {
+export function loadConfiguration(options = {}, internal = {}, admittedPolicy) {
   const invocation = {
     origin: "invocation",
     resourceLimitMode: options.resourceLimitMode,
@@ -278,6 +279,9 @@ export function loadConfiguration(options = {}, internal = {}) {
         internal.trustedPolicy?.source,
         internal.checkpoint,
       );
+  // Reject changed CLI inputs before parsing or reporting their provenance.
+  if (admittedPolicy && !isDeepStrictEqual(input.observation, admittedPolicy))
+    fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
   // Only the identical, bounded snapshot can reuse the sparse policy facts.
   // Its generated defaults are still subject to schema and semantic validation.
   if (

@@ -324,7 +324,11 @@ export function cliAuthority(context, options, internal) {
   const policies = [config];
   if (options.config !== undefined) {
     checkpoint?.();
-    const base = loadConfiguration({ ...options, config: undefined }, internal);
+    const base = loadConfiguration(
+      { ...options, config: undefined },
+      internal,
+      internal.policyObservations?.[1],
+    );
     context.observations.push(
       ...base.observations.filter((item) => item.role === "configuration"),
     );

@@ -1078,17 +1078,65 @@ test("anonymous streams have no synthetic Markdown identity", (t) => {
   assert.deepEqual(paths(report, "source"), [null]);
   assert.equal(report[0].configurationOrigin, null);
 });
-test("terminal input is refused and an observed profile change during a pipe fails closed", async (t) => {
-  const root = consumer(t, { "profile.json": "{}" });
+function stdinProbe(root) {
   const entrypoint = join(root, "stdin-probe.mjs");
   writeFileSync(
     entrypoint,
     `import {main} from ${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)};
- if(process.argv.includes("--execution-profile")){const iterate=process.stdin[Symbol.asyncIterator]; process.stdin[Symbol.asyncIterator]=function(){process.send("read");return iterate.call(this);}}
+ if(process.argv.includes("--stdin-filepath")){const iterate=process.stdin[Symbol.asyncIterator]; process.stdin[Symbol.asyncIterator]=function(){process.send("read");return iterate.call(this);}}
  else Object.defineProperty(process.stdin,"isTTY",{value:true});
  await main();
  process.disconnect?.();`,
   );
+  return entrypoint;
+}
+for (const [name, override, changed, bytes, machine] of [
+  ["default", false, ".markdown-quality.json", "{ }", true],
+  ["override", true, "override.json", "{ }", false],
+  ["fallback", true, ".markdown-quality.json", "{ }", true],
+  ["malformed replacement", false, ".markdown-quality.json", "{", false],
+  ["unchanged", true, null, null, true],
+])
+  test("stdin policy admission preserves " + name, async (t) => {
+    const root = consumer(t, {
+      ".markdown-quality.json": "{}",
+      "override.json": "{}",
+    });
+    const args = ["check", "--stdin", "--stdin-filepath", "a.md"];
+    if (override) args.push("--config", "override.json");
+    if (machine) args.push("--ndjson");
+    const chunks = [];
+    const result = await streamCli(root, args, {
+      entrypoint: stdinProbe(root),
+      message(child) {
+        if (changed) writeFileSync(join(root, changed), bytes);
+        child.stdin.end("# Heading\n");
+      },
+      input(child) {
+        child.stdout.on("data", (chunk) => chunks.push(chunk));
+      },
+    });
+    assert.equal(result.code, changed ? 2 : 0, result.stderr);
+    if (!machine) {
+      assert.equal(result.stdoutBytes, 0);
+      assert.match(result.stderr, /CONFIG_CHANGED/u);
+      return;
+    }
+    assert.equal(result.stderr, "");
+    const events = readEvents({
+      status: result.code,
+      stdout: Buffer.concat(chunks),
+    });
+    if (changed)
+      assert.deepEqual(
+        events.map(({ type, code, stage }) => [type, code, stage]),
+        [["failure", "CONFIG_CHANGED", "input"]],
+      );
+    else assert.equal(events.at(-1).type, "selection-terminal");
+  });
+test("terminal input is refused and an observed profile change during a pipe fails closed", async (t) => {
+  const root = consumer(t, { "profile.json": "{}" });
+  const entrypoint = stdinProbe(root);
   const tty = await streamCli(root, ["format", "--stdin"], {
     entrypoint,
     discovery: true,

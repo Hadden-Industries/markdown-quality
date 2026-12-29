@@ -275,7 +275,11 @@ export async function analyzeOperation(
         "INVALID_CONCURRENCY",
         "Concurrency must be an integer of at least 1.",
       );
-    const context = loadConfiguration(options, internal);
+    const context = loadConfiguration(
+      options,
+      internal,
+      internal.policyObservations?.[0],
+    );
     assertActive();
     result.policy = effectivePolicy(context.config);
     result.resourcePolicy = reportedResourcePolicy(context.resources);

@@ -1177,6 +1177,21 @@ test("CLI scope rejects forged policy observations before the writer can act", a
   assert.deepEqual(result.writtenPaths, []);
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_a_\n");
   const forged = cliOutcome(result, trusted);
+  assert.equal(forged.rootPolicy, null);
+  validateCliOutcome(forged, request, 2, trusted.policyObservations);
+  assert.throws(
+    () =>
+      validateCliOutcome(
+        {
+          ...forged,
+          result: { ...result, configurationBytesSha256: "0".repeat(64) },
+        },
+        request,
+        2,
+        [observed, observed],
+      ),
+    /policy/iu,
+  );
   forged.rootPolicy = {
     configurationOrigin: {
       kind: "default-absent",
@@ -1189,6 +1204,35 @@ test("CLI scope rejects forged policy observations before the writer can act", a
     () => validateCliOutcome(forged, request, 2, [observed, observed]),
     /policy/iu,
   );
+});
+
+test("CLI policy admission binds fallback identity and absence", async (t) => {
+  const root = consumer(t, { "override.json": "{}" });
+  const files = ["a.md"];
+  const request = { root, mode: "check", config: "override.json", files };
+  const { loadConfiguration } = await import("../src/configuration.js");
+  const policy = join(root, ".markdown-quality.json");
+  const original = readFileSync(policy);
+  const override = loadConfiguration(request).observations[0];
+  for (const change of ["removed", "appeared", "replaced"]) {
+    const base = loadConfiguration({ root }).observations[0];
+    if (change !== "appeared") fs.renameSync(policy, join(root, change));
+    if (change !== "removed") writeFileSync(policy, original);
+    const trusted = {
+      cliScope: bindCliScope(root, "check", files),
+      peers: [],
+      policyObservations: [override, base],
+    };
+    const result = await analyzeOperation(request, null, trusted);
+    assert.equal(result.errors[0].code, "CONFIG_CHANGED", change);
+    assert.equal(trusted.rootPolicy, undefined);
+    validateCliOutcome(
+      cliOutcome(result, trusted),
+      request,
+      2,
+      trusted.policyObservations,
+    );
+  }
 });
 
 for (const [mode, input, output, drift] of [
