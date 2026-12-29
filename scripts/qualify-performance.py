@@ -195,8 +195,9 @@ def windows_job(measure):
 
 
 WINDOWS_MEMORY = "Windows Job Object peak committed bytes, including fresh Python driver and all descendants; not RSS"
+LINUX_POLL_MS = 10
 LINUX_MEMORY = ("Sum of Linux process-group and owned descendant VmRSS, including fresh Python driver, "
-                "sampled every 10 ms; brief peaks/children may be missed; shared pages may be counted more than once")
+                f"sampled every {LINUX_POLL_MS} ms; brief peaks/children may be missed; shared pages may be counted more than once")
 MEMORY_METRICS = {"win32": WINDOWS_MEMORY, "linux": LINUX_MEMORY}
 
 
@@ -375,7 +376,7 @@ def observe_process(command, cwd, environment, stdout_path, stderr_path, timeout
                     if time.perf_counter() - started > timeout_seconds:
                         timed_out = True
                         break
-                    time.sleep(0.01)
+                    time.sleep(LINUX_POLL_MS / 1000)
             elapsed = (time.perf_counter() - started) * 1000 if measure else None
             if job is not None:
                 metrics = job()
@@ -749,6 +750,9 @@ def _verify_process(process, measure):
         if not windows:
             pages, remainder = divmod(process["peakTreeBytes"], LINUX_X64_PAGE_BYTES)
             ensure(not remainder, "Generated Linux peak must use whole pages.")
+            # Only the first poll runs without a preceding sleep.
+            ensure((process["memorySamples"] - 1) * LINUX_POLL_MS <= process["elapsedMs"],
+                   "Generated Linux polls exceed the elapsed time.")
             # The same driver consumes at least one page in every poll.
             ensure(process["sampledProcessesIncludingDriver"] <= 1 + process["memorySamples"] * (pages - 1),
                    "Generated Linux RSS cannot cover all sampled processes.")

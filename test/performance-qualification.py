@@ -394,7 +394,7 @@ while Path(sys.argv[1]).read_bytes() != b'ready\\n':
                   self.assertRaises(ValueError)):
                 qualifier.linux_tree(contributors_only=True)
 
-    def test_generated_linux_process_page_capacity(self):
+    def test_generated_linux_process_page_capacity_and_poll_duration(self):
         process = dict(exitCode=1, activeDescendants=0, timedOut=False, resultSha256="a" * 64,
                        stderrSha256=qualifier.digest(b""), elapsedMs=50, peakTreeBytes=8192,
                        userCpuMsIncludingDriver=20, kernelCpuMsIncludingDriver=10,
@@ -406,6 +406,12 @@ while Path(sys.argv[1]).read_bytes() != b'ready\\n':
                 with self.subTest(polls=polls, peak=peak, contributors=contributors), self.assertRaises(ValueError):
                     qualifier._verify_process(dict(process, memorySamples=polls, peakTreeBytes=peak,
                                                    sampledProcessesIncludingDriver=contributors), True)
+            # The first poll is immediate. Each later poll needs another 10 ms.
+            pair = dict(process, sampledProcessesIncludingDriver=2)
+            qualifier._verify_process(dict(pair, memorySamples=6, elapsedMs=50), True)
+            qualifier._verify_process(dict(pair, memorySamples=7, elapsedMs=60), True)
+            with self.assertRaisesRegex(ValueError, "poll"):
+                qualifier._verify_process(dict(pair, memorySamples=7, elapsedMs=50), True)
 
     def test_bounded_generated_process_retains_failed_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
