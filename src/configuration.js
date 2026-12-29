@@ -348,6 +348,14 @@ export function loadConfiguration(options = {}, internal = {}) {
  * observation window, not protection against arbitrary same-user races.
  */
 export function recheckObservations(observations, admitDirectory, checkpoint) {
+  // Only filesystem failures become changed-input errors. Keep the caller's
+  // original failure if its synchronous checkpoint interrupts a digest read.
+  let inCheckpoint = false;
+  function checkRead() {
+    inCheckpoint = true;
+    checkpoint();
+    inCheckpoint = false;
+  }
   for (const observation of observations) {
     checkpoint?.();
     const code =
@@ -380,10 +388,11 @@ export function recheckObservations(observations, admitDirectory, checkpoint) {
           document: observation.document,
           expected: observation,
           admitDirectory: observation.document ? admitDirectory : undefined,
+          checkpoint: checkpoint && checkRead,
         },
       );
     } catch (error) {
-      if (error.code === code) throw error;
+      if (inCheckpoint || error.code === code) throw error;
       fail(code, "A policy or dependency input became unreadable.");
     }
   }

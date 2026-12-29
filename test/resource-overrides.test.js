@@ -825,57 +825,102 @@ test("ordinary CLI deadline interrupts each bootstrap file during reading", (t) 
       [target]: invalid,
       "a.md": "_original_\n",
     });
-    // Only the padded fixture has this size. Expire the clock on its first
-    // actual read, independently of startup cost or other checkpoint counts.
-    const entrypoint = join(root, "expire-during-read.mjs");
-    writeFileSync(
-      entrypoint,
-      `
+    expireBootstrapRead(root, target, invalid.length, 0, [
+      "format",
+      "--write",
+      "a.md",
+      ...args,
+    ]);
+  }
+});
+
+test("ordinary CLI deadline interrupts the first verification reread of admitted controls", (t) => {
+  const profile = ".markdown-quality-execution.json";
+  const policy = ".markdown-quality.json";
+  const files = {
+    [profile]: JSON.stringify({
+      schemaVersion: 4,
+      runtimes: {
+        node: { file: ".node-version" },
+        python: { file: ".python-version" },
+      },
+    }),
+    ".node-version": process.versions.node,
+    ".python-version": "3.12.0",
+    [policy]: "{}",
+    "a.md": "_original_\n",
+  };
+  // Filesystem policies are admitted both before dispatch and at operation
+  // entry. Stdin verifies its policy before reading any input.
+  for (const [target, admissions, args] of [
+    [profile, 1, ["format", "--write", "a.md"]],
+    [".node-version", 1, ["format", "--write", "a.md"]],
+    [policy, 1, ["check", "--stdin", "--stdin-filepath", "a.md"]],
+    [policy, 2, ["format", "--write", "a.md"]],
+  ]) {
+    const padded = files[target] + " ".repeat(65536 * 4);
+    const root = consumer(t, { ...files, [target]: padded });
+    expireBootstrapRead(root, target, padded.length, admissions, args);
+  }
+});
+
+function expireBootstrapRead(root, target, size, admissions, args) {
+  // Only the padded fixture has this size. Count admitted bytes so short
+  // reads cannot advance the clock before the selected pass.
+  const entrypoint = join(root, "expire-during-read.mjs");
+  writeFileSync(
+    entrypoint,
+    `
       import fs from "node:fs";
       import {syncBuiltinESMExports} from "node:module";
       import {mock} from "node:test";
       import {main} from ${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)};
-      let reads = 0;
+      let reads = 0, admitted = 0;
       mock.method(performance, "now", () => reads ? 60001 : 0);
       const read = fs.readSync;
       mock.method(fs, "readSync", (fd, ...args) => {
         const n = read(fd, ...args);
-        if (n && fs.fstatSync(fd).size === ${invalid.length}) reads++;
+        if (n && fs.fstatSync(fd).size === ${size}) {
+          if (admitted < ${size * admissions}) admitted += n;
+          else reads++;
+        }
         return n;
       });
       syncBuiltinESMExports();
       await main(process.argv.slice(2));
       process.stderr.write(String(reads));
     `,
-    );
-    const child = spawnSync(
-      process.execPath,
-      [
-        entrypoint,
-        "format",
-        "--write",
-        "a.md",
-        "--root",
-        root,
-        "--ndjson",
-        ...args,
-        "--max-check-time-ms",
-        "60000",
-        "--max-profile-bytes",
-        "null",
-        "--max-runtime-declaration-bytes",
-        "null",
-        "--max-policy-bytes",
-        "null",
-      ],
-      { windowsHide: true, timeout: fixtureCommandTimeoutMs },
-    );
-    assert.equal(child.status, 2, child.stdout + child.stderr);
-    assert.equal(child.stderr.toString(), "1", target);
-    assert.equal(readEvents(child).at(-1).code, "EXECUTION_TIMEOUT");
-    assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_original_\n");
-  }
-});
+  );
+  const child = spawnSync(
+    process.execPath,
+    [
+      entrypoint,
+      ...args,
+      "--root",
+      root,
+      "--ndjson",
+      "--max-check-time-ms",
+      "60000",
+      "--max-profile-bytes",
+      "null",
+      "--max-runtime-declaration-bytes",
+      "null",
+      "--max-policy-bytes",
+      "null",
+    ],
+    { windowsHide: true, timeout: fixtureCommandTimeoutMs },
+  );
+  assert.equal(child.status, 2, child.stdout + child.stderr);
+  assert.equal(child.stderr.toString(), "1", target);
+  const events = readEvents(child);
+  assert.equal(events.length, 1);
+  assert.equal(
+    events[0].code,
+    args.includes("--stdin") ? "CANCELLED" : "EXECUTION_TIMEOUT",
+  );
+  assert.equal(events[0].writtenPathCount, "0");
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_original_\n");
+}
 
 test("writer rejects an expired deadline after analysis and reports the cause before publication", (t) => {
   const original = "_original_\n";
