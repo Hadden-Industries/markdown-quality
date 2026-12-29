@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   rmSync,
   copyFileSync,
@@ -16,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   hash,
   repository,
@@ -193,8 +194,66 @@ test(
         );
       },
     };
+    const refusedOutput = join(f.scratch, "current-history");
+    await assert.rejects(
+      prepareReleaseHistory(input, refusedOutput, {
+        ...options,
+        gh: () => assert.fail("Must stop before reading GitHub"),
+        history: () => assert.fail("Must stop before collecting writers"),
+      }),
+      /Hosted export requires the current release qualification/u,
+    );
+    assert.equal(existsSync(refusedOutput), false);
+
+    // Keep the reader unchanged. Its release authority comes from the frozen
+    // package source, independently of the qualification being replayed.
+    const manifest = JSON.parse(
+      readFileSync(
+        join(
+          process.env.MARKDOWN_QUALITY_PAYLOAD_FIXTURE_ARCHIVES,
+          "release-manifest.json",
+        ),
+      ),
+    );
+    const source = manifest.source.head;
+    assert.match(source, /^[a-f0-9]{40}$/u);
+    assert.equal(qualified.source, source);
+    const packageBytes = native("git", ["show", `${source}:package.json`], {
+      cwd,
+      encoding: null,
+    });
+    assert.equal(hash(packageBytes), manifest.sourcePackageDigest);
+    const { version } = JSON.parse(packageBytes);
+    assert.match(version, /^4\./u);
+    assert.equal(version, manifest.version);
+    assert.equal(qualified.version, version);
+    const reader = join(f.scratch, "historical-reader");
+    mkdirSync(reader);
+    writeFileSync(join(reader, "package.json"), packageBytes);
+    for (const name of [
+      "src",
+      "package-lock.json",
+      ".python-version",
+      "assets/node-support.json",
+      "assets/tool-manifest.json",
+      "test/fixtures/performance-oracles.json",
+    ])
+      cpSync(join(cwd, name), join(reader, name), { recursive: true });
+    const scripts = join(reader, "scripts");
+    mkdirSync(scripts);
+    for (const entry of readdirSync(join(cwd, "scripts"), {
+      withFileTypes: true,
+    }))
+      if (entry.isFile() && /\.(?:js|json|py)$/u.test(entry.name))
+        copyFileSync(
+          join(cwd, "scripts", entry.name),
+          join(scripts, entry.name),
+        );
+    const { prepareReleaseHistory: exportHistoricalRelease } = await import(
+      pathToFileURL(join(scripts, "prepare-release-history.js")).href
+    );
     const output = join(f.scratch, "repeat-history");
-    const result = await prepareReleaseHistory(input, output, options);
+    const result = await exportHistoricalRelease(input, output, options);
     assert.equal(result.complete, true);
     assert.equal(
       result.recoveryAfterExpiry,
@@ -219,7 +278,7 @@ test(
       ["older-consumed-last", [...checkpoints, earlierConsumed]],
     ]) {
       await t.test(label, async () => {
-        const summary = await prepareReleaseHistory(
+        const summary = await exportHistoricalRelease(
           input,
           join(f.scratch, label),
           {
@@ -241,7 +300,7 @@ test(
       };
       const refused = join(f.scratch, "contradictory-consumed-attempt");
       await assert.rejects(
-        prepareReleaseHistory(input, refused, {
+        exportHistoricalRelease(input, refused, {
           ...options,
           acquisition: {
             archivalInput: archival,
@@ -274,7 +333,7 @@ test(
       ["incomplete-writer-history", { ...observed, missing: absent }],
     ]) {
       await t.test(label, async () => {
-        const summary = await prepareReleaseHistory(
+        const summary = await exportHistoricalRelease(
           input,
           join(f.scratch, label),
           { ...options, history: () => original },
@@ -308,7 +367,7 @@ test(
     const restoredOutput = join(f.scratch, "restored-history");
     assert.equal(
       (
-        await prepareReleaseHistory(restoredInput, restoredOutput, {
+        await exportHistoricalRelease(restoredInput, restoredOutput, {
           ...options,
           acquisition,
         })
@@ -324,17 +383,17 @@ test(
 
     const rejected = join(f.scratch, "unverified-history");
     release.immutable = false;
-    await assert.rejects(prepareReleaseHistory(input, rejected, options));
+    await assert.rejects(exportHistoricalRelease(input, rejected, options));
     release.immutable = true;
     tagSha = "e".repeat(40);
     await assert.rejects(
-      prepareReleaseHistory(input, rejected, options),
+      exportHistoricalRelease(input, rejected, options),
       /Original immutable target changed/u,
     );
     tagSha = target.archive.tagSha;
     release.assets[0].id++;
     await assert.rejects(
-      prepareReleaseHistory(input, rejected, options),
+      exportHistoricalRelease(input, rejected, options),
       /Original immutable assets changed/u,
     );
     assert.equal(existsSync(rejected), false);
