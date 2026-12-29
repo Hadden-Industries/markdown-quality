@@ -497,6 +497,7 @@ export function verifyArchivedConsumerReports(
       )
         assert.ok(host, "Missing original candidate host");
       validateConsumer(report, {
+        archived: true,
         host,
         source: qualified.source,
         node,

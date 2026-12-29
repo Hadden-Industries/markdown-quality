@@ -45,7 +45,45 @@ function semanticBytes(definition) {
   return size;
 }
 
-function resultEnvelope(header, definition) {
+// Frozen v5 SDK preimage order. Use admitted package digests without loading
+// executable code from the archived release.
+function archivedResolverDigest(files) {
+  const paths = [
+    "src/configuration.js",
+    "src/schema-definition.js",
+    "src/schema-validation.js",
+    "src/path-pattern.js",
+    "src/markdown-rule-descriptions.js",
+    "src/preset.js",
+    "src/analyzer-limits.js",
+    "src/resource-controls.js",
+    "src/execution-defaults.js",
+    "schemas/configuration.schema.json",
+    "schemas/effective-configuration.schema.json",
+  ];
+  const inputs = paths.map((path) => {
+    const matches = files.filter((file) => file.path === path);
+    assert.equal(
+      matches.length,
+      1,
+      "Expected one archived resolver input " + path,
+    );
+    const [file] = matches;
+    assert.match(
+      file.sha256,
+      sha256,
+      "Invalid archived resolver digest " + path,
+    );
+    return { path, sha256: file.sha256 };
+  });
+  return hash(canonicalJson(inputs));
+}
+
+function resultEnvelope(
+  header,
+  definition,
+  resolver = policyResolverInputsSha256,
+) {
   const { version } = header.package;
   const { policy, invocation } = definition;
   const resources = resolveResourcePolicy([
@@ -76,7 +114,7 @@ function resultEnvelope(header, definition) {
       },
     }),
     defaultConfigurationSha256,
-    policyResolverInputsSha256,
+    policyResolverInputsSha256: resolver,
     configurationOrigin: {
       kind: "file",
       path: invocation.config,
@@ -91,21 +129,27 @@ function same(actual, expected, label) {
   assert.ok(isDeepStrictEqual(actual, expected), "Invalid generated " + label);
 }
 
-function inputsFor({
-  version,
-  platform,
-  node,
-  runtime,
-  python,
-  mode,
-  engine,
-  source,
-  archiveSha256,
-}) {
+function inputsFor(
+  {
+    version,
+    platform,
+    node,
+    runtime,
+    python,
+    mode,
+    engine,
+    source,
+    archiveSha256,
+  },
+  archive,
+) {
   const contract = releaseContract(version);
   assert.equal(contract.backend, "first-party");
   assert.ok(["win32-x64", "linux-x64"].includes(platform));
-  assert.equal(node, "v" + nodeSupport.reference);
+  assert.equal(
+    node,
+    "v" + (archive ? archive.reference : nodeSupport.reference),
+  );
   const { icu, unicode } = runtime;
   for (const value of [icu, unicode])
     assert.ok(
@@ -116,7 +160,12 @@ function inputsFor({
   const producer = { node: runtime.node, icu, unicode };
   assert.equal(producer.node, node.slice(1));
   same(runtime, producer, "producer runtime");
-  assert.ok(typeof python === "string" && supportsPython(python));
+  // The first generated schema required stable Python 3.15.2. The archived
+  // Node policy does not record later changes to the development patch floor.
+  assert.ok(
+    typeof python === "string" &&
+      supportsPython(python, archive ? "3.15.2" : undefined),
+  );
   assert.ok(["measured", "correctness"].includes(mode));
   assert.match(archiveSha256, sha256);
   assert.match(engine.sourceSha256, sha256);
@@ -399,7 +448,7 @@ function pythonRecord(bytes) {
   return report;
 }
 
-function verifyResult(bytes, header, name) {
+function verifyResult(bytes, header, name, resolver) {
   const text = utf8.decode(bytes);
   const result = JSON.parse(text);
   // performance-check.mjs writes exactly one JSON.stringify result and LF.
@@ -410,7 +459,7 @@ function verifyResult(bytes, header, name) {
   );
   const definition = definitions[name];
   for (const [key, value] of Object.entries(
-    resultEnvelope(header, definition),
+    resultEnvelope(header, definition, resolver),
   )) {
     same(result[key], value, name + " " + key);
     delete result[key];
@@ -425,9 +474,12 @@ function verifyResult(bytes, header, name) {
 /** Reconcile each capture immediately after validating the measured projection.
  * The reader resolves a fixed filename within the admitted lane and enforces
  * the supplied byte ceiling before loading it. */
-export function verifyGeneratedSamples(projection, read) {
+export function verifyGeneratedSamples(projection, read, archive) {
   assert.equal(typeof read, "function", "Missing generated sample reader");
   assert.equal(projection.mode, "measured");
+  const resolver = archive
+    ? archivedResolverDigest(archive.files)
+    : policyResolverInputsSha256;
   const processFields = [
     "elapsedMs",
     "peakTreeBytes",
@@ -468,7 +520,7 @@ export function verifyGeneratedSamples(projection, read) {
         prefix + "stdout.json",
       );
       // verifyObservations pins the same digest across all six captures.
-      if (index === 0) verifyResult(stdout, projection, name);
+      if (index === 0) verifyResult(stdout, projection, name, resolver);
       assert.equal(
         hash(sample("stderr.txt")),
         observation.stderrSha256,
@@ -507,8 +559,8 @@ export function verifyGeneratedSamples(projection, read) {
  * lane. The caller must supply subject.runtime from the independently admitted
  * producer, never from the report or an unrelated verifier process. Both v2
  * headers retain that identity. Projection alone cannot establish eligibility. */
-export function projectGeneratedCorpusEvidence(bytes, subject) {
-  const expected = inputsFor(subject);
+export function projectGeneratedCorpusEvidence(bytes, subject, archive) {
+  const expected = inputsFor(subject, archive);
   assert.ok(Buffer.isBuffer(bytes) && bytes.length <= 64 * 1024 * 1024);
   const { corpora, ...header } = pythonRecord(bytes);
   same(header, expected, "original header");
@@ -523,14 +575,16 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
 
 /** Check a compact claim against the same independently admitted subject.runtime
  * as projection. Only an untimed check can travel without the authenticated
- * runner original. */
+ * runner original. Only authenticated archive readback supplies the frozen
+ * reference and original core inventory in archive. */
 export function verifyGeneratedCorpusEvidence(
   evidence,
   subject,
   bytes,
   readMeasuredCorpusSampleBytes,
+  archive,
 ) {
-  const expected = inputsFor(subject);
+  const expected = inputsFor(subject, archive);
   if (requiresCorpusMeasurements(subject.version))
     assert.equal(subject.mode, "measured");
   const { corpora, ...header } = evidence;
@@ -538,11 +592,11 @@ export function verifyGeneratedCorpusEvidence(
   if (subject.mode === "measured" || bytes !== undefined) {
     same(
       evidence,
-      projectGeneratedCorpusEvidence(bytes, subject),
+      projectGeneratedCorpusEvidence(bytes, subject, archive),
       "receipt against original",
     );
     if (subject.mode === "measured")
-      verifyGeneratedSamples(evidence, readMeasuredCorpusSampleBytes);
+      verifyGeneratedSamples(evidence, readMeasuredCorpusSampleBytes, archive);
   } else {
     same(
       header,

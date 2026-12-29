@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import Ajv from "ajv";
 import schema from "../schemas/result.schema.json" with { type: "json" };
@@ -86,18 +87,43 @@ test.before(() => {
   }
 });
 
+// Independently pin the resolver preimage order used in v5 SDK results.
+export const resolverFiles = [
+  "src/configuration.js",
+  "src/schema-definition.js",
+  "src/schema-validation.js",
+  "src/path-pattern.js",
+  "src/markdown-rule-descriptions.js",
+  "src/preset.js",
+  "src/analyzer-limits.js",
+  "src/resource-controls.js",
+  "src/execution-defaults.js",
+  "schemas/configuration.schema.json",
+  "schemas/effective-configuration.schema.json",
+].map((path) => {
+  const bytes = readFileSync(new URL("../" + path, import.meta.url));
+  return { path, size: bytes.length, sha256: digest(bytes) };
+});
+
 const results = new Map();
 const stdout = new Map();
-function rawIdentity(name, header, runtime) {
+function rawIdentity(name, header, resolver) {
   const { version } = header.package;
-  const key = canonicalJson([name, version, runtime, header.engine]);
+  const key = canonicalJson([
+    name,
+    version,
+    header.runtime,
+    header.engine,
+    resolver ?? null,
+  ]);
   if (!results.has(key)) {
     const result = {
       ...recipes[name].answer,
       ...policies[name],
       package: header.package,
       engine: header.engine,
-      runtime: { node: header.node.slice(1), ...runtime },
+      runtime: header.runtime,
+      ...(resolver && { policyResolverInputsSha256: resolver }),
       tools: {
         markdownLayout: version,
         markdownLint: version,
@@ -131,7 +157,8 @@ export function example(
     lockSha256: "a".repeat(64),
     clean: true,
   };
-  const node = "v" + nodeSupport.reference;
+  const reference = overrides.reference ?? nodeSupport.reference;
+  const node = "v" + reference;
   const python = overrides.python ?? pythonTarget();
   const platform = overrides.platform ?? "win32";
   const archiveSha256 = overrides.archiveSha256 ?? "9".repeat(64);
@@ -139,7 +166,7 @@ export function example(
     version,
     platform: platform + "-x64",
     node,
-    runtime: { node: nodeSupport.reference, ...runtime },
+    runtime: { node: reference, ...runtime },
     python,
     mode,
     engine,
@@ -150,7 +177,7 @@ export function example(
     schemaVersion: 2,
     platform,
     node,
-    runtime: { node: nodeSupport.reference, ...runtime },
+    runtime: { node: reference, ...runtime },
     python,
     mode,
     layout: "root",
@@ -178,7 +205,7 @@ export function example(
         engine,
         version,
         resultSchemaVersion: 7,
-        ...rawIdentity(name, header, runtime),
+        ...rawIdentity(name, header, overrides.resolver),
         stderrSha256: digest(""),
         activeDescendants: 0,
         timedOut: false,

@@ -441,6 +441,7 @@ export function validateConsumer(
     os,
     qualification = "transported candidate archives",
     policy = nodeSupport,
+    archived = false,
     release,
     readLayout,
     readInstallation,
@@ -606,6 +607,9 @@ export function validateConsumer(
         "Generated Python differs from original lane",
       );
     }
+    const archive = archived
+      ? { reference: policy.reference, files: release.core.files }
+      : undefined;
     const measured = requiresCorpusMeasurements(version);
     const subject = {
       version,
@@ -633,10 +637,16 @@ export function validateConsumer(
         report.corpusCorrectness,
         "Reference lane needs corpus correctness evidence",
       );
-      verifyGeneratedCorpusEvidence(report.corpusCorrectness, {
-        ...subject,
-        mode: "correctness",
-      });
+      verifyGeneratedCorpusEvidence(
+        report.corpusCorrectness,
+        {
+          ...subject,
+          mode: "correctness",
+        },
+        undefined,
+        undefined,
+        archive,
+      );
     }
     // A later release may attach measurements in addition to its mandatory untimed check.
     if (report.performance !== undefined) {
@@ -650,6 +660,7 @@ export function validateConsumer(
         { ...subject, mode: "measured" },
         readMeasuredCorpusEvidence(),
         readMeasuredCorpusSampleBytes,
+        archive,
       );
       if (!measured) {
         // The measured validator already requires all six observations to agree.

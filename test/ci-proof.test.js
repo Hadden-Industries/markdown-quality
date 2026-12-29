@@ -33,6 +33,8 @@ import {
   repository,
   workflow,
 } from "../scripts/ci-proof.js";
+import { canonicalJson } from "../src/contracts.js";
+import { policyResolverInputsSha256 } from "../src/configuration.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
 import { verifyArchivedConsumerReports } from "../scripts/release-assets.js";
 import { verifyBuildEvidence } from "../scripts/release-reuse-evidence.js";
@@ -81,6 +83,7 @@ import {
   encode,
   samples,
   sampleReader,
+  resolverFiles,
 } from "./generated-corpus-fixture.js";
 import { measuredCorpusOriginal } from "./helpers.js";
 
@@ -1285,9 +1288,9 @@ async function redirectedCoreQualification(
       "src/qualify-git-cli.js",
       "src/quality.js",
       "assets/source-identity.json",
-    ]
-      .sort()
-      .map((path) => ({ path, size: 2, sha256: digest(path) }));
+    ].map((path) => ({ path, size: 2, sha256: digest(path) }));
+    core.files.push(...resolverFiles);
+    core.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     manifest.engineSources = Object.fromEntries(
       core.files
         .filter(({ path }) => path.endsWith(".js"))
@@ -1593,6 +1596,111 @@ async function reuseRedirectedQualification(
   });
 }
 
+// Model a previously authenticated candidate using another admitted Node lane.
+// Rebuild its retained bytes independently of the current resolver and pins.
+async function checkFrozenReference(directory, build, receipt) {
+  const manifest = structuredClone(build);
+  const {
+    version,
+    runtimePolicy: policy,
+    source,
+    archives: [core],
+  } = manifest;
+  const measured = version === "5.0.0";
+  const node = policy.compatibilityPins.pop();
+  policy.compatibilityPins.push(policy.reference);
+  policy.reference = node;
+  const matrix = nodeMatrixFixture(policy);
+  manifest.qualificationMatrix = matrix;
+  const lane = structuredClone(
+    receipt.lanes.find(({ lane }) => lane.node === node),
+  );
+  const { os } = lane.lane;
+  const resolverDigest = (files) =>
+    digest(canonicalJson(files.map(({ path, sha256 }) => ({ path, sha256 }))));
+  assert.equal(resolverDigest(resolverFiles), policyResolverInputsSha256);
+  const inputs = structuredClone(resolverFiles);
+  const schema = inputs.at(-1);
+  const previous = Buffer.from("previous schema bytes");
+  schema.sha256 = digest(previous);
+  schema.size = previous.length;
+  Object.assign(
+    core.files.find(({ path }) => path === schema.path),
+    schema,
+  );
+  const manifestSha256 = digest(encode(manifest));
+  const { consumer, host } = lane;
+  consumer.archiveSha256 = consumer.manifestSha256 = manifestSha256;
+  const { subject, expected, bytes } = example(
+    measured ? "measured" : "correctness",
+    version,
+    undefined,
+    {
+      engine: manifest.engine,
+      source,
+      platform: consumer.platform.split("-")[0],
+      python: "3.15.2",
+      reference: node,
+      archiveSha256: core.sha256,
+      resolver: resolverDigest(inputs),
+    },
+  );
+  host.runtime = subject.runtime;
+  host.python = subject.python;
+  consumer[measured ? "performance" : "corpusCorrectness"] = expected;
+  for (const layout of consumer.records.filter((record) => record.layout)) {
+    layout.installedQualification.manifestSha256 = manifestSha256;
+    if (layout.layout === "root")
+      Object.assign(layout, { runtime: host.runtime, python: host.python });
+    const { evidence, ...result } = layout;
+    evidence.sha256 = digest(
+      encodeConsumerLayoutReport(result, {
+        version,
+        source: source.head,
+        node,
+      }),
+    );
+  }
+  const report = { ...consumer };
+  delete report.archiveSha256;
+  const name = "candidate-" + os + "-" + node + ".json";
+  const data = encode(report);
+  await writeFile(join(directory, name), data);
+  const qualified = {
+    schemaVersion: 4,
+    version,
+    archives: manifest.archives,
+    source: source.head,
+    manifestSha256,
+    candidate: { matrix, runtimePolicy: policy },
+    reports: {
+      [name]: {
+        node,
+        platform: report.platform,
+        qualification: report.qualification,
+        sha256: digest(data),
+      },
+    },
+    evidence: {},
+  };
+  if (measured)
+    for (const [file, original] of Object.entries({
+      "qualification.json": bytes,
+      ...samples(bytes),
+    })) {
+      const filename = "performance-" + os + "-" + file;
+      await writeFile(join(directory, filename), original);
+      qualified.evidence[filename] = digest(original);
+    }
+  verifyArchivedConsumerReports(qualified, directory, manifest);
+  verifyArchivedConsumerReports(
+    { ...qualified, promotion: { buildManifestSha256: manifestSha256 } },
+    directory,
+    manifest,
+    { lanes: [lane] },
+  );
+}
+
 // Exercise the report boundary with the exact bytes admitted by reuse. Direct
 // qualification uses the original manifest and has no PR receipt.
 async function checkArchivedReferenceReports(directory) {
@@ -1715,6 +1823,7 @@ async function checkArchivedReferenceReports(directory) {
     );
     assert.throws(direct, /Invalid generated receipt against original/u);
   }
+  await checkFrozenReference(directory, manifest, receipt);
 }
 
 test("v5 redirected proof and archive admit generated evidence only from the matching original job", async (t) => {

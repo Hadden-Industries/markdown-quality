@@ -9,6 +9,7 @@ import {
   encode,
   names,
   recipes,
+  resolverFiles,
   samples,
   sampleReader,
 } from "./generated-corpus-fixture.js";
@@ -476,5 +477,62 @@ test("six observations use exact maxima and matching result identities", () => {
     const report = JSON.parse(bytes);
     change(report.corpora["large-document"]);
     assert.throws(() => project(encode(report), subject), String(change));
+  }
+});
+
+test("fresh generated evidence enforces the current reference, interpreter and resolver", () => {
+  for (const overrides of [
+    { reference: nodeSupport.compatibilityPins.at(-1) },
+    { python: "3.15.0" },
+  ]) {
+    const { bytes, subject } = example(
+      "measured",
+      undefined,
+      undefined,
+      overrides,
+    );
+    assert.throws(() => project(bytes, subject));
+  }
+  const { bytes, subject, expected } = example(
+    "measured",
+    undefined,
+    undefined,
+    { resolver: "e".repeat(64) },
+  );
+  assert.throws(
+    () => verify(expected, subject, bytes, sampleReader(bytes)),
+    /policyResolverInputsSha256/u,
+  );
+});
+
+test("archived generated measurements require each original resolver input", () => {
+  const { bytes, subject, expected } = example("measured");
+  const check = (files) =>
+    verify(expected, subject, bytes, sampleReader(bytes), {
+      reference: nodeSupport.reference,
+      files,
+    });
+  check(resolverFiles);
+  for (const files of [
+    resolverFiles.slice(1),
+    [...resolverFiles, resolverFiles[0]],
+    [{ ...resolverFiles[0], sha256: "bad" }, ...resolverFiles.slice(1)],
+    [
+      { ...resolverFiles[0], sha256: "a".repeat(64) },
+      ...resolverFiles.slice(1),
+    ],
+  ])
+    assert.throws(() => check(files), /resolver|policyResolverInputsSha256/u);
+});
+
+test("archived generated evidence retains its original stable Python minimum", () => {
+  for (const python of ["3.15.1", "3.15.2rc1", "3.15", null]) {
+    const { subject, bytes } = example("correctness", undefined, undefined, {
+      python,
+    });
+    if (python === null) delete subject.python;
+    assert.throws(() =>
+      project(bytes, subject, { reference: nodeSupport.reference }),
+    );
   }
 });
