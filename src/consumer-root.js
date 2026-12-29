@@ -265,6 +265,8 @@ export function readBoundedFile(
       hash.update(chunk);
       if (!expected) chunks.push(chunk);
     }
+    // EOF and exact-bound reads have no next iteration to check the deadline.
+    checkpoint?.();
     const after = fstatSync(descriptor, { bigint: true });
     if (bound !== null && after.size > BigInt(bound)) fail(code, message);
     if (

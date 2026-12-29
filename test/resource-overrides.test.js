@@ -885,8 +885,67 @@ for (const [phase, target, admissions] of [
   });
 }
 
-function expirePhysicalRead(root, target, size, admissions, args) {
-  const original = readFileSync(join(root, "a.md"), "utf8");
+function exactSource(valid) {
+  const bytes = Buffer.from("#   " + "a".repeat(65531) + "\n");
+  if (!valid) bytes[bytes.length - 1] = 0xff;
+  return bytes;
+}
+
+for (const [limit, atEof] of [
+  [65536, false],
+  [65537, false],
+  [65537, true],
+]) {
+  test(`final source read deadline precedes decoding at limit ${limit} on ${atEof ? "EOF" : "data"}`, (t) => {
+    const bytes = exactSource(false);
+    const root = consumer(t, { "a.md": bytes });
+    expirePhysicalRead(
+      root,
+      "a.md",
+      bytes.length,
+      0,
+      ["format", "--write", "a.md", "--max-source-bytes", String(limit)],
+      atEof,
+    );
+  });
+}
+
+test("final source read within the deadline preserves decode and write outcomes", (t) => {
+  for (const valid of [false, true]) {
+    const bytes = exactSource(valid);
+    const root = consumer(t, { "a.md": bytes });
+    const child = invoke([
+      "format",
+      "--write",
+      "a.md",
+      "--root",
+      root,
+      "--ndjson",
+      "--max-source-bytes",
+      "65536",
+      "--max-check-time-ms",
+      "60000",
+    ]);
+    assert.equal(child.status, valid ? 0 : 2, child.stdout + child.stderr);
+    const terminal = readEvents(child).at(-1);
+    assert.equal(terminal.writtenPathCount, valid ? "1" : "0");
+    if (!valid) assert.equal(terminal.code, "INVALID_UTF8");
+    assert.deepEqual(
+      readFileSync(join(root, "a.md")),
+      valid ? Buffer.from("# " + "a".repeat(65531) + "\n") : bytes,
+    );
+  }
+});
+
+function expirePhysicalRead(
+  root,
+  target,
+  size,
+  admissions,
+  args,
+  atEof = false,
+) {
+  const original = readFileSync(join(root, "a.md"));
   // Only the padded fixture has this size. Count admitted bytes so short
   // reads cannot advance the clock before the selected pass.
   const entrypoint = join(root, "expire-during-read.mjs");
@@ -902,7 +961,7 @@ function expirePhysicalRead(root, target, size, admissions, args) {
       const read = fs.readSync;
       mock.method(fs, "readSync", (fd, ...args) => {
         const n = read(fd, ...args);
-        if (n && fs.fstatSync(fd).size === ${size}) {
+        if ((n === 0) === ${atEof} && fs.fstatSync(fd).size === ${size}) {
           if (admitted < ${size * admissions}) admitted += n;
           else reads++;
         }
@@ -942,7 +1001,7 @@ function expirePhysicalRead(root, target, size, admissions, args) {
     args.includes("--stdin") ? "CANCELLED" : "EXECUTION_TIMEOUT",
   );
   assert.equal(events.at(-1).writtenPathCount, "0");
-  assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
+  assert.deepEqual(readFileSync(join(root, "a.md")), original);
 }
 
 test("writer rejects an expired deadline after analysis and reports the cause before publication", (t) => {
