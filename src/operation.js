@@ -354,8 +354,10 @@ export async function analyzeOperation(
     if (internal.cliScope) internal.selectionComplete = true;
     const admitDirectory = authority?.selectionOptions.admitDirectory;
     peers = new Set(internal.peers?.map((item) => item.path));
+    // Admission also leaves protected files as check-only peers under --all.
+    // Their verdict must remain current for both previews and writes.
     const peerTargets =
-      physicalWrite && internal.cliScope?.preflight
+      authority && repair && !document && peers.size > 0
         ? createPeerTargetGuard(context.root, budgets, {
             admitDirectory,
             checkpoint: assertActive,
