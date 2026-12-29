@@ -821,6 +821,8 @@ for (const args of [
             JSON.stringify("\u754C".repeat(1000)),
           ),
         );
+        // Finite cleanup can expire before the output worker writes a byte.
+        const began = performance.now();
         const child = spawn(process.execPath, [path], {
           cwd: root,
           windowsHide: true,
@@ -831,11 +833,10 @@ for (const args of [
         const exited = once(child, "exit");
         const closed = once(child, "close");
         try {
-          await once(child.stdout, "readable");
-          const began = performance.now();
-          const chunk = child.stdout.read();
-          assert.match(String(chunk), /"selection"/u);
           if (duration === "null") {
+            await once(child.stdout, "readable");
+            const chunk = child.stdout.read();
+            assert.match(String(chunk), /"selection"/u);
             await new Promise((done) => setTimeout(done, 1500));
             assert.equal(child.exitCode, null);
             const chunks = [chunk];
@@ -846,13 +847,16 @@ for (const args of [
               requestId: "\u754C".repeat(1000),
             });
             assert.equal(records.at(-1).code, "INVALID_UTF8");
-          }
+          } else child.stdout.pause();
           const [status, signal] = await exited;
-          if (duration !== "null")
+          if (duration !== "null") {
+            child.stdout.resume();
             assert.ok(
               performance.now() - began < 4000,
               "settled delivery did not stop on its finite cleanup budget",
             );
+            await closed;
+          }
           assert.equal(signal, null);
           assert.equal(status, 2);
         } finally {
