@@ -355,6 +355,12 @@ def corpus_workload(output, name, original, observer, retained_bytes):
 def materialize(output, corpora, source_repositories):
     """Prepare immutable data and expected exits before observing a sample."""
     oracle = runpy.run_path(str(ROOT / "qualify-performance.py"))
+    incumbents = {}
+    for name in oracle["CORPORA"]:
+        original_bytes = oracle["load_incumbent_bytes"](name)
+        ensure(sha256(original_bytes) == oracle["ORACLES"]["corpora"][name]["incumbentBytesSha256"],
+               f"{name} incumbent bytes differ from the pinned original.")
+        incumbents[name] = original_bytes
     specifications, files = basic_workloads(output / "fixture")
     for name, body in files.items():
         fixture(output / "fixture", name, body)
@@ -372,7 +378,7 @@ def materialize(output, corpora, source_repositories):
             shutil.copyfile(corpora / name / member, destination)
             ensure(file_digest(destination).hexdigest() == record["sha256"],
                    f"Copied corpus input differs: {name}/{member}")
-        incumbent_bytes = oracle["load_incumbent_bytes"](name)
+        incumbent_bytes = incumbents[name]
         spec, policy_bytes, _ = corpus_workload(output, name, original, oracle, incumbent_bytes)
         policy = staged / CORPUS_POLICY
         policy.parent.mkdir()

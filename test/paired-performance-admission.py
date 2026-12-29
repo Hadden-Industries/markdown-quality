@@ -5,6 +5,7 @@ import base64
 from contextlib import chdir
 import copy
 from datetime import datetime
+import gzip
 import hashlib
 import io
 import json
@@ -331,6 +332,38 @@ class QualificationAdmissionTests(unittest.TestCase):
         run = {"corpora": corpora, "workloadPreimages": specifications,
                "workloadPreimageSha256": PAIRS["workload_preimage"](specifications, corpora)}
         return observer, run
+
+    def test_paired_capture_requires_original_incumbent_bytes_before_staging(self):
+        observer, run = self.historical_preimages()
+        loader = OBSERVER["load_incumbent_bytes"]
+        observer["load_incumbent_bytes"] = loader
+        observer["manifest"] = lambda root, revision, source: run["corpora"][root.name]
+        for name in run["corpora"]:
+            (self.root / name).mkdir()
+            (self.root / name / "a.md").write_bytes(name.encode())
+            original = (self.root / (name + "-incumbent.json")).read_bytes()
+            (self.root / (name + ".json.gz")).write_bytes(gzip.compress(original))
+        with patch.dict(loader.__globals__, INCUMBENTS=self.root, ORACLES=observer["ORACLES"]), \
+                patch.object(runpy, "run_path", return_value=observer):
+            output = self.root / "accepted"
+            specs, corpora = PAIRS["materialize"](output, self.root, {})
+            captured = dict(corpora=corpora, workloadPreimages=specs,
+                            workloadPreimageSha256=PAIRS["workload_preimage"](specs, corpora))
+            PAIRS["verify_workload_preimages"](output, captured, observer)
+            for name in corpora:
+                with self.subTest(name=name):
+                    path = self.root / (name + ".json.gz")
+                    compressed = path.read_bytes()
+                    changed = gzip.decompress(compressed) + b" "
+                    path.write_bytes(gzip.compress(changed))
+                    self.assertEqual(loader(name), changed)
+                    rejected = self.root / ("rejected-" + name)
+                    try:
+                        with self.assertRaisesRegex(ValueError, f"{name} incumbent bytes"):
+                            PAIRS["materialize"](rejected, self.root, {})
+                    finally:
+                        path.write_bytes(compressed)
+                    self.assertFalse(rejected.exists())
 
     def test_six_runs_use_the_same_archived_incumbents_and_runtime(self):
         observer, run = self.historical_preimages()
