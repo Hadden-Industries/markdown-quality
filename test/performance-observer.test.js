@@ -379,6 +379,15 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
   assert.ok(!Object.hasOwn(report, "elapsedMs"));
   assert.ok(!Object.hasOwn(report, "peakTreeBytes"));
   for (const [modify, reason] of [
+    ...["icu", "unicode"].map((key) => [
+      (copy) => {
+        const value = copy.runtime[key];
+        copy.runtime[key] = value
+          ? value.replace(/^./u, (first) => (first === "0" ? "1" : "0"))
+          : "0";
+      },
+      /Generated runtime/u,
+    ]),
     [
       (copy) => {
         copy.defaultConfigurationSha256 = "0".repeat(64);

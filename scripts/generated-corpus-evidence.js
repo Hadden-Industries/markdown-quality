@@ -29,6 +29,7 @@ const memoryMetrics = {
     "Sum of Linux process-group and owned descendant VmRSS, including fresh Python driver, sampled every 10 ms; brief peaks/children may be missed; shared pages may be counted more than once",
 };
 const names = ["large-document", "linked-tree"];
+const resultLimit = 8 * 1024 * 1024;
 const sha256 = /^[a-f0-9]{64}$/u;
 
 // UTF-8 lengths of performance_workloads.canonical(_expected(...)), keyed
@@ -44,7 +45,7 @@ function semanticBytes(definition) {
   return size;
 }
 
-function minimumEnvelopeBytes(header, definition) {
+function envelopeBytes(header, definition, runtime) {
   const { version } = header.package;
   const { policy, invocation } = definition;
   const resources = resolveResourcePolicy([
@@ -62,9 +63,7 @@ function minimumEnvelopeBytes(header, definition) {
       markdownLint: version,
       sentenceLayout: version,
     },
-    // The receipt pins Node alone. Empty strings are the shortest schema-valid
-    // encodings of the producer's nullable ICU and Unicode version fields.
-    runtime: { node: header.node.slice(1), icu: "", unicode: "" },
+    runtime,
     preset: configuration.preset,
     configuration,
     policy: effectivePolicy(configuration),
@@ -95,10 +94,11 @@ function same(actual, expected, label) {
   assert.ok(isDeepStrictEqual(actual, expected), "Invalid generated " + label);
 }
 
-function headerFor({
+function inputsFor({
   version,
   platform,
   node,
+  runtime,
   python,
   mode,
   engine,
@@ -109,6 +109,16 @@ function headerFor({
   assert.equal(contract.backend, "first-party");
   assert.ok(["win32-x64", "linux-x64"].includes(platform));
   assert.equal(node, "v" + nodeSupport.reference);
+  const { icu, unicode } = runtime;
+  for (const value of [icu, unicode])
+    assert.ok(
+      value === null ||
+        (typeof value === "string" && value.length <= resultLimit),
+      "Invalid generated runtime version",
+    );
+  const producer = { node: runtime.node, icu, unicode };
+  assert.equal(producer.node, node.slice(1));
+  same(runtime, producer, "producer runtime");
   assert.ok(typeof python === "string" && supportsPython(python));
   assert.ok(["measured", "correctness"].includes(mode));
   assert.match(archiveSha256, sha256);
@@ -127,7 +137,7 @@ function headerFor({
   for (const id of [head, tree]) assert.match(id, /^[a-f0-9]{40}$/u);
   assert.match(lockSha256, sha256);
   same(source, { head, tree, lockSha256, clean: true }, "source");
-  return {
+  const header = {
     schemaVersion: 2,
     mode,
     platform: platform.split("-")[0],
@@ -138,6 +148,7 @@ function headerFor({
     engine,
     source,
   };
+  return { header, runtime: producer };
 }
 
 function verifyInventory(manifest, name, definition, pins) {
@@ -229,7 +240,7 @@ function verifyObservations(name, observations, header, definition) {
   );
   const { resultSha256, resultBytes } = observations[0];
   assert.match(resultSha256, sha256);
-  assert.ok(count(resultBytes) <= 8 * 1024 * 1024);
+  assert.ok(count(resultBytes) <= resultLimit);
   const {
     selected,
     diagnosticCount,
@@ -313,7 +324,7 @@ function projectCorpus(name, corpus, header, original) {
   return { ...summary, ...pins, observations };
 }
 
-function projectCorpora(corpora, header, original) {
+function projectCorpora(corpora, header, runtime, original) {
   same(Object.keys(corpora), names, "workload order");
   const projected = Object.fromEntries(
     names.map((name) => [
@@ -339,10 +350,13 @@ function projectCorpora(corpora, header, original) {
     1,
     "Inconsistent generated result lengths",
   );
-  assert.ok(
-    residuals[0] >= minimumEnvelopeBytes(header, definitions[names[0]]),
-    "Incomplete generated result",
-  );
+  for (const [index, name] of names.entries())
+    assert.equal(
+      results[index].resultBytes,
+      semanticBytes(definitions[name]) +
+        envelopeBytes(header, definitions[name], runtime),
+      "Invalid generated result length for " + name,
+    );
   return projected;
 }
 
@@ -363,9 +377,11 @@ function preserveIntegers(key, value, context) {
 }
 
 /** Read one observer original against the admitted package and caller-selected
- * lane. This projection alone does not establish release eligibility. */
+ * lane. The caller must supply subject.runtime from the independently admitted
+ * producer, never from the report or an unrelated verifier process. Runtime
+ * stays outside the v2 header. Projection alone cannot establish eligibility. */
 export function projectGeneratedCorpusEvidence(bytes, subject) {
-  const expected = headerFor(subject);
+  const { header: expected, runtime } = inputsFor(subject);
   assert.ok(Buffer.isBuffer(bytes) && bytes.length <= 64 * 1024 * 1024);
   const text = new TextDecoder("utf-8", {
     fatal: true,
@@ -374,7 +390,7 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
   const report = JSON.parse(text, preserveIntegers);
   const { corpora, ...header } = report;
   same(header, expected, "original header");
-  const compact = projectCorpora(corpora, header, true);
+  const compact = projectCorpora(corpora, header, runtime, true);
   // Python emits no escapes in this closed ASCII vocabulary. Each key
   // contributes one separator, including keys overwritten by JSON.parse.
   assert.ok(!text.includes("\\"), "Unexpected generated escape");
@@ -397,10 +413,11 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
   };
 }
 
-/** Check a compact claim for release. Only an untimed check can travel
- * without the authenticated runner original. */
+/** Check a compact claim against the same independently admitted subject.runtime
+ * as projection. Only an untimed check can travel without the authenticated
+ * runner original. */
 export function verifyGeneratedCorpusEvidence(evidence, subject, bytes) {
-  const expected = headerFor(subject);
+  const { header: expected, runtime } = inputsFor(subject);
   if (requiresCorpusMeasurements(subject.version))
     assert.equal(subject.mode, "measured");
   const { corpora, ...header } = evidence;
@@ -417,6 +434,6 @@ export function verifyGeneratedCorpusEvidence(evidence, subject, bytes) {
       { ...expected, archiveSha256: subject.archiveSha256 },
       "correctness header",
     );
-    projectCorpora(corpora, expected, false);
+    projectCorpora(corpora, expected, runtime, false);
   }
 }

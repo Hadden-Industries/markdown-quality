@@ -70,6 +70,10 @@ if (root === "--validate-result") {
   const result = JSON.parse(readFileSync(limits, "utf8"));
   installed.validateQualityResult(result);
   if (config && backend === "first-party" && owner.version.startsWith("5.")) {
+    // The observer runs validation with the same interpreter as the producer.
+    const { runtimeIdentity } = await import("../src/result-construction.js");
+    if (!isDeepStrictEqual(result.runtime, runtimeIdentity()))
+      throw new Error("Generated runtime differs from the producer.");
     // Generated checks have one invocation override and no execution profile.
     // Resolve the trusted defaults outside the measured package process.
     const { entry: configuration } = performanceEntry(

@@ -140,6 +140,7 @@ function example(
     version,
     platform: "win32-x64",
     node,
+    runtime: { node: nodeSupport.reference, ...runtime },
     python,
     mode,
     engine,
@@ -349,6 +350,7 @@ for (const runtime of [
   { icu: null, unicode: null },
   { icu: "", unicode: "" },
   { icu: "79.1", unicode: null },
+  { icu: "78.3.1", unicode: "17.0.0" },
 ]) {
   test("schema-valid runtime metadata " + JSON.stringify(runtime), () => {
     const { bytes, subject, expected } = example(
@@ -360,6 +362,38 @@ for (const runtime of [
     verify(expected, subject);
   });
 }
+
+test("require independent producer runtime for original and compact evidence", () => {
+  for (const mode of ["correctness", "measured"]) {
+    const { bytes, subject, expected } = example(mode);
+    for (const runtime of [
+      undefined,
+      null,
+      { node: nodeSupport.reference },
+      { ...subject.runtime, node: subject.node },
+      { ...subject.runtime, node: "26.14.0" },
+      { ...subject.runtime, icu: 78 },
+      { ...subject.runtime, unicode: false },
+      { ...subject.runtime, unicode: "17.0.0" },
+      { ...subject.runtime, extra: true },
+    ]) {
+      const changed = { ...subject, runtime };
+      assert.throws(() => project(bytes, changed));
+      assert.throws(() =>
+        verify(expected, changed, mode === "measured" ? bytes : undefined),
+      );
+    }
+    const report = { ...JSON.parse(bytes), runtime: subject.runtime };
+    assert.throws(() => project(encode(report), subject));
+    assert.throws(() =>
+      verify(
+        { ...expected, runtime: subject.runtime },
+        subject,
+        mode === "measured" ? bytes : undefined,
+      ),
+    );
+  }
+});
 
 function formerMinimum(report, name) {
   const definition = definitions[name];
@@ -379,25 +413,10 @@ function formerMinimum(report, name) {
   }).length;
 }
 
-for (const [label, change] of Object.entries({
-  "former partial minimum": (sample, name, report) =>
-    (sample.resultBytes = formerMinimum(report, name)),
-  "one byte below complete minimum": (sample) => sample.resultBytes--,
-  "equal sizes": (sample) => (sample.resultBytes = 1300000),
-  "unequal residuals": (sample, name) => {
-    if (name === "linked-tree") sample.resultBytes++;
-  },
-  "repeated hash": (sample) => (sample.resultSha256 = "a".repeat(64)),
-  "over output limit": (sample, name) =>
-    (sample.resultBytes =
-      8 * 1024 * 1024 + 1 - (name === "linked-tree" ? 238656 : 0)),
-})) {
+function rejectImpossibleResults(label, change, runtime) {
   test("reject impossible raw results with " + label, () => {
     for (const mode of ["correctness", "measured"]) {
-      const { bytes, subject, expected } = example(mode, "5.10.11", {
-        icu: "",
-        unicode: "",
-      });
+      const { bytes, subject, expected } = example(mode, "5.10.11", runtime);
       const report = JSON.parse(bytes);
       for (const record of [report, expected])
         for (const name of names)
@@ -411,6 +430,31 @@ for (const [label, change] of Object.entries({
       );
     }
   });
+}
+
+for (const delta of [-4, -1, 1, 4])
+  rejectImpossibleResults(
+    "paired shift " + delta,
+    (sample) => (sample.resultBytes += delta),
+  );
+
+for (const [label, change] of Object.entries({
+  "former partial minimum": (sample, name, report) =>
+    (sample.resultBytes = formerMinimum(report, name)),
+  "one byte below complete minimum": (sample) => sample.resultBytes--,
+  "large at output limit": (sample, name) =>
+    (sample.resultBytes =
+      8 * 1024 * 1024 - (name === "linked-tree" ? 238656 : 0)),
+  "equal sizes": (sample) => (sample.resultBytes = 1300000),
+  "unequal residuals": (sample, name) => {
+    if (name === "linked-tree") sample.resultBytes++;
+  },
+  "repeated hash": (sample) => (sample.resultSha256 = "a".repeat(64)),
+  "over output limit": (sample, name) =>
+    (sample.resultBytes =
+      8 * 1024 * 1024 + 1 - (name === "linked-tree" ? 238656 : 0)),
+})) {
+  rejectImpossibleResults(label, change, { icu: "", unicode: "" });
 }
 
 for (const token of [
@@ -477,6 +521,10 @@ function linuxExample() {
 test("Linux uses sampled RSS and its own process counts", () => {
   const { original, subject } = linuxExample();
   verify(project(original, subject), subject, original);
+  const report = JSON.parse(original);
+  for (const corpus of Object.values(report.corpora))
+    for (const sample of corpus.observations) sample.resultBytes++;
+  assert.throws(() => project(encode(report), subject));
 });
 
 for (const change of [
