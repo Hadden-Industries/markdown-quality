@@ -36,6 +36,12 @@ CONSUMER_NPM = '11.21.2'
 PACKAGE = Path("node_modules/@hadden-industries/markdown-quality")
 NATIVE_COMMIT = "47e65d53dfd373ee5b087130ee2219e2c6797f35"
 NATIVE_VERSION = "3.0.4"
+# Recorded Windows qualification in docs/performance-paired-qualification.md.
+WINDOWS_400_PINS = (
+    "6da47fc23adc39787e721953bbb07207cf2f1db2c059c96b25353c7432b9e3dc",
+    "af76bdea099db1ddb5f699faa4b35d176121e920",
+    "f06b60d24c1b4d309aeabec7ab90136bfd37a8ccb2dcd234af881b2e06dac687",
+)
 CORE_VERSION = re.compile(
     r"4\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
 )
@@ -343,7 +349,7 @@ def corpus_workload(output, name, original, observer, retained_bytes):
         "oracle": str(retained), "oracleSha256": sha256(retained_bytes),
         "invocationLimits": observer["ORACLES"]["invocationLimits"],
         "inputSha256": {file: file_hashes[file] for file in files},
-    }, policy_bytes
+    }, policy_bytes, incumbent
 
 
 def materialize(output, corpora, source_repositories):
@@ -367,7 +373,7 @@ def materialize(output, corpora, source_repositories):
             ensure(file_digest(destination).hexdigest() == record["sha256"],
                    f"Copied corpus input differs: {name}/{member}")
         incumbent_bytes = oracle["load_incumbent_bytes"](name)
-        spec, policy_bytes = corpus_workload(output, name, original, oracle, incumbent_bytes)
+        spec, policy_bytes, _ = corpus_workload(output, name, original, oracle, incumbent_bytes)
         policy = staged / CORPUS_POLICY
         policy.parent.mkdir()
         policy.write_bytes(policy_bytes)
@@ -735,6 +741,7 @@ def verify_workload_preimages(directory, run, observer):
     pinned = observer["ORACLES"]["corpora"]
     ensure(corpora.keys() == pinned.keys(), "Both frozen corpora are required.")
     expected, inputs = basic_workloads(directory / "fixture")
+    incumbents = {}
     for name, original in corpora.items():
         verify_corpus_identity(name, original, pinned[name])
         retained = directory / (name + "-incumbent.json")
@@ -742,7 +749,7 @@ def verify_workload_preimages(directory, run, observer):
                f"Expected a regular evidence file without links: {retained.name}")
         oracle_bytes = pinned_bytes(retained, pinned[name]["incumbentBytesSha256"], observer["INCUMBENT_BYTE_LIMIT"])
         observer["verify_incumbent_result"](name, oracle_bytes, pinned[name])
-        spec, policy_bytes = corpus_workload(directory, name, original, observer, oracle_bytes)
+        spec, policy_bytes, incumbents[name] = corpus_workload(directory, name, original, observer, oracle_bytes)
         verify_corpus_staging(directory / (name + "-data"), original, policy_bytes)
         expected[name] = spec
     ensure(relative_workloads(expected) == relative_workloads(run["workloadPreimages"])
@@ -753,6 +760,7 @@ def verify_workload_preimages(directory, run, observer):
         path = directory / "fixture" / name
         ensure(path.is_file() and not path.is_symlink() and path.read_bytes() == body.encode("utf-8"),
                f"Workload fixture changed: {name}.")
+    return incumbents
 
 
 def workload_preimage(specifications, corpora):
@@ -1018,15 +1026,15 @@ def verify_corpus_outcome(quality, incumbent, observer):
            "Corpus output differs from the frozen ordered result oracle.")
 
 
-def verify_six_corpora(source, summary_sha256, run, observer):
+def verify_six_corpora(source, summary_sha256, run, observer, *, expected_node=REFERENCE_NODE, incumbents=None):
     """Admit the six-run corpus originals against the frozen lane and expected summary digest."""
     summary = json.loads(pinned_bytes(source / "qualification.json", summary_sha256))
-    ensure(summary["node"] == REFERENCE_NODE and summary["platform"] == run["host"]["system"]
+    ensure(summary["node"] == expected_node and summary["platform"] == run["host"]["system"]
            and set(summary["corpora"]) == set(run["corpora"]) == set(observer["CORPORA"]),
            "Both six-run reference corpus observations are required.")
     for name, result in summary["corpora"].items():
         observations = result["observations"]
-        incumbent = observer["load_incumbent"](name)
+        incumbent = observer["load_incumbent"](name) if incumbents is None else incumbents[name]
         original = run["corpora"][name]
         verify_corpus_identity(name, original, observer["ORACLES"]["corpora"][name])
         policy = (json.dumps(observer["translate_policy"](observer["POLICIES"][name]), indent=2) + "\n").encode("utf-8")
@@ -1107,7 +1115,11 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256, *, for_prom
            and native["tool"]["platforms"][key]["sha256"] == digest,
            "Gate evidence belongs to a different native control.")
     observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
-    ensure(run["workloadLimits"] == WORKLOAD_LIMITS and run["node"] == REFERENCE_NODE and run["npm"] == CONSUMER_NPM
+    expected_node, expected_npm = REFERENCE_NODE, CONSUMER_NPM
+    if not for_promotion and (evidence_sha256, commit, manifest_sha256) == WINDOWS_400_PINS:
+        ensure(lane == WINDOWS and candidate["version"] == "4.0.0", "Invalid historical Windows receipt.")
+        expected_node, expected_npm = "v26.14.0", "11.21.2"
+    ensure(run["workloadLimits"] == WORKLOAD_LIMITS and run["node"] == expected_node and run["npm"] == expected_npm
            and run["firstPairs"] == FIRST_PAIRS and run["extendedPairs"] == EXTENDED_PAIRS
            and run["memoryMetric"] == observer["MEMORY_METRICS"][host["system"]]
            and set(run["workloadPreimages"]) == set(seal["ledgerSha256"]) == set(WORKLOAD_LIMITS),
@@ -1127,8 +1139,9 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256, *, for_prom
                and type(actual["files"]) is int and actual["files"] > 0
                and re.fullmatch(r"[a-f0-9]{64}", actual["inventorySha256"]),
                f"Installed dependency receipt differs: {name}")
-    verify_workload_preimages(directory, run, observer)
-    verify_six_corpora(directory / "six-corpus", seal["sixCorpusSha256"], run, observer)
+    incumbents = verify_workload_preimages(directory, run, observer)
+    verify_six_corpora(directory / "six-corpus", seal["sixCorpusSha256"], run, observer,
+                       expected_node=expected_node, incumbents=incumbents)
     observed_parity = verify_parity(directory / "parity", run)
     archived_parity = json.loads(pinned_bytes(directory / "parity/verification.json", seal["parityVerificationSha256"]))
     ensure(observed_parity == archived_parity, "The original prototype, fault and write evidence changed.")
@@ -1140,7 +1153,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256, *, for_prom
         pairs = [json.loads(line) for line in pinned_bytes(
             root / "pairs.ndjson", seal["ledgerSha256"][name]).decode("utf-8").splitlines()]
         decisions[name] = evaluate_completed(name, pairs)
-        incumbent = observer["load_incumbent"](name) if spec["method"] == "corpus" else None
+        incumbent = incumbents[name] if spec["method"] == "corpus" else None
         outcome_hashes = set()
         for pair in pairs:
             ensure(pair.get("resultFieldDifferences") == result_field_differences(pair["arms"], spec),

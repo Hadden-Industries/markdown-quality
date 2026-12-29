@@ -214,6 +214,48 @@ class QualificationAdmissionTests(unittest.TestCase):
         }), self.assertRaisesRegex(ValueError, "4\\.0\\.1 performance comparison is retired"):
             replay(self.root, "seal", "commit", "manifest", for_promotion=True)
 
+    def test_recorded_windows_toolchain_requires_all_external_pins_and_readback_only(self):
+        replay = PAIRS["replay_gate"]
+        pins = ("6da47fc23adc39787e721953bbb07207cf2f1db2c059c96b25353c7432b9e3dc",
+                "af76bdea099db1ddb5f699faa4b35d176121e920",
+                "f06b60d24c1b4d309aeabec7ab90136bfd37a8ccb2dcd234af881b2e06dac687")
+        key, executable = PAIRS["NATIVE_EXECUTABLE"][WINDOWS]
+        limits = PAIRS["WORKLOAD_LIMITS"]
+        seal = dict(schemaVersion=1, lane=WINDOWS, runSha256="a", gateSha256="b", ledgerSha256=limits)
+        run = dict(schemaVersion=2, lane=WINDOWS, host=dict(system="win32", architecture="AMD64"),
+                   ubuntuProvenance=None, workloadLimits=limits, workloadPreimages=limits,
+                   firstPairs=PAIRS["FIRST_PAIRS"], extendedPairs=PAIRS["EXTENDED_PAIRS"],
+                   memoryMetric=OBSERVER["MEMORY_METRICS"]["win32"],
+                   native=dict(source=dict(head=PAIRS["NATIVE_COMMIT"], clean=True),
+                               tool=dict(platforms={key: dict(sha256=executable)})))
+        rows = {"evidence.json": seal, "run.json": run, "gate.json": {}}
+
+        def check(external, node, *, npm="11.21.2", promotion=False, accepted=False):
+            # Even a matching report cannot authorize a different set of external pins.
+            run.update(node=node, npm=npm, wasm=dict(version="4.0.0", source=dict(head=external[1], clean=True),
+                                                    manifestSha256=external[2], archives=[dict(name="core")]))
+            with self.subTest(pins=external, node=node, npm=npm, promotion=promotion):
+                if accepted:
+                    with self.assertRaisesRegex(FileNotFoundError, "dependency-lock-records"):
+                        replay(self.root, *external, for_promotion=promotion)
+                else:
+                    with self.assertRaisesRegex(ValueError, "accepted workload policy"):
+                        replay(self.root, *external, for_promotion=promotion)
+
+        historical, current = "v26.14.0", PAIRS["REFERENCE_NODE"]
+        with patch.dict(replay.__globals__, {"pinned_bytes": lambda path, _: encoded(rows[path.name])}):
+            check(pins, historical, accepted=True)
+            check(pins, historical, npm="11.21.3")
+            check(pins, current)
+            check(pins, historical, promotion=True)
+            check(pins, current, promotion=True, accepted=True)
+            for index, pin in enumerate(pins):
+                for replacement in (None, "0" * len(pin)):
+                    changed = (*pins[:index], replacement, *pins[index + 1:])
+                    check(changed, historical)
+            check(changed, current, accepted=True)
+            check(changed, "v26.16.0")
+
     def test_producer_checks_pinned_manifest_before_host_or_install(self):
         run = PAIRS["run_series"]
         manifest = self.root / "manifest.json"
@@ -260,7 +302,8 @@ class QualificationAdmissionTests(unittest.TestCase):
         for name, body in inputs.items():
             PAIRS["fixture"](basic, name, body)
         observer = {**OBSERVER, "ORACLES": copy.deepcopy(OBSERVER["ORACLES"]),
-                    "load_incumbent_bytes": lambda _: self.fail("Replay opened the live gzip")}
+                    "load_incumbent_bytes": lambda _: self.fail("Replay opened the live gzip"),
+                    "load_incumbent": lambda _: self.fail("Replay loaded a live incumbent")}
         corpora = {}
         canonical = (b'{"exitCode":1,"outcome":"findings","package":{"version":"<candidate>"},'
                      b'"selection":{"files":["a.md"]}}')
@@ -288,6 +331,31 @@ class QualificationAdmissionTests(unittest.TestCase):
         run = {"corpora": corpora, "workloadPreimages": specifications,
                "workloadPreimageSha256": PAIRS["workload_preimage"](specifications, corpora)}
         return observer, run
+
+    def test_six_runs_use_the_same_archived_incumbents_and_runtime(self):
+        observer, run = self.historical_preimages()
+        incumbents = PAIRS["verify_workload_preimages"](self.root, run, observer)
+        for name in run["corpora"]:
+            path = self.root / (name + "-incumbent.json")
+            self.assertEqual(incumbents[name], json.loads(path.read_bytes()))
+            path.write_bytes(path.read_bytes()[:-1] + b" ")
+            with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
+                PAIRS["verify_workload_preimages"](self.root, run, observer)
+            path.write_bytes(path.read_bytes()[:-1] + b"\n")
+        run["host"] = {"system": "win32"}
+        summary = dict(platform="win32", corpora={name: dict(observations=[]) for name in run["corpora"]})
+        verify = PAIRS["verify_six_corpora"]
+        for node in ("v26.14.0", PAIRS["REFERENCE_NODE"]):
+            raw = encoded(dict(summary, node=node))
+            (self.root / "qualification.json").write_bytes(raw)
+            other = PAIRS["REFERENCE_NODE"] if node == "v26.14.0" else "v26.14.0"
+            with self.assertRaisesRegex(ValueError, "Both six-run"):
+                verify(self.root, digest(raw), run, observer, expected_node=other, incumbents=incumbents)
+            with self.assertRaisesRegex(KeyError, "policySource"):
+                verify(self.root, digest(raw), run, observer, expected_node=node, incumbents=incumbents)
+            if node == "v26.14.0":
+                with self.assertRaisesRegex(ValueError, "Both six-run"):
+                    verify(self.root, digest(raw), run, observer)
 
     def test_historical_replay_requires_original_bytes_and_canonical_identity(self):
         observer, run = self.historical_preimages()
