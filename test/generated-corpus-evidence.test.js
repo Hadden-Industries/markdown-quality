@@ -541,25 +541,26 @@ for (const change of [
   });
 }
 
-for (const polls of [1, 2]) {
-  test(
-    "Linux RSS must cover positive contributors across " + polls + " polls",
-    () => {
-      const { original, subject } = linuxExample();
-      const report = JSON.parse(original);
-      const sample =
-        report.corpora["linked-tree"].observations[polls === 1 ? 3 : 0];
-      sample.memorySamples = polls;
-      sample.peakTreeBytes = 2048;
-      sample.sampledProcessesIncludingDriver = 2 * polls;
-      project(encode(report), subject);
-      sample.sampledProcessesIncludingDriver++;
-      assert.throws(() => project(encode(report), subject));
-      sample.sampledProcessesIncludingDriver = 2 * polls;
-      sample.peakTreeBytes = 1024;
-      assert.throws(() => project(encode(report), subject));
-    },
-  );
+for (const [polls, peak, contributors] of [
+  [1, 4096, 2],
+  [2, 4096, 3],
+  [1, 9216, 2],
+  [1, 8192, 3],
+  [2, 8192, 4],
+]) {
+  test(`Linux rejects ${contributors} contributors at ${peak} bytes over ${polls} polls`, () => {
+    const { original, subject } = linuxExample();
+    const report = JSON.parse(original);
+    const sample = report.corpora["linked-tree"].observations[0];
+    sample.memorySamples = polls;
+    sample.peakTreeBytes = 8192;
+    sample.sampledProcessesIncludingDriver = 1 + polls;
+    const valid = encode(report);
+    verify(project(valid, subject), subject, valid);
+    sample.peakTreeBytes = peak;
+    sample.sampledProcessesIncludingDriver = contributors;
+    assert.throws(() => project(encode(report), subject));
+  });
 }
 
 test("only measured originals satisfy the initial major gate", () => {

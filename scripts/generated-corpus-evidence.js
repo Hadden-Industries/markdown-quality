@@ -203,13 +203,14 @@ function measurement(sample, platform) {
   count(workerCount);
   const windows = platform === "win32";
   if (!windows) {
-    // linux_tree converts VmRSS from KiB and sleeps between successive polls.
-    assert.equal(peakTreeBytes % 1024, 0);
+    // Linux x64 reports VmRSS in KiB but accounts for 4096-byte pages.
+    const peakPages = count(peakTreeBytes / 4096);
     const polls = count(sample.memorySamples);
     assert.ok((polls - 1) * 10 <= elapsedMs);
-    // Each distinct contributor supplied at least one positive KiB reading.
+    // Every poll includes the same driver and at most one other contributor
+    // per remaining page. Other identities may change between polls.
     assert.ok(
-      sample.sampledProcessesIncludingDriver <= polls * (peakTreeBytes / 1024),
+      sample.sampledProcessesIncludingDriver <= 1 + polls * (peakPages - 1),
     );
   }
   return {

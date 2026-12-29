@@ -226,8 +226,12 @@ def scope_members(records, owner):
             if pid in records and records[pid][0] not in ("Z", "X")}
 
 
+LINUX_X64_PAGE_BYTES = 4096
+
+
 def linux_tree(*, contributors_only=False):
-    members = scope_members(linux_processes(), os.getpid())
+    owner = os.getpid()
+    members = scope_members(linux_processes(), owner)
     contributors = {}
     rss = 0
     for pid in members:
@@ -235,12 +239,16 @@ def linux_tree(*, contributors_only=False):
             for line in (Path("/proc") / str(pid) / "status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
                     size = int(line.split()[1]) * 1024
+                    if contributors_only:
+                        ensure(size % LINUX_X64_PAGE_BYTES == 0, "Generated VmRSS must use whole pages.")
                     if size > 0:
                         contributors[pid] = members[pid]
                         rss += size
                     break
         except (FileNotFoundError, ProcessLookupError):
             continue
+    if contributors_only:
+        ensure(owner in contributors, "Generated Linux poll lacks positive driver RSS.")
     return (contributors if contributors_only else members), rss
 
 
@@ -735,6 +743,12 @@ def _verify_process(process, measure):
             ensure(type(value) in (float, int) and math.isfinite(value) and value >= 0, f"Invalid {key}.")
         ensure(0 < process["elapsedMs"] <= 30000, "Generated observation outside 30000 ms gate.")
         ensure(process["peakTreeBytes"] <= 536870912, "Generated observation exceeds 536870912 bytes.")
+        if not windows:
+            pages, remainder = divmod(process["peakTreeBytes"], LINUX_X64_PAGE_BYTES)
+            ensure(not remainder, "Generated Linux peak must use whole pages.")
+            # The same driver consumes at least one page in every poll.
+            ensure(process["sampledProcessesIncludingDriver"] <= 1 + process["memorySamples"] * (pages - 1),
+                   "Generated Linux RSS cannot cover all sampled processes.")
     ensure(process.keys() == fields, "Incomplete or unexpected process evidence.")
 
 

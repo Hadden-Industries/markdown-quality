@@ -363,8 +363,31 @@ while Path(sys.argv[1]).read_bytes() != b'ready\\n':
         with (patch.object(qualifier, "linux_processes", return_value={}),
               patch.object(qualifier, "scope_members", return_value=members),
               patch.object(Path, "read_text", side_effect=["VmRSS: 4 kB", FileNotFoundError(),
-                                                         "VmRSS: 0 kB", "VmRSS: 5 kB"])):
-            self.assertEqual(qualifier.linux_tree(contributors_only=True), ({os.getpid(): 1, 23: 4}, 9216))
+                                                         "VmRSS: 0 kB", "VmRSS: 8 kB"])):
+            self.assertEqual(qualifier.linux_tree(contributors_only=True), ({os.getpid(): 1, 23: 4}, 12288))
+
+    def test_generated_linux_poll_requires_driver_and_whole_pages_per_contributor(self):
+        members = {os.getpid(): 1, 23: 4}
+        for driver, child in [(FileNotFoundError(), 4), ("VmRSS: 0 kB", 4), ("VmRSS: 5 kB", 3)]:
+            with (self.subTest(driver=driver),
+                  patch.object(qualifier, "linux_processes", return_value={}),
+                  patch.object(qualifier, "scope_members", return_value=members),
+                  patch.object(Path, "read_text", side_effect=[driver, f"VmRSS: {child} kB"]),
+                  self.assertRaises(ValueError)):
+                qualifier.linux_tree(contributors_only=True)
+
+    def test_generated_linux_process_page_capacity(self):
+        process = dict(exitCode=1, activeDescendants=0, timedOut=False, resultSha256="a" * 64,
+                       stderrSha256=qualifier.digest(b""), elapsedMs=50, peakTreeBytes=8192,
+                       userCpuMsIncludingDriver=20, kernelCpuMsIncludingDriver=10,
+                       cpuIncludesUnreapedDescendants=False, memoryMetric=qualifier.LINUX_MEMORY,
+                       sampledProcessesIncludingDriver=3, memorySamples=2)
+        with patch.object(qualifier, "sys", SimpleNamespace(platform="linux")):
+            qualifier._verify_process(process, True)
+            for polls, peak, contributors in [(1, 4096, 2), (2, 4096, 3), (1, 9216, 2), (2, 8192, 4)]:
+                with self.subTest(polls=polls, peak=peak, contributors=contributors), self.assertRaises(ValueError):
+                    qualifier._verify_process(dict(process, memorySamples=polls, peakTreeBytes=peak,
+                                                   sampledProcessesIncludingDriver=contributors), True)
 
     def test_bounded_generated_process_retains_failed_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
