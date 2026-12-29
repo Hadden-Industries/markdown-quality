@@ -14,9 +14,11 @@ import {
   copyFileSync,
   existsSync,
   cpSync,
+  realpathSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   hash,
@@ -249,6 +251,17 @@ test(
           join(cwd, "scripts", entry.name),
           join(scripts, entry.name),
         );
+    const python = repositoryPython(cwd);
+    if (!process.env.VIRTUAL_ENV)
+      symlinkSync(
+        dirname(dirname(python)),
+        join(reader, ".venv"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    const { repositoryPython: readerPython } = await import(
+      pathToFileURL(join(scripts, "python-target.js")).href
+    );
+    assert.equal(realpathSync(readerPython()), realpathSync(python));
     const { prepareReleaseHistory: exportHistoricalRelease } = await import(
       pathToFileURL(join(scripts, "prepare-release-history.js")).href
     );
