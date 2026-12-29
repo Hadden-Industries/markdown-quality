@@ -49,7 +49,11 @@ export function nativeCheck(run, job, count) {
 }
 
 /** Write the same bounded ZIP format the production uploader and extractor use. */
-export function qualificationZip(t, files) {
+export function qualificationZip(
+  t,
+  files,
+  maximum = artifactLimits.proofBytes,
+) {
   const root = consumer(t);
   const input = join(root, "input");
   mkdirSync(input);
@@ -64,7 +68,7 @@ export function qualificationZip(t, files) {
     fileURLToPath(new URL("../scripts/pack-artifact.py", import.meta.url)),
     input,
     archive,
-    String(artifactLimits.proofBytes),
+    String(maximum),
   ]);
   return readFileSync(archive);
 }

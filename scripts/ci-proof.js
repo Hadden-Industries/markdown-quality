@@ -393,7 +393,15 @@ async function verifyOriginalTransports(
       expectedArtifact: artifact,
     });
     // The full measurement stays in the original job's ZIP, outside the compact proof.
-    let bytes;
+    const validation = {
+      source: record.snapshot.commit,
+      ...record.lane,
+      release,
+      lockSha256,
+      requireInstalled: true,
+      host: record.host,
+      readRetainedPerformance: () => retainedPerformance,
+    };
     if (
       releaseContract(release.version).backend === "first-party" &&
       node === nodeSupport.reference &&
@@ -425,25 +433,21 @@ async function verifyOriginalTransports(
           expectedArtifact: upload,
           destination: directory,
         });
-        bytes = releaseBytes(
-          join(directory, "qualification.json"),
-          64 * 1024 * 1024,
-        );
+        validateConsumer(record.consumer, {
+          ...validation,
+          readMeasuredCorpusEvidence: () =>
+            releaseBytes(
+              join(directory, "qualification.json"),
+              64 * 1024 * 1024,
+            ),
+          readMeasuredCorpusSampleBytes: (name, maximum) =>
+            releaseBytes(join(directory, name), maximum),
+        });
       } finally {
         if (realpathSync(directory) === directory)
           rmSync(directory, { recursive: true, force: true });
       }
-    }
-    validateConsumer(record.consumer, {
-      source: record.snapshot.commit,
-      ...record.lane,
-      release,
-      lockSha256,
-      requireInstalled: true,
-      host: record.host,
-      readMeasuredCorpusEvidence: bytes ? () => bytes : undefined,
-      readRetainedPerformance: () => retainedPerformance,
-    });
+    } else validateConsumer(record.consumer, validation);
   }
 }
 

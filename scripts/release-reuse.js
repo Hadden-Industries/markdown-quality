@@ -326,6 +326,8 @@ export async function reuseQualification({
             policy: promoted.runtimePolicy,
             requireInstalled: true,
             readMeasuredCorpusEvidence,
+            readMeasuredCorpusSampleBytes: (name, maximum) =>
+              releaseBytes(join(measurements, name), maximum),
           });
         } else if (measurements) {
           verifyMeasuredCorpusEvidence(candidate.performance, {

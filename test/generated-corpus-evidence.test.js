@@ -9,6 +9,8 @@ import {
   encode,
   names,
   recipes,
+  samples,
+  sampleReader,
 } from "./generated-corpus-fixture.js";
 import {
   projectGeneratedCorpusEvidence as project,
@@ -24,7 +26,12 @@ for (const mode of ["measured", "correctness"]) {
       const { subject, bytes, expected } = example(mode);
       const actual = project(bytes, subject);
       assert.deepEqual(actual, expected);
-      verify(expected, subject, mode === "measured" ? bytes : undefined);
+      verify(
+        expected,
+        subject,
+        mode === "measured" ? bytes : undefined,
+        mode === "measured" ? sampleReader(bytes) : undefined,
+      );
       actual.corpora["linked-tree"].observations[0].diagnosticsByRule.layout =
         0;
       assert.deepEqual(project(bytes, subject), expected);
@@ -198,6 +205,7 @@ test("require independent producer runtime for original and compact evidence", (
       nullable.expected,
       nullable.subject,
       mode === "measured" ? nullable.bytes : undefined,
+      mode === "measured" ? sampleReader(nullable.bytes) : undefined,
     );
   }
 });
@@ -305,6 +313,72 @@ test("Python durations may use floating-point tokens", () => {
   project(Buffer.from(text), subject);
 });
 
+test("measured samples bind every raw capture to its original observation", () => {
+  const { subject, bytes, expected } = example("measured");
+  const files = samples(bytes);
+  const read = (name, maximum) => {
+    assert.equal(maximum, 8388608);
+    return files[name];
+  };
+  assert.throws(() => verify(expected, subject, bytes), /sample/u);
+  const prefix = "large-document-1.";
+  for (const suffix of [
+    "stdout.json",
+    "stderr.txt",
+    "workers.json",
+    "driver.stderr.txt",
+    "driver.stdout.txt",
+    "resources.json",
+    "process.json",
+  ]) {
+    const key = prefix + suffix;
+    const before = files[key];
+    files[key] = Buffer.from("!");
+    assert.throws(() => verify(expected, subject, bytes, read), key);
+    files[key] = before;
+  }
+  const key = "linked-tree-6.process.json";
+  const before = files[key].toString();
+  for (const changed of [
+    before.replace('"timedOut":false', '"timedOut":true'),
+    before.replace("{", '{"timedOut":true,'),
+    before.replace('"exitCode":1', '"exitCode":1.0'),
+  ]) {
+    files[key] = Buffer.from(changed);
+    assert.throws(() => verify(expected, subject, bytes, read));
+  }
+  files[key] = Buffer.from(before.replace('"elapsedMs":7', '"elapsedMs":7.0'));
+  verify(expected, subject, bytes, read);
+});
+
+test("rehashed SDK stdout still requires the admitted envelope and reviewed semantic answer", () => {
+  const { subject, bytes } = example("measured");
+  for (const change of [
+    (r) => (r.runtime.icu = "00.0"),
+    (r) => (r.engine.sourceSha256 = "0".repeat(64)),
+    (r) => (r.diagnostics[0].message = "~" + r.diagnostics[0].message.slice(1)),
+  ]) {
+    const report = JSON.parse(bytes);
+    const stdout = samples(bytes)["large-document-1.stdout.json"];
+    const result = JSON.parse(stdout);
+    change(result);
+    const changed = encode(result);
+    assert.equal(changed.length, stdout.length);
+    for (const sample of report.corpora["large-document"].observations)
+      sample.resultSha256 = digest(changed);
+    const original = encode(report);
+    const projected = project(original, subject);
+    const files = samples(original);
+    for (const key of Object.keys(files))
+      if (key.startsWith("large-document-") && key.endsWith(".stdout.json"))
+        files[key] = changed;
+    assert.throws(
+      () => verify(projected, subject, original, (name) => files[name]),
+      /generated/u,
+    );
+  }
+});
+
 function linuxExample() {
   const { bytes, subject } = example("measured", "5.0.1");
   const report = JSON.parse(bytes);
@@ -327,7 +401,7 @@ function linuxExample() {
 
 test("Linux uses sampled RSS and its own process counts", () => {
   const { original, subject } = linuxExample();
-  verify(project(original, subject), subject, original);
+  verify(project(original, subject), subject, original, sampleReader(original));
   const report = JSON.parse(original);
   for (const corpus of Object.values(report.corpora))
     for (const sample of corpus.observations) sample.resultBytes++;
@@ -363,7 +437,7 @@ for (const [polls, peak, contributors] of [
     sample.peakTreeBytes = 8192;
     sample.sampledProcessesIncludingDriver = 1 + polls;
     const valid = encode(report);
-    verify(project(valid, subject), subject, valid);
+    verify(project(valid, subject), subject, valid, sampleReader(valid));
     sample.peakTreeBytes = peak;
     sample.sampledProcessesIncludingDriver = contributors;
     assert.throws(() => project(encode(report), subject));

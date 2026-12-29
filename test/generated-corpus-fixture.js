@@ -87,6 +87,7 @@ test.before(() => {
 });
 
 const results = new Map();
+const stdout = new Map();
 function rawIdentity(name, header, runtime) {
   const { version } = header.package;
   const key = canonicalJson([name, version, runtime, header.engine]);
@@ -105,6 +106,7 @@ function rawIdentity(name, header, runtime) {
     };
     assert.ok(validate(result), JSON.stringify(validate.errors));
     const raw = encode(result);
+    stdout.set(digest(raw), raw);
     results.set(key, { resultSha256: digest(raw), resultBytes: raw.length });
   }
   return results.get(key);
@@ -246,6 +248,53 @@ export function example(
   const bytes = encode(original);
   if (measured) expected.reportSha256 = digest(bytes);
   return { subject, bytes, expected };
+}
+
+// Build the seven retained captures only when a test requests measurements.
+export function samples(bytes) {
+  const { corpora } = JSON.parse(bytes);
+  const files = {};
+  for (const [name, corpus] of Object.entries(corpora)) {
+    for (const [index, observation] of corpus.observations.entries()) {
+      const prefix = name + "-" + (index + 1) + ".";
+      const receipt = { ...observation };
+      delete receipt.semanticResultSha256;
+      const processRecord = {};
+      for (const key of [
+        "peakTreeBytes",
+        "activeDescendants",
+        "processesIncludingDriver",
+        "sampledProcessesIncludingDriver",
+        "memorySamples",
+        "userCpuMsIncludingDriver",
+        "kernelCpuMsIncludingDriver",
+        "memoryMetric",
+        "cpuIncludesUnreapedDescendants",
+        "timedOut",
+        "exitCode",
+        "resultSha256",
+        "stderrSha256",
+        "elapsedMs",
+      ])
+        if (key in receipt) processRecord[key] = receipt[key];
+      files[prefix + "stdout.json"] = stdout.get(receipt.resultSha256);
+      files[prefix + "stderr.txt"] = Buffer.alloc(0);
+      files[prefix + "workers.json"] = encode({ workers: receipt.workerCount });
+      files[prefix + "driver.stderr.txt"] = Buffer.alloc(0);
+      files[prefix + "driver.stdout.txt"] = encode(receipt);
+      files[prefix + "resources.json"] = encode(receipt);
+      files[prefix + "process.json"] = encode(processRecord);
+    }
+  }
+  return files;
+}
+
+export function sampleReader(bytes) {
+  const files = samples(bytes);
+  return (name, maximum) => {
+    assert.ok(files[name].length <= maximum);
+    return files[name];
+  };
 }
 
 export { digest, encode, names, recipes };

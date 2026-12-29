@@ -25,7 +25,10 @@ import {
 } from "./wait-registry-integrity.js";
 import { runtimeIdentity } from "../src/result-construction.js";
 import { nodeSupport } from "./node-matrix.js";
-import { projectGeneratedCorpusEvidence } from "./generated-corpus-evidence.js";
+import {
+  projectGeneratedCorpusEvidence,
+  verifyGeneratedSamples,
+} from "./generated-corpus-evidence.js";
 import { validateMarkdownStream } from "../src/events.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
@@ -695,7 +698,12 @@ try {
         archiveSha256: expected.archives[0].sha256,
       });
       if (corpusCheckOnly) corpusCorrectness = corpusReport;
-      else performanceEvidence = corpusReport;
+      else {
+        verifyGeneratedSamples(corpusReport, (name, maximum) =>
+          boundedFile(join(resolve(corpusOutput), name), maximum),
+        );
+        performanceEvidence = corpusReport;
+      }
       for (const [corpus, result] of Object.entries(corpusReport.corpora))
         reportCiResult(
           corpusCheckOnly ? "Corpus correctness" : "Performance qualification",

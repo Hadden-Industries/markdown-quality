@@ -45,7 +45,7 @@ function semanticBytes(definition) {
   return size;
 }
 
-function envelopeBytes(header, definition) {
+function resultEnvelope(header, definition) {
   const { version } = header.package;
   const { policy, invocation } = definition;
   const resources = resolveResourcePolicy([
@@ -55,7 +55,7 @@ function envelopeBytes(header, definition) {
     policy,
     resources.analyzerLimits,
   );
-  const identity = {
+  return {
     package: header.package,
     engine: header.engine,
     tools: {
@@ -85,9 +85,6 @@ function envelopeBytes(header, definition) {
     configurationBytesSha256: definition.policySha256,
     effectiveConfigurationSha256: definition.effectiveConfigurationSha256,
   };
-  // performance-check.mjs joins these nonempty objects (two braces become
-  // one comma) and appends LF, leaving their combined byte length unchanged.
-  return Buffer.byteLength(JSON.stringify(identity));
 }
 
 function same(actual, expected, label) {
@@ -351,11 +348,14 @@ function projectCorpora(corpora, header, original) {
     1,
     "Inconsistent generated result lengths",
   );
+  // Joining two nonempty objects replaces two braces with a comma and LF.
   for (const [index, name] of names.entries())
     assert.equal(
       results[index].resultBytes,
       semanticBytes(definitions[name]) +
-        envelopeBytes(header, definitions[name]),
+        Buffer.byteLength(
+          JSON.stringify(resultEnvelope(header, definitions[name])),
+        ),
       "Invalid generated result length for " + name,
     );
   return projected;
@@ -377,21 +377,11 @@ function preserveIntegers(key, value, context) {
   return value;
 }
 
-/** Read one observer original against the admitted package and caller-selected
- * lane. The caller must supply subject.runtime from the independently admitted
- * producer, never from the report or an unrelated verifier process. Both v2
- * headers retain that identity. Projection alone cannot establish eligibility. */
-export function projectGeneratedCorpusEvidence(bytes, subject) {
-  const expected = inputsFor(subject);
-  assert.ok(Buffer.isBuffer(bytes) && bytes.length <= 64 * 1024 * 1024);
-  const text = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: true,
-  }).decode(bytes);
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function pythonRecord(bytes) {
+  const text = utf8.decode(bytes);
   const report = JSON.parse(text, preserveIntegers);
-  const { corpora, ...header } = report;
-  same(header, expected, "original header");
-  const compact = projectCorpora(corpora, expected, true);
   // Python emits no escapes in this closed ASCII vocabulary. Each key
   // contributes one separator, including keys overwritten by JSON.parse.
   assert.ok(!text.includes("\\"), "Unexpected generated escape");
@@ -406,6 +396,123 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
     keyCount(JSON.stringify(report)),
     "Duplicate generated key",
   );
+  return report;
+}
+
+function verifyResult(bytes, header, name) {
+  const text = utf8.decode(bytes);
+  const result = JSON.parse(text);
+  // performance-check.mjs writes exactly one JSON.stringify result and LF.
+  assert.ok(
+    // eslint-disable-next-line json-quality/no-json-stringify-identity -- Match the SDK wire spelling byte for byte, including LF, before semantic comparison.
+    JSON.stringify(result) + "\n" === text,
+    "Invalid generated stdout encoding",
+  );
+  const definition = definitions[name];
+  for (const [key, value] of Object.entries(
+    resultEnvelope(header, definition),
+  )) {
+    same(result[key], value, name + " " + key);
+    delete result[key];
+  }
+  assert.equal(
+    hash(canonicalJson(result)),
+    definition.expectedResultSha256,
+    "Invalid generated semantic result",
+  );
+}
+
+/** Reconcile each capture immediately after validating the measured projection.
+ * The reader resolves a fixed filename within the admitted lane and enforces
+ * the supplied byte ceiling before loading it. */
+export function verifyGeneratedSamples(projection, read) {
+  assert.equal(typeof read, "function", "Missing generated sample reader");
+  assert.equal(projection.mode, "measured");
+  const processFields = [
+    "elapsedMs",
+    "peakTreeBytes",
+    "memoryMetric",
+    "cpuIncludesUnreapedDescendants",
+    "userCpuMsIncludingDriver",
+    "kernelCpuMsIncludingDriver",
+    "activeDescendants",
+    "timedOut",
+    "exitCode",
+    "resultSha256",
+    "stderrSha256",
+    ...(projection.platform === "win32"
+      ? ["processesIncludingDriver"]
+      : ["sampledProcessesIncludingDriver", "memorySamples"]),
+  ];
+  for (const name of names) {
+    const { observations } = projection.corpora[name];
+    for (const [index, observation] of observations.entries()) {
+      const prefix = name + "-" + (index + 1) + ".";
+      const sample = (suffix) => {
+        const bytes = read(prefix + suffix, resultLimit);
+        assert.ok(
+          Buffer.isBuffer(bytes) && bytes.length <= resultLimit,
+          "Invalid generated sample " + prefix + suffix,
+        );
+        return bytes;
+      };
+      const stdout = sample("stdout.json");
+      assert.equal(
+        stdout.length,
+        observation.resultBytes,
+        prefix + "stdout.json",
+      );
+      assert.equal(
+        hash(stdout),
+        observation.resultSha256,
+        prefix + "stdout.json",
+      );
+      // verifyObservations pins the same digest across all six captures.
+      if (index === 0) verifyResult(stdout, projection, name);
+      assert.equal(
+        hash(sample("stderr.txt")),
+        observation.stderrSha256,
+        prefix + "stderr.txt",
+      );
+      const workers = sample("workers.json");
+      assert.equal(
+        hash(workers),
+        observation.workerCountSha256,
+        prefix + "workers.json",
+      );
+      same(
+        pythonRecord(workers),
+        { workers: observation.workerCount },
+        prefix + "workers.json",
+      );
+      assert.equal(
+        sample("driver.stderr.txt").length,
+        0,
+        prefix + "driver.stderr.txt",
+      );
+      const receipt = { ...observation };
+      delete receipt.semanticResultSha256;
+      for (const suffix of ["resources.json", "driver.stdout.txt"])
+        same(pythonRecord(sample(suffix)), receipt, prefix + suffix);
+      same(
+        pythonRecord(sample("process.json")),
+        Object.fromEntries(processFields.map((key) => [key, receipt[key]])),
+        prefix + "process.json",
+      );
+    }
+  }
+}
+
+/** Read one observer original against the admitted package and caller-selected
+ * lane. The caller must supply subject.runtime from the independently admitted
+ * producer, never from the report or an unrelated verifier process. Both v2
+ * headers retain that identity. Projection alone cannot establish eligibility. */
+export function projectGeneratedCorpusEvidence(bytes, subject) {
+  const expected = inputsFor(subject);
+  assert.ok(Buffer.isBuffer(bytes) && bytes.length <= 64 * 1024 * 1024);
+  const { corpora, ...header } = pythonRecord(bytes);
+  same(header, expected, "original header");
+  const compact = projectCorpora(corpora, expected, true);
   return {
     ...header,
     archiveSha256: subject.archiveSha256,
@@ -417,7 +524,12 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
 /** Check a compact claim against the same independently admitted subject.runtime
  * as projection. Only an untimed check can travel without the authenticated
  * runner original. */
-export function verifyGeneratedCorpusEvidence(evidence, subject, bytes) {
+export function verifyGeneratedCorpusEvidence(
+  evidence,
+  subject,
+  bytes,
+  readMeasuredCorpusSampleBytes,
+) {
   const expected = inputsFor(subject);
   if (requiresCorpusMeasurements(subject.version))
     assert.equal(subject.mode, "measured");
@@ -429,6 +541,8 @@ export function verifyGeneratedCorpusEvidence(evidence, subject, bytes) {
       projectGeneratedCorpusEvidence(bytes, subject),
       "receipt against original",
     );
+    if (subject.mode === "measured")
+      verifyGeneratedSamples(evidence, readMeasuredCorpusSampleBytes);
   } else {
     same(
       header,

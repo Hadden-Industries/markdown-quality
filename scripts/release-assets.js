@@ -527,6 +527,16 @@ export function verifyArchivedConsumerReports(
           );
           return regularBytes(join(directory, original));
         },
+        readMeasuredCorpusSampleBytes: (name, maximum) => {
+          const original = `performance-${os}-${name}`;
+          const bytes = regularBytes(join(directory, original), maximum);
+          assert.equal(
+            qualified.evidence?.[original],
+            hash(bytes),
+            "Release evidence differs from generated sample " + original,
+          );
+          return bytes;
+        },
         allowsArchivedIncumbent: (reportSha256) =>
           matchesArchivedCorpusReport(
             manifest,

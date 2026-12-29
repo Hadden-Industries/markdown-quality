@@ -9,7 +9,14 @@ import {
 import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -67,7 +74,14 @@ import {
   requiresCorpusMeasurements,
 } from "../scripts/release-coordinates.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
-import { example, digest, encode } from "./generated-corpus-fixture.js";
+import { artifactLimits } from "../scripts/artifact-policy.js";
+import {
+  example,
+  digest,
+  encode,
+  samples,
+  sampleReader,
+} from "./generated-corpus-fixture.js";
 import { measuredCorpusOriginal } from "./helpers.js";
 
 // Disposable provider fixtures supply independently authored core metadata.
@@ -205,7 +219,10 @@ test("v5 binds the generated pair to the root, original archive and host on both
         host,
         lockSha256: locked,
         requireInstalled: true,
-        ...(measured && { readMeasuredCorpusEvidence: () => bytes }),
+        ...(measured && {
+          readMeasuredCorpusEvidence: () => bytes,
+          readMeasuredCorpusSampleBytes: sampleReader(bytes),
+        }),
       };
       const admit = (report, options = {}) =>
         validateConsumer(report, { ...validation, ...options });
@@ -247,7 +264,17 @@ test("v5 binds the generated pair to the root, original archive and host on both
           archiveSha256: release.core.sha256,
         });
         const both = { ...consumer, performance: optional.expected };
-        const original = { readMeasuredCorpusEvidence: () => optional.bytes };
+        const original = {
+          readMeasuredCorpusEvidence: () => optional.bytes,
+          readMeasuredCorpusSampleBytes: sampleReader(optional.bytes),
+        };
+        assert.throws(
+          () =>
+            admit(both, {
+              readMeasuredCorpusEvidence: original.readMeasuredCorpusEvidence,
+            }),
+          /sample/u,
+        );
         assert.equal(admit(both, original), both);
         assert.throws(() => admit(both));
         assert.throws(() =>
@@ -294,7 +321,11 @@ test("v5 CI and proof reopen the measured upload from the original lane attempt"
   const f = fixture(2, false, "5.0.0");
   const readRelease = (records, ctx) => generatedRelease(records, ctx);
   for (const [index, [os, bytes]] of [...f.originals].entries()) {
-    const zip = qualificationZip(t, { "qualification.json": bytes });
+    const zip = qualificationZip(
+      t,
+      { "qualification.json": bytes, ...samples(bytes) },
+      artifactLimits.payloadBytes,
+    );
     f.performanceUploads.set(os, {
       ...f.records[0].transport,
       id: 650 + index,
@@ -308,6 +339,17 @@ test("v5 CI and proof reopen the measured upload from the original lane attempt"
   const args = await make();
   await verifyProof({ ...args, readRelease });
   const [first, second] = f.performanceUploads.values();
+  const aggregate = qualificationZip(t, {
+    "qualification.json": f.originals.values().next().value,
+  });
+  f.bodies.set(first.id, aggregate);
+  first.digest = "sha256:" + digest(aggregate);
+  first.size_in_bytes = aggregate.length;
+  await assert.rejects(make, /large-document-1.stdout.json/u);
+  await assert.rejects(
+    verifyProof({ ...args, readRelease }),
+    /large-document-1.stdout.json/u,
+  );
   f.bodies.set(first.id, f.bodies.get(second.id));
   first.digest = second.digest;
   first.size_in_bytes = second.size_in_bytes;
@@ -1426,7 +1468,12 @@ async function redirectedCoreQualification(
         bytes(measuredCorpusOriginal(performance, record.consumer));
       performance.reportSha256 = digest(original);
       const fault = os === f.matrix.os[0] ? measurementFault : undefined;
-      const files = { "proof.txt": "redirected exact predecessor bytes" };
+      const files = {
+        "proof.txt": "redirected exact predecessor bytes",
+        ...(generated && samples(original)),
+      };
+      if (fault === "missing sample")
+        delete files["linked-tree-6.process.json"];
       if (fault !== "missing")
         files["qualification.json"] =
           fault === "different bytes"
@@ -1437,7 +1484,7 @@ async function redirectedCoreQualification(
         `performance-${os}`,
         undefined,
         undefined,
-        qualificationZip(t, files),
+        qualificationZip(t, files, artifactLimits.payloadBytes),
       );
     }
     const compactRole = `ci-lane-${os}-${node}`;
@@ -1580,13 +1627,13 @@ async function checkArchivedReferenceReports(directory) {
     await write(bytes);
     const original = `performance-${os}-qualification.json`;
     if (measured) {
-      const data = await read(
-        "qualification-evidence",
-        "performance-" + os,
-        "qualification.json",
-      );
-      await writeFile(join(directory, original), data);
-      qualified.evidence[original] = digest(data);
+      const source = ["qualification-evidence", "performance-" + os];
+      for (const file of await readdir(join(directory, ...source))) {
+        const data = await read(...source, file);
+        const archived = "performance-" + os + "-" + file;
+        await writeFile(join(directory, archived), data);
+        qualified.evidence[archived] = digest(data);
+      }
     }
     slots.push({ bytes, write, original });
   }
@@ -1634,6 +1681,16 @@ async function checkArchivedReferenceReports(directory) {
   );
   if (measured) {
     const { original } = first;
+    const sample = original.replace(
+      "qualification.json",
+      "linked-tree-6.process.json",
+    );
+    const pin = qualified.evidence[sample];
+    delete qualified.evidence[sample];
+    assert.throws(direct, /sample/u);
+    qualified.evidence[sample] = "0".repeat(64);
+    assert.throws(direct, /sample/u);
+    qualified.evidence[sample] = pin;
     const bytes = await read(original);
     qualified.evidence[original] = "0".repeat(64);
     assert.throws(
@@ -1657,6 +1714,11 @@ test("v5 redirected proof and archive admit generated evidence only from the mat
     ["untimed", { candidateVersion: "5.0.1" }],
     ["stale", { measurementFault: "different bytes" }, /generated/u],
     ["missing", { measurementFault: "missing" }, /qualification.json/u],
+    [
+      "missing sample",
+      { measurementFault: "missing sample" },
+      /linked-tree-6.process.json/u,
+    ],
     ["attempt", {}, /attempt|acknowledgement/u],
     [
       "candidate",

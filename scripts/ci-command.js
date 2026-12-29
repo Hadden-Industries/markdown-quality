@@ -237,6 +237,11 @@ async function main(mode) {
       }),
       readMeasuredCorpusEvidence: () =>
         releaseBytes(process.env.CI_PERFORMANCE_REPORT, 64 * 1024 * 1024),
+      readMeasuredCorpusSampleBytes: (name, maximum) =>
+        releaseBytes(
+          join(dirname(process.env.CI_PERFORMANCE_REPORT), name),
+          maximum,
+        ),
       readInstallation: (layout) =>
         readInstalledLayoutEvidence(layout, installed),
       readLayout: (filename) =>

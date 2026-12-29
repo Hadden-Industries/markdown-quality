@@ -443,6 +443,7 @@ export function validateConsumer(
     readInstallation,
     readRetainedPerformance,
     readMeasuredCorpusEvidence,
+    readMeasuredCorpusSampleBytes,
     allowsArchivedIncumbent,
     lockSha256,
     requireInstalled = false,
@@ -645,6 +646,7 @@ export function validateConsumer(
         report.performance,
         { ...subject, mode: "measured" },
         readMeasuredCorpusEvidence(),
+        readMeasuredCorpusSampleBytes,
       );
     }
     return report;
