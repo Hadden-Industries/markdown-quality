@@ -695,7 +695,7 @@ export function eventState(open) {
           !profile &&
             !source &&
             !omitted.has(path) &&
-            (path !== null || raw) &&
+            (path === null ? raw : !hasUnsupportedDialect(path)) &&
             (event.sha256 === null) === (event.byteLength === null) &&
             (event.analysisStatus !== "completed" || event.sha256 !== null) &&
             (!inspect ||

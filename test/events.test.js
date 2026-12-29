@@ -314,6 +314,49 @@ test("raw, virtual and inspection outcomes do not claim repository acceptance", 
       );
   }
 });
+test("ordinary source events preserve the admitted document dialect", (t) => {
+  const input = "Plain.\n";
+  const root = consumer(t, { "a.txt": input, "a.mdx": input });
+  for (const args of [
+    ["check", "--stdin", "--raw", "--stdin-filepath"],
+    ["check", "--stdin", "--stdin-filepath"],
+    ["check"],
+  ]) {
+    const stdin = args.includes("--stdin");
+    const records = receive(
+      root,
+      [...args, "a.txt"],
+      0,
+      stdin ? input : undefined,
+    );
+    for (const path of ["a.mdx", "a.MDX", "a.MdX"]) {
+      rejectEvidence(records, 0, (stream) => {
+        const source = stream.find((e) => e.type === "source");
+        source.path = path;
+        if (!stdin)
+          stream.at(-1).checkedPhysicalSha256 = sha(
+            [path, source.sha256, source.byteLength, ""].join("\0"),
+          );
+      });
+    }
+    const failure = receive(
+      root,
+      [...args, "a.mdx"],
+      2,
+      stdin ? input : undefined,
+    );
+    assert.equal(
+      failure.at(-1).code,
+      stdin ? "CLI_INPUT" : "UNSUPPORTED_DIALECT",
+    );
+  }
+  receive(
+    root,
+    ["check", "--stdin", "--raw", "--stdin-filepath", "folder.mdx/a.md"],
+    0,
+    input,
+  );
+});
 test("admission preserves a single request identity and never treats failed assessment as a quality verdict", (t) => {
   const root = consumer(t, { "a.md": Buffer.of(255) });
   for (const args of [
