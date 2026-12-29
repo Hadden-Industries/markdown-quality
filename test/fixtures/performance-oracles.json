@@ -32,6 +32,7 @@
         "quality/long-prose-line": 5799,
         "trailing-whitespace": 2
       },
+      "incumbentBytesSha256": "7dc99ff615c9e46c542fa7c9de301bf686a1ac8af498d3ba69a2df87827228e9",
       "resultSha256WithoutVersion": "16d6af65a7279e9b94df6e2e4efd9a389744369065f9436e91bbf10a3d2c3855"
     },
     "webvowl": {
@@ -47,6 +48,7 @@
         "quality/long-prose-line": 3588,
         "trailing-whitespace": 3
       },
+      "incumbentBytesSha256": "8f04ce164e6be819fa384b116da04a6dd2c46c4b675cfd659b309405dd2cb9a4",
       "resultSha256WithoutVersion": "e9d9ebc242ae15b8d3720a97cf2e97370b561634cad5e4927738d89cc12c48eb"
     }
   }

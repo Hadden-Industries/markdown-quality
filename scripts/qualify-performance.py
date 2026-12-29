@@ -54,6 +54,7 @@ def translate_policy(policy):
     return translated
 
 INCUMBENTS = Path(__file__).resolve().parent.parent / "test/fixtures/performance-incumbents"
+INCUMBENT_BYTE_LIMIT = 32 * 1024 * 1024
 
 
 def digest(data):
@@ -65,20 +66,22 @@ def ensure(condition, message):
         raise ValueError(message)
 
 
-def load_incumbent_bytes(name):
-    # These complete historical reports are correctness evidence, not current
-    # performance evidence. Bind them to the already accepted full-result hash.
-    # Bound expansion before materializing the complete historical result.
-    with gzip.open(INCUMBENTS / f"{name}.json.gz", 'rb') as stream:
-        original = stream.read(32 * 1024 * 1024 + 1)
-    if len(original) > 32 * 1024 * 1024:
-        raise ValueError('Retained incumbent exceeds the document limit')
-    incumbent = json.loads(original)
-    normalized = json.loads(json.dumps(incumbent))
+def verify_incumbent_result(name, original, pinned):
+    """Check the complete historical result, normalizing only package.version."""
+    normalized = json.loads(original)
     normalized["package"]["version"] = "<candidate>"
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ensure(digest(canonical) == ORACLES["corpora"][name]["resultSha256WithoutVersion"],
+    ensure(digest(canonical) == pinned["resultSha256WithoutVersion"],
            f"{name} incumbent does not match the retained full oracle.")
+
+
+def load_incumbent_bytes(name):
+    """Bound expansion of the live donor before checking its historical result."""
+    with gzip.open(INCUMBENTS / f"{name}.json.gz", 'rb') as stream:
+        original = stream.read(INCUMBENT_BYTE_LIMIT + 1)
+    if len(original) > INCUMBENT_BYTE_LIMIT:
+        raise ValueError('Retained incumbent exceeds the document limit')
+    verify_incumbent_result(name, original, ORACLES["corpora"][name])
     return original
 
 

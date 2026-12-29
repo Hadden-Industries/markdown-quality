@@ -253,31 +253,94 @@ class QualificationAdmissionTests(unittest.TestCase):
             PAIRS["verify_corpus_identity"]("owlapi", {"files": [], "revision": "1" * 40},
                                              OBSERVER["ORACLES"]["corpora"]["owlapi"])
 
-    def test_self_consistent_workload_still_requires_predeclared_inputs(self):
+    def historical_preimages(self):
+        """Stage small independent originals with the same two historical identities."""
         basic = self.root / "fixture"
         specifications, inputs = PAIRS["basic_workloads"](basic)
         for name, body in inputs.items():
             PAIRS["fixture"](basic, name, body)
-        corpora = {name: {"revision": revision, "files": []} for name, revision in OBSERVER["CORPORA"].items()}
-        controls = {"method": "corpus", "files": []}
-        for name in corpora:
-            specifications[name] = controls.copy()
-            (self.root / (name + "-incumbent.json")).write_bytes(b"retained")
-        run = {"corpora": corpora, "workloadPreimages": specifications}
+        observer = {**OBSERVER, "ORACLES": copy.deepcopy(OBSERVER["ORACLES"]),
+                    "load_incumbent_bytes": lambda _: self.fail("Replay opened the live gzip")}
+        corpora = {}
+        canonical = (b'{"exitCode":1,"outcome":"findings","package":{"version":"<candidate>"},'
+                     b'"selection":{"files":["a.md"]}}')
+        original = canonical.replace(b"<candidate>", b"3.0.4") + b"\n"
+        for name, pin in observer["ORACLES"]["corpora"].items():
+            staged = self.root / (name + "-data")
+            policy = ".markdown-quality-trusted-inputs/policy.json"
+            (staged / policy).parent.mkdir(parents=True)
+            body = name.encode()
+            (staged / "a.md").write_bytes(body)
+            files = [{"bytes": len(body), "path": "a.md", "sha256": digest(body)}]
+            inventory = digest(encoded(files))
+            pin.update(fileCount=1, manifestSha256=inventory, incumbentBytesSha256=digest(original),
+                       resultSha256WithoutVersion=digest(canonical))
+            corpora[name] = dict(revision=pin["revision"], tree=pin["tree"], files=files,
+                                 sha256=inventory, storage="verified-git-tree", objectFormat="sha1")
+            translated = observer["translate_policy"](observer["POLICIES"][name])
+            policy_bytes = (json.dumps(translated, indent=2, ensure_ascii=False) + "\n").encode()
+            (staged / policy).write_bytes(policy_bytes)
+            (self.root / (name + "-incumbent.json")).write_bytes(original)
+            specifications[name] = dict(method="corpus", mode="check", files=["a.md"], exitCode=1,
+                                        dryRun=False, qualityStatus="findings", config=policy,
+                                        configSha256=digest(policy_bytes), oracleSha256=digest(original),
+                                        inputSha256={"a.md": digest(body)}, invocationLimits={"documentDiagnostics": None})
+        run = {"corpora": corpora, "workloadPreimages": specifications,
+               "workloadPreimageSha256": PAIRS["workload_preimage"](specifications, corpora)}
+        return observer, run
+
+    def test_historical_replay_requires_original_bytes_and_canonical_identity(self):
+        observer, run = self.historical_preimages()
         verify = PAIRS["verify_workload_preimages"]
-        with patch.dict(verify.__globals__, {"verify_corpus_identity": lambda *_: None,
-                                             "verify_corpus_staging": lambda *_: None,
-                                             "corpus_workload": lambda *_: (controls, b"policy", b"retained")}):
+        verify(self.root, run, observer)
+        path = self.root / "owlapi-incumbent.json"
+        raw = path.read_bytes()
+        changed = raw.rstrip()
+        self.assertEqual(json.loads(raw), json.loads(changed))
+        self.assertNotEqual(digest(raw), digest(changed))
+        path.write_bytes(changed)
+        specs = run["workloadPreimages"]
+        with patch.dict(specs["owlapi"], {"oracleSha256": digest(changed)}):
+            forged = {**run, "workloadPreimageSha256": PAIRS["workload_preimage"](specs, run["corpora"])}
+            with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
+                verify(self.root, forged, observer)
+        path.write_bytes(raw)
+        with patch.dict(observer, {"INCUMBENT_BYTE_LIMIT": len(raw) - 1}), self.assertRaisesRegex(
+                ValueError, "Evidence digest differs"):
+            verify(self.root, run, observer)
+        pin = observer["ORACLES"]["corpora"]["owlapi"]
+        with patch.dict(pin, {"resultSha256WithoutVersion": "0" * 64}), self.assertRaisesRegex(ValueError, "full oracle"):
+            verify(self.root, run, observer)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "regular evidence file"):
+            verify(self.root, run, observer)
+        path.hardlink_to(self.root / "webvowl-incumbent.json")
+        with self.assertRaisesRegex(ValueError, "without links"):
+            verify(self.root, run, observer)
+
+    def test_historical_replay_requires_original_revision_and_staged_policy(self):
+        observer, run = self.historical_preimages()
+        verify = PAIRS["verify_workload_preimages"]
+        with patch.dict(run["corpora"]["owlapi"], {"revision": "0" * 40}), self.assertRaisesRegex(
+                ValueError, "substituted immutable corpus"):
+            verify(self.root, run, observer)
+        (self.root / "webvowl-data" / PAIRS["CORPUS_POLICY"]).write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Staged corpus policy differs"):
+            verify(self.root, run, observer)
+
+    def test_self_consistent_workload_still_requires_predeclared_inputs(self):
+        observer, run = self.historical_preimages()
+        specifications, corpora = run["workloadPreimages"], run["corpora"]
+        verify = PAIRS["verify_workload_preimages"]
+        verify(self.root, run, observer)
+        control = specifications["cold-cli-check-one"]
+        with patch.dict(control, {"exitCode": 1}), self.assertRaisesRegex(ValueError, "predeclared originals"):
             run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
-            verify(self.root, run, OBSERVER)
-            control = specifications["cold-cli-check-one"]
-            with patch.dict(control, {"exitCode": 1}), self.assertRaisesRegex(ValueError, "predeclared originals"):
-                run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
-                verify(self.root, run, OBSERVER)
-            run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
-            (basic / "stable.md").write_bytes(b"Substituted markdown.")
-            with self.assertRaisesRegex(ValueError, "fixture changed"):
-                verify(self.root, run, OBSERVER)
+            verify(self.root, run, observer)
+        run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
+        (self.root / "fixture/stable.md").write_bytes(b"Substituted markdown.")
+        with self.assertRaisesRegex(ValueError, "fixture changed"):
+            verify(self.root, run, observer)
 
     def test_nested_public_policy_drift_changes_the_outcome(self):
         digest_result = PAIRS["outcome_digest"]

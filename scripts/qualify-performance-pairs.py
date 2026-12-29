@@ -328,11 +328,11 @@ def basic_workloads(root):
     return specifications, inputs
 
 
-def corpus_workload(output, name, original, observer):
+def corpus_workload(output, name, original, observer, retained_bytes):
+    """Build the same workload from caller-authenticated capture or replay bytes."""
     staged = output / (name + "-data")
     retained = output / (name + "-incumbent.json")
     policy_bytes = formatted_json(observer["translate_policy"](observer["POLICIES"][name]))
-    retained_bytes = observer["load_incumbent_bytes"](name)
     incumbent = json.loads(retained_bytes)
     file_hashes = {item["path"]: item["sha256"] for item in original["files"]}
     files = sorted(incumbent["selection"]["files"])
@@ -343,7 +343,7 @@ def corpus_workload(output, name, original, observer):
         "oracle": str(retained), "oracleSha256": sha256(retained_bytes),
         "invocationLimits": observer["ORACLES"]["invocationLimits"],
         "inputSha256": {file: file_hashes[file] for file in files},
-    }, policy_bytes, retained_bytes
+    }, policy_bytes
 
 
 def materialize(output, corpora, source_repositories):
@@ -366,7 +366,8 @@ def materialize(output, corpora, source_repositories):
             shutil.copyfile(corpora / name / member, destination)
             ensure(file_digest(destination).hexdigest() == record["sha256"],
                    f"Copied corpus input differs: {name}/{member}")
-        spec, policy_bytes, incumbent_bytes = corpus_workload(output, name, original, oracle)
+        incumbent_bytes = oracle["load_incumbent_bytes"](name)
+        spec, policy_bytes = corpus_workload(output, name, original, oracle, incumbent_bytes)
         policy = staged / CORPUS_POLICY
         policy.parent.mkdir()
         policy.write_bytes(policy_bytes)
@@ -729,16 +730,20 @@ def relative_workloads(specifications):
 
 
 def verify_workload_preimages(directory, run, observer):
+    """Reconstruct paired workloads from independently pinned archived originals."""
     corpora = run["corpora"]
     pinned = observer["ORACLES"]["corpora"]
     ensure(corpora.keys() == pinned.keys(), "Both frozen corpora are required.")
     expected, inputs = basic_workloads(directory / "fixture")
     for name, original in corpora.items():
         verify_corpus_identity(name, original, pinned[name])
-        spec, policy_bytes, oracle_bytes = corpus_workload(directory, name, original, observer)
+        retained = directory / (name + "-incumbent.json")
+        ensure(retained.is_file(follow_symlinks=False) and retained.lstat().st_nlink == 1,
+               f"Expected a regular evidence file without links: {retained.name}")
+        oracle_bytes = pinned_bytes(retained, pinned[name]["incumbentBytesSha256"], observer["INCUMBENT_BYTE_LIMIT"])
+        observer["verify_incumbent_result"](name, oracle_bytes, pinned[name])
+        spec, policy_bytes = corpus_workload(directory, name, original, observer, oracle_bytes)
         verify_corpus_staging(directory / (name + "-data"), original, policy_bytes)
-        ensure((directory / (name + "-incumbent.json")).read_bytes() == oracle_bytes,
-               f"Retained corpus oracle differs: {name}.")
         expected[name] = spec
     ensure(relative_workloads(expected) == relative_workloads(run["workloadPreimages"])
            and set(expected) == set(WORKLOAD_LIMITS)
