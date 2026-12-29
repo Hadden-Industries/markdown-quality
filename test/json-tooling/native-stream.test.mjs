@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Real packed files and frozen oracles qualify the streaming boundary.
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -91,11 +92,11 @@ function fixture(t, files = []) {
   return directory;
 }
 
-async function fixtureProvider(directory) {
+async function fixtureProvider(directory, signal) {
   const { provideRepositoryJson: provider } = await import(
     pathToFileURL(join(directory, "scripts/native-json-documents.mjs"))
   );
-  return provider({ root: directory });
+  return provider({ root: directory, signal });
 }
 
 function python(code, ...args) {
@@ -509,92 +510,243 @@ test("packed inventory rejects mixed-case unsupported dialects", async (t) => {
   );
 });
 
-test("closing a paused native body revokes delivery and settles its owned child", async () => {
-  const supplied = await provideRepositoryJson({ root });
-  const documents = supplied.documents[Symbol.asyncIterator]();
-  try {
-    const first = await documents.next();
-    assert.equal(first.done, false);
-    const chunks = first.value.chunks[Symbol.asyncIterator]();
-    assert.ok((await chunks.next()).value.length > 0);
-    await supplied.close();
-    await assert.rejects(chunks.next(), /closed/u);
-  } finally {
-    await documents.return();
-    await supplied.close();
-  }
-});
+const fragment = 65536;
+const largeMember = "package/large.json";
 
-test("EOF after admitted metadata cannot replace the explicit completion frame", async (t) => {
-  const directory = fixture(t, [
-    ...releaseInputs,
-    ...(release
-      ? [packed + "/release-manifest.json", packed + "/" + core.filename]
-      : []),
-  ]);
-  const collector = join(directory, "scripts/collect-json-documents.py");
-  const before = readFileSync(collector, "utf8");
-  const terminal = '    control({"type": "complete"})';
-  assert.equal(
-    before.split(terminal).length,
-    2,
-    "The fault changes exactly the final marker",
+/** Keep this transport probe independent of the historical gzip reports. */
+function frameFixture(t) {
+  // The opening quote and ASCII prefix leave one byte for the four-byte scalar.
+  const body = Buffer.from(
+    JSON.stringify("a".repeat(fragment - 2) + "🌍" + "b".repeat(fragment)),
   );
-  writeFileSync(
-    collector,
-    before.replace(terminal, "    # Deliberate EOF before completion."),
+  const packedSample = packedFixture(t, { "large.json": body });
+  const { directory, archive } = packedSample;
+  const bytes = readFileSync(join(directory, archive));
+  const pin = {
+    path: archive,
+    byteLength: String(bytes.length),
+    sha256: sha256(bytes),
+  };
+  const path = archive + "!/" + largeMember;
+  return { ...packedSample, body, pin, path };
+}
+
+test("multi-frame JSON preserves the packed source, order and original UTF-8 bytes", async (t) => {
+  const { directory, archive, originals, pin, body } = frameFixture(t);
+  assert.ok(body.length > 2 * fragment);
+  assert.deepEqual(
+    body.subarray(fragment - 1, fragment + 3),
+    Buffer.from("🌍"),
   );
+  const expected = [
+    "package.json",
+    "data.JsOnLd",
+    "scan.SARIF",
+    "large.json",
+  ].map((name) => ({
+    path: archive + "!/package/" + name,
+    byteLength: String(originals[name].length),
+    sha256: sha256(originals[name]),
+    source: { kind: "archive-member", ...pin, memberPath: "package/" + name },
+  }));
   const supplied = await fixtureProvider(directory);
-  const paths = [];
   try {
-    await assert.rejects(async () => {
-      for await (const entry of supplied.authorities) {
-        assert.match(entry.sha256, /^[a-f0-9]{64}$/u);
-        paths.push(entry.path);
+    const authorities = await Array.fromAsync(supplied.authorities);
+    assert.deepEqual(
+      authorities.filter((entry) => entry.path === archive),
+      [pin],
+    );
+    const inventory = await Array.fromAsync(supplied.inventory);
+    assert.deepEqual(
+      inventory.filter((entry) => entry.source.path === archive),
+      expected,
+    );
+    let index = 0;
+    for await (const document of supplied.documents) {
+      if (document.source.path !== archive) {
+        for await (const chunk of document.chunks) void chunk;
+        continue;
       }
-    }, /completion missing/u);
-    assert.deepEqual(paths, [
-      releaseAuthority,
-      "test/fixtures/performance-oracles.json",
-      ...incumbentFiles,
-      ...(release
-        ? [packed + "/release-manifest.json", packed + "/" + core.filename]
-        : []),
-    ]);
+      const { path, source, sha256: digest } = expected[index++];
+      assert.equal(document.path, path);
+      assert.deepEqual(document.source, source);
+      const original = originals[source.memberPath.slice("package/".length)];
+      let offset = 0;
+      const hash = createHash("sha256");
+      for await (const chunk of document.chunks) {
+        assert.ok(
+          Buffer.isBuffer(chunk) &&
+            chunk.length > 0 &&
+            chunk.length <= fragment,
+        );
+        assert.deepEqual(chunk, original.subarray(offset, offset + fragment));
+        hash.update(chunk);
+        offset += chunk.length;
+      }
+      assert.equal(offset, original.length);
+      assert.equal(hash.digest("hex"), digest);
+    }
+    assert.equal(index, expected.length);
   } finally {
     await supplied.close();
   }
 });
 
-test("EOF within a sample cannot admit a complete archived document", async (t) => {
-  const directory = fixture(t, releaseInputs);
-  const collector = join(directory, "scripts/collect-json-documents.py");
-  const owner = readFileSync(collector, "utf8");
-  const frameBody = [
-    "                for offset in range(0, len(body), FRAGMENT):",
-    '                    frame("D", body[offset : offset + FRAGMENT])',
-  ].join("\n");
-  assert.equal(owner.split(frameBody).length, 2);
-  writeFileSync(
-    collector,
-    owner.replace(
-      frameBody,
-      '                frame("D", body[:1])\n                return',
-    ),
-  );
-  const supplied = await fixtureProvider(directory);
-  const documents = supplied.documents[Symbol.asyncIterator]();
+const dataFrame =
+  '                    frame("D", body[offset : offset + FRAGMENT])';
+
+/** Pause the reader at the first fragment of the selected member, after its siblings. */
+async function atFirstFragment({ directory, path, body }, signal, check) {
+  const supplied = await fixtureProvider(directory, signal);
   try {
-    const { value: first } = await documents.next();
-    assert.equal(first.path, incumbentFiles[0] + "!/owlapi.json");
-    const chunks = first.chunks[Symbol.asyncIterator]();
-    assert.equal((await chunks.next()).value.length, 1);
+    for await (const document of supplied.documents) {
+      if (document.path !== path) {
+        for await (const chunk of document.chunks) void chunk;
+        continue;
+      }
+      const chunks = document.chunks[Symbol.asyncIterator]();
+      assert.deepEqual((await chunks.next()).value, body.subarray(0, fragment));
+      await check(supplied, chunks);
+      return;
+    }
+    assert.fail("Missing " + path);
+  } finally {
+    await supplied.close();
+  }
+}
+
+for (const action of ["close", "abort"]) {
+  test(
+    action +
+      " reaps a blocked multi-frame producer while consumption is paused",
+    async (t) => {
+      const sample = frameFixture(t);
+      const controller = new AbortController();
+      const reason = new Error("cancel packed sample");
+      // Publish the producer PID before flushing the fragment. Hold it in the
+      // selected body so that buffered output or normal exit cannot pass the test.
+      mutateCollector(
+        sample.directory,
+        dataFrame,
+        [
+          "                    import os, time",
+          `                    if member == '${largeMember}':`,
+          "                        (ROOT / 'producer.pid').write_text(str(os.getpid()))",
+          dataFrame,
+          `                    if member == '${largeMember}': time.sleep(20)`,
+        ].join("\n"),
+      );
+      await atFirstFragment(
+        sample,
+        controller.signal,
+        async (supplied, chunks) => {
+          const pid = Number(
+            readFileSync(join(sample.directory, "producer.pid"), "utf8"),
+          );
+          assert.equal(process.kill(pid, 0), true);
+          const deadline = performance.now() + 5000;
+          if (action === "close") await supplied.close();
+          else {
+            controller.abort(reason);
+            while (performance.now() < deadline) {
+              try {
+                process.kill(pid, 0);
+              } catch (error) {
+                assert.equal(error.code, "ESRCH");
+                break;
+              }
+              await delay(20);
+            }
+          }
+          assert.ok(
+            performance.now() < deadline,
+            "Producer did not settle while paused",
+          );
+          assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+          await assert.rejects(
+            chunks.next(),
+            action === "close" ? /closed/u : (error) => error === reason,
+          );
+        },
+      );
+    },
+  );
+}
+
+test("EOF inside the multi-frame member rejects the incomplete body", async (t) => {
+  const sample = frameFixture(t);
+  mutateCollector(
+    sample.directory,
+    dataFrame,
+    dataFrame + `\n                    if member == '${largeMember}': return`,
+  );
+  await atFirstFragment(sample, undefined, async (_, chunks) => {
     await assert.rejects(
       chunks.next(),
       /completion missing|document end missing/u,
     );
+  });
+});
+
+for (const phase of ["authorities", "documents"]) {
+  test(
+    "multi-frame package requires explicit completion of " + phase,
+    async (t) => {
+      const { directory, manifest, archive, path } = frameFixture(t);
+      const terminal = '    control({"type": "complete"})';
+      mutateCollector(
+        directory,
+        terminal,
+        `    if phase != '${phase}':\n    ` + terminal,
+      );
+      const supplied = await fixtureProvider(directory);
+      const seen = [];
+      try {
+        await assert.rejects(async () => {
+          for await (const entry of supplied[phase]) {
+            if (phase === "documents") {
+              for await (const chunk of entry.chunks) void chunk;
+            } else assert.match(entry.sha256, /^[a-f0-9]{64}$/u);
+            seen.push(entry.path);
+          }
+        }, /completion missing/u);
+        if (phase === "authorities")
+          assert.deepEqual(seen, [
+            ...releaseInputs,
+            "test/fixtures/performance-oracles.json",
+            ...incumbentFiles,
+            manifest,
+            archive,
+          ]);
+        else assert.ok(seen.includes(path));
+      } finally {
+        await supplied.close();
+      }
+    },
+  );
+}
+
+test("a changed multi-frame archive cannot supply bytes after inventory", async (t) => {
+  const { directory, archive, path } = frameFixture(t);
+  const supplied = await fixtureProvider(directory);
+  try {
+    assert.ok(
+      (await Array.fromAsync(supplied.inventory)).some(
+        (entry) => entry.path === path,
+      ),
+    );
+    const file = join(directory, archive);
+    const bytes = readFileSync(file);
+    // Flip a gzip timestamp byte, preserving both length and expanded content.
+    bytes[4] ^= 1;
+    writeFileSync(file, bytes);
+    await assert.rejects(async () => {
+      for await (const document of supplied.documents) {
+        assert.notEqual(document.source.path, archive);
+        for await (const chunk of document.chunks) void chunk;
+      }
+    }, /Native archive identity mismatch/u);
   } finally {
-    await documents.return();
     await supplied.close();
   }
 });
