@@ -13,8 +13,8 @@ import {
   copyFileSync,
   symlinkSync,
   writeFileSync,
-  rmSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -78,7 +78,14 @@ const fixtureFiles = [
 
 function fixture(t, files = []) {
   const directory = mkdtempSync(join(tmpdir(), "markdown-evidence-transport-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  t.after(() =>
+    rm(directory, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    }),
+  );
   for (const path of [...fixtureFiles, ...files]) {
     const target = join(directory, path);
     mkdirSync(dirname(target), { recursive: true });
