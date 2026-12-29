@@ -651,6 +651,7 @@ export async function analyzeOperation(
         ? { bytes: document.content }
         : readDocument(context.root, file, budgets, {
             allowHardLinks,
+            checkpoint: assertActive,
             maximumSourceBytes: peers.has(file)
               ? null
               : transform?.maximumSourceBytes,
@@ -766,6 +767,7 @@ export async function analyzeOperation(
           context.root,
           candidate.item,
           "DEPENDENCY_CHANGED",
+          assertActive,
         );
       }
     for (const candidate of candidates) {

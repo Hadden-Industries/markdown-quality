@@ -362,7 +362,12 @@ export function readDocument(
   root,
   file,
   budgets = defaultAnalyzerLimits,
-  { allowHardLinks = true, admitDirectory, maximumSourceBytes = null } = {},
+  {
+    allowHardLinks = true,
+    admitDirectory,
+    maximumSourceBytes = null,
+    checkpoint,
+  } = {},
 ) {
   assertSupportedDialect(file);
   const transformBound =
@@ -378,7 +383,7 @@ export function readDocument(
       transformBound
         ? "Transform exceeds maximumSourceBytes."
         : "Document exceeds the size limit.",
-      { allowHardLinks, document: true, admitDirectory },
+      { allowHardLinks, document: true, admitDirectory, checkpoint },
     );
     return {
       ...admitted,

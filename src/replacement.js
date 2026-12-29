@@ -18,7 +18,14 @@ import { directoryIdentity } from "./private-directory.js";
 import { fail } from "./contracts.js";
 import { fileIdentity } from "./regular-file.js";
 
-function unchanged(root, item, code = "PREIMAGE_CHANGED") {
+function unchanged(root, item, checkpoint, code = "PREIMAGE_CHANGED") {
+  // Only failures of the preimage check imply a changed destination.
+  let inCheckpoint = false;
+  function checkRead() {
+    inCheckpoint = true;
+    checkpoint();
+    inCheckpoint = false;
+  }
   try {
     readBoundedFile(
       root,
@@ -26,9 +33,14 @@ function unchanged(root, item, code = "PREIMAGE_CHANGED") {
       item.observation.maxBytes,
       code,
       "File size changed before replacement.",
-      { document: true, expected: item.observation },
+      {
+        document: true,
+        expected: item.observation,
+        checkpoint: checkpoint && checkRead,
+      },
     );
-  } catch {
+  } catch (error) {
+    if (inCheckpoint) throw error;
     fail(
       code,
       "File identity, permissions, or bytes changed before replacement.",
@@ -36,8 +48,8 @@ function unchanged(root, item, code = "PREIMAGE_CHANGED") {
   }
 }
 /** Admit only an unchanged single-link preimage using the original observation. */
-export function assertReplacementPreimage(root, item, changeCode) {
-  unchanged(root, item, changeCode);
+export function assertReplacementPreimage(root, item, changeCode, checkpoint) {
+  unchanged(root, item, checkpoint, changeCode);
   if (
     typeof process.getuid === "function" &&
     item.stat.uid !== BigInt(process.getuid())
@@ -78,7 +90,7 @@ export async function replaceDocument(
     if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
   }
   assertActive();
-  assertReplacementPreimage(root, item);
+  assertReplacementPreimage(root, item, undefined, assertActive);
   const parent = dirname(item.path);
   const { parentIdentity } = item.observation;
   const temp = join(parent, `.markdown-quality-${randomUUID()}.tmp`);
@@ -120,7 +132,7 @@ export async function replaceDocument(
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     validateCommit?.(temp);
     assertActive();
-    unchanged(root, item);
+    unchanged(root, item, assertActive);
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     assertActive();
     try {

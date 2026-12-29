@@ -825,7 +825,7 @@ test("ordinary CLI deadline interrupts each bootstrap file during reading", (t) 
       [target]: invalid,
       "a.md": "_original_\n",
     });
-    expireBootstrapRead(root, target, invalid.length, 0, [
+    expirePhysicalRead(root, target, invalid.length, 0, [
       "format",
       "--write",
       "a.md",
@@ -860,11 +860,33 @@ test("ordinary CLI deadline interrupts the first verification reread of admitted
   ]) {
     const padded = files[target] + " ".repeat(65536 * 4);
     const root = consumer(t, { ...files, [target]: padded });
-    expireBootstrapRead(root, target, padded.length, admissions, args);
+    expirePhysicalRead(root, target, padded.length, admissions, args);
   }
 });
 
-function expireBootstrapRead(root, target, size, admissions, args) {
+for (const [phase, target, admissions] of [
+  ["selected document", "a.md", 0],
+  ["link dependency", "b.md", 0],
+  ["batch preimage", "a.md", 1],
+  ["preparation preimage", "a.md", 2],
+  ["rename preimage", "a.md", 3],
+]) {
+  test(`ordinary CLI deadline interrupts the ${phase} read`, (t) => {
+    const padded = "#   Other   \n\n" + "a".repeat(65536 * 3) + "\n";
+    const root = consumer(t, {
+      "a.md": "[Other](b.md#other)\n",
+      [target]: padded,
+    });
+    expirePhysicalRead(root, target, padded.length, admissions, [
+      "format",
+      "--write",
+      "a.md",
+    ]);
+  });
+}
+
+function expirePhysicalRead(root, target, size, admissions, args) {
+  const original = readFileSync(join(root, "a.md"), "utf8");
   // Only the padded fixture has this size. Count admitted bytes so short
   // reads cannot advance the clock before the selected pass.
   const entrypoint = join(root, "expire-during-read.mjs");
@@ -913,13 +935,14 @@ function expireBootstrapRead(root, target, size, admissions, args) {
   assert.equal(child.status, 2, child.stdout + child.stderr);
   assert.equal(child.stderr.toString(), "1", target);
   const events = readEvents(child);
-  assert.equal(events.length, 1);
+  if (target.endsWith(".md")) assert.equal(events.at(-1).type, "write-failure");
+  else assert.equal(events.length, 1);
   assert.equal(
-    events[0].code,
+    events.at(-1).code,
     args.includes("--stdin") ? "CANCELLED" : "EXECUTION_TIMEOUT",
   );
-  assert.equal(events[0].writtenPathCount, "0");
-  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "_original_\n");
+  assert.equal(events.at(-1).writtenPathCount, "0");
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
 }
 
 test("writer rejects an expired deadline after analysis and reports the cause before publication", (t) => {

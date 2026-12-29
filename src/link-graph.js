@@ -53,6 +53,7 @@ export function createLinkGraph(
     const { bytes, observation } = readDocument(root, path, budgets, {
       allowHardLinks,
       admitDirectory,
+      checkpoint,
     });
     admitBytes(bytes.length, observation);
     checkpoint?.();
