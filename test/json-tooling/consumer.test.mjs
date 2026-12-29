@@ -5,9 +5,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkTrackedJson } from "../../scripts/check-tracked-json.mjs";
 import { native } from "../../scripts/commands.js";
+import { hash } from "../../scripts/release-bytes.js";
 import { releaseQualificationDirectory } from "../../scripts/release-coordinates.js";
 import { consumer } from "../helpers.js";
 import {
+  openJsonRepositorySession,
   resolveJsonQualityPolicy,
   resolveJsonSourceContract,
 } from "@hadden-industries/json-quality";
@@ -21,6 +23,89 @@ const policyBytes = readFileSync(
   "utf8",
 );
 const policy = resolveJsonQualityPolicy(JSON.parse(policyBytes));
+
+async function* stream(...entries) {
+  yield* entries;
+}
+
+test("a completed empty native inventory still needs verified authority and every required output", async (t) => {
+  const config = JSON.parse(policyBytes);
+  const packageBytes = Buffer.from(JSON.stringify({ version }, null, 2) + "\n");
+  const pin = {
+    path: "package.json",
+    sha256: hash(packageBytes),
+    byteLength: String(packageBytes.length),
+  };
+  const root = consumer(t, {
+    ".markdown-quality.json": "{}\n",
+    "package.json": packageBytes,
+  });
+  native("git", ["init", "--quiet"], { cwd: root });
+
+  // Rehearse the shared checker before the collector retires the gzip reports.
+  async function check(
+    authorities,
+    requiredOutputs = [],
+    minimumDocuments = 0,
+  ) {
+    config.nativeSources[0].minimumDocuments = minimumDocuments;
+    writeFileSync(
+      join(root, ".json-quality.json"),
+      JSON.stringify(config, null, 2) + "\n",
+    );
+    const session = await openJsonRepositorySession({
+      root,
+      requiredOutputs,
+      nativeProviders: {
+        repositoryEvidence: async () => ({
+          authorities: stream(...authorities),
+          inventory: stream(),
+          documents: stream(),
+        }),
+      },
+    });
+    try {
+      const events = [];
+      for await (const event of session.check()) events.push(event);
+      return events;
+    } finally {
+      await session.close();
+    }
+  }
+
+  const events = await check([pin]);
+  const terminal = events.at(-1);
+  assert.equal(terminal.type, "execution-terminal");
+  assert.equal(terminal.schemaVersion, 7);
+  assert.equal(terminal.inventoryComplete, true);
+  assert.equal(terminal.contractSatisfied, true);
+  assert.deepEqual(
+    events
+      .filter(({ type }) => type === "source")
+      .map(({ path }) => path)
+      .sort(),
+    [".json-quality.json", ".markdown-quality.json", "package.json"],
+  );
+  await assert.rejects(check([]), { code: "census-native-authority-missing" });
+  await assert.rejects(check([{ ...pin, sha256: "0".repeat(64) }]), {
+    code: "source-identity-digest",
+  });
+  await assert.rejects(
+    check([{ ...pin, byteLength: String(packageBytes.length + 1) }]),
+    {
+      code: "source-identity-length",
+    },
+  );
+  await assert.rejects(check([pin], [], 1), {
+    code: "census-provider-minimum",
+  });
+  for (const file of ["release-manifest.json", "source-sbom.cdx.json"]) {
+    const path = `${packed}/${file}`;
+    await assert.rejects(check([pin], [path]), {
+      message: `Missing required generated JSON: ${path}`,
+    });
+  }
+});
 
 test("the source gate checks tracked JSON with no generated evidence", async (t) => {
   const file = "tracked input.json";

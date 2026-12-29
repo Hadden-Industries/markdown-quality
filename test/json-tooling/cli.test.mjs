@@ -66,10 +66,20 @@ test("the repository CLI checks its own root and includes required one-core and 
     ["core"],
   );
   const [core] = release.archives;
-  const paths = new Set(
-    events
-      .filter((event) => event.type === "source")
-      .map((event) => event.path),
+  const paths = events
+    .filter((event) => event.type === "source")
+    .map((event) => event.path);
+  const expectedMembers = core.files
+    .filter(
+      ({ path }) =>
+        /\.(?:json|jsonld|sarif)$/iu.test(path) &&
+        !path.startsWith("node_modules/"),
+    )
+    .map(({ path }) => `${packed}/${core.filename}!/package/${path}`);
+  assert.equal(new Set(expectedMembers).size, expectedMembers.length);
+  assert.deepEqual(
+    paths.filter((path) => path.includes(".tgz!/")).sort(),
+    expectedMembers.sort(),
   );
   for (const path of [
     "docs/releases/1.0.3.json",
@@ -81,8 +91,8 @@ test("the repository CLI checks its own root and includes required one-core and 
     "test/fixtures/performance-incumbents/owlapi.json.gz!/owlapi.json",
     "test/fixtures/performance-incumbents/webvowl.json.gz!/webvowl.json",
   ])
-    assert.ok(paths.has(path), path);
-  assert.ok([...paths].every((path) => !path.includes("MPL-SOURCE.tar.xz!/")));
+    assert.ok(paths.includes(path), path);
+  assert.ok(paths.every((path) => !path.includes("MPL-SOURCE.tar.xz!/")));
 });
 
 test("format:json and normalize:json package scripts preserve repository preflight in dry-run", () => {
