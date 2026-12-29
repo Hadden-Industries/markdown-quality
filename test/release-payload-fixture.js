@@ -22,6 +22,7 @@ import { gitSource } from "../scripts/github-release.js";
 import {
   nodeSupport,
   resolveQualificationMatrix,
+  validateFrozenMatrix,
 } from "../scripts/node-matrix.js";
 import { prepareGithubRelease } from "../scripts/prepare-github-release.js";
 import {
@@ -55,10 +56,10 @@ function recipientFixtures(
   manifest,
   originalManifestSha256,
   manifestSha256,
-  matrix,
 ) {
   const [core] = manifest.archives;
-  const windows = windowsRunner(nodeSupport);
+  const { runtimePolicy, qualificationMatrix: matrix } = manifest;
+  const windows = windowsRunner(runtimePolicy);
   const originalReceipt = JSON.parse(
     readFileSync(join(recipient, "windows-distribution-evidence.json")),
   );
@@ -111,8 +112,8 @@ function recipientFixtures(
         release: manifest,
         manifestSha256,
         platform,
-        node: "v" + nodeSupport.reference,
-        npm: nodeSupport.consumerNpm,
+        node: "v" + runtimePolicy.reference,
+        npm: runtimePolicy.consumerNpm,
       };
       writeFileSync(join(directory, `${layout}-package-lock.json`), lockBytes);
       writeFileSync(join(directory, `${layout}-sbom.cdx.json`), bomBytes);
@@ -427,6 +428,7 @@ export function offlineCorePayload(
     omitChannel = false,
     renewedReview = false,
     retainedPerformance = false,
+    frozenSource = false,
   } = {},
 ) {
   const pythonVersion = native(repositoryPython(root), ["--version"])
@@ -457,18 +459,33 @@ export function offlineCorePayload(
     ),
     manifest.sbom.sha256,
   );
-  const matrix = resolveQualificationMatrix();
-  manifest.qualificationMatrix = matrix;
-  manifest.runtimePolicy = nodeSupport;
-  if (retainProducerInputs)
-    manifest.sourcePackageFilename = "build-package.json";
-  const manifestSha256 = put("release-manifest.json", manifest);
+  // Host-lane simulations use today's matrix. Historical publication binds
+  // the exact manifest bytes to the policy from the archived Git revision.
+  if (!frozenSource) {
+    manifest.qualificationMatrix = resolveQualificationMatrix();
+    manifest.runtimePolicy = nodeSupport;
+    if (retainProducerInputs)
+      manifest.sourcePackageFilename = "build-package.json";
+  }
   const {
+    runtimePolicy,
+    qualificationMatrix: matrix,
     version,
     source: { head: source },
     wasm,
     toolManifestSha256,
   } = manifest;
+  if (frozenSource) {
+    assert.deepEqual(
+      runtimePolicy,
+      JSON.parse(native("git", ["show", `${source}:assets/node-support.json`])),
+    );
+    validateFrozenMatrix(matrix, runtimePolicy);
+  }
+  const manifestSha256 = put(
+    "release-manifest.json",
+    frozenSource ? originalManifest : manifest,
+  );
   const fixtureDigest = hash(Buffer.from("independent fixture statement"));
   const evidence = {};
   if (manifest.sourcePackageFilename) {
@@ -558,14 +575,13 @@ export function offlineCorePayload(
     manifest,
     hash(originalManifest),
     manifestSha256,
-    matrix,
   );
   for (const [subject, original] of recipientOriginals) {
     payloads[`consumer-${subject}.cdx.json`] = original.bomBytes;
     payloads[`consumer-${subject}-installation.json`] = original.original;
     payloads[`consumer-${subject}-package-lock.json`] = original.lockBytes;
   }
-  const runners = [windowsRunner(nodeSupport), ubuntuRunner(nodeSupport)];
+  const runners = [windowsRunner(runtimePolicy), ubuntuRunner(runtimePolicy)];
   const completeDistribution = {
     schemaVersion: 2,
     source,
@@ -645,7 +661,7 @@ export function offlineCorePayload(
           head_sha: source,
           labels:
             name === "wasm-verifiers / verifiers"
-              ? [windowsRunner(nodeSupport)]
+              ? [windowsRunner(runtimePolicy)]
               : fixtureJobLabels(name),
           ...(name.startsWith("registry (") && {
             started_at: "2026-12-03T00:02:30Z",
@@ -669,11 +685,11 @@ export function offlineCorePayload(
     ...provider(
       "10",
       ".github/workflows/release-qualification.yml",
-      releaseQualificationJobNames(matrix, nodeSupport, "fresh", version),
+      releaseQualificationJobNames(matrix, runtimePolicy, "fresh", version),
       inactiveQualificationJobs("fresh", version),
     ),
     matrix,
-    runtimePolicy: nodeSupport,
+    runtimePolicy,
     qualificationMode: "fresh",
   };
   const publication = provider(
@@ -747,7 +763,7 @@ export function offlineCorePayload(
         const performance =
           !retainedPerformance &&
           kind === "candidate" &&
-          node === nodeSupport.reference
+          node === runtimePolicy.reference
             ? {
                 schemaVersion: 1,
                 python: pythonVersion,
@@ -794,7 +810,7 @@ export function offlineCorePayload(
           sha256: put(name, {
             ...header,
             version,
-            npm: nodeSupport.consumerNpm,
+            npm: runtimePolicy.consumerNpm,
             manifestSha256,
             passed: true,
             archives: [
