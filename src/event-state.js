@@ -748,6 +748,7 @@ export function eventState(open) {
               decisions.get(path)?.decision,
             ),
           );
+        else requireEvent(!hasUnsupportedDialect(path));
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),
         );

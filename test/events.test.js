@@ -77,6 +77,11 @@ test("the named check recipient binds observed source, dependency, request, EOF 
   assert.equal(events[1].byteLength, String(Buffer.byteLength(original)));
   assert.equal(events[2].sha256, sha(target));
   assert.equal(events[2].path, "b.md");
+  for (const path of ["b.mdx", "b.MDX", "b.MdX"]) {
+    rejectEvidence(events, 0, (stream) => {
+      stream[2].path = path;
+    });
+  }
   assert.equal(
     events[3].checkedPhysicalSha256,
     sha(["a.md", sha(original), Buffer.byteLength(original), ""].join("\0")),
@@ -313,6 +318,22 @@ test("raw, virtual and inspection outcomes do not claim repository acceptance", 
         sha("Other.\n"),
       );
   }
+});
+test("ordinary dependencies allow opted-in filenames and MDX directory names", (t) => {
+  const root = consumer(
+    t,
+    {
+      "a.md": "[Text](b.txt#other)\n\n[Other](folder.mdx/b.md#other)\n",
+      "b.txt": "# Other\n",
+      "folder.mdx/b.md": "# Other\n",
+    },
+    { include: ["**/*.md", "**/*.txt"] },
+  );
+  const records = receive(root, ["check", "a.md"], 0);
+  assert.deepEqual(
+    records.filter((e) => e.type === "dependency").map((e) => e.path),
+    ["b.txt", "folder.mdx/b.md"],
+  );
 });
 test("ordinary source events preserve the admitted document dialect", (t) => {
   const input = "Plain.\n";
