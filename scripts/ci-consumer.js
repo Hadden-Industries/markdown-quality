@@ -429,7 +429,10 @@ export function consumerReleaseIdentity(
   };
 }
 
-/** Admission is independent of presentation and requires both actual installations. */
+/**
+ * Admission requires both actual installations regardless of presentation.
+ * Optional measurements must reproduce the untimed result for each workload.
+ */
 export function validateConsumer(
   report,
   {
@@ -648,6 +651,25 @@ export function validateConsumer(
         readMeasuredCorpusEvidence(),
         readMeasuredCorpusSampleBytes,
       );
+      if (!measured) {
+        // The measured validator already requires all six observations to agree.
+        for (const [name, corpus] of Object.entries(
+          report.performance.corpora,
+        )) {
+          const [sample] = corpus.observations;
+          const [untimed] = report.corpusCorrectness.corpora[name].observations;
+          assert.equal(
+            untimed.resultSha256,
+            sample.resultSha256,
+            `${name} untimed and measured result digests differ`,
+          );
+          assert.equal(
+            untimed.resultBytes,
+            sample.resultBytes,
+            `${name} untimed and measured result lengths differ`,
+          );
+        }
+      }
     }
     return report;
   }

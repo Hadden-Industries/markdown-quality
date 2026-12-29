@@ -276,6 +276,17 @@ test("v5 binds the generated pair to the root, original archive and host on both
           /sample/u,
         );
         assert.equal(admit(both, original), both);
+        for (const name of ["linked-tree", "large-document"]) {
+          const conflicting = structuredClone(both);
+          const [untimed] =
+            conflicting.corpusCorrectness.corpora[name].observations;
+          untimed.resultSha256 = digest("different result for " + name);
+          assert.throws(
+            () => admit(conflicting, original),
+            /untimed and measured result digests differ/u,
+            name,
+          );
+        }
         assert.throws(() => admit(both));
         assert.throws(() =>
           admit({ ...both, corpusCorrectness: undefined }, original),
