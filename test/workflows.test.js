@@ -518,6 +518,85 @@ test("the historical Windows WASM verifier retains its bounded children and uplo
   );
 });
 
+test("temporary workload calibration is opt-in, read-only and retains only observer outputs", () => {
+  const { on, permissions, jobs } = workflow("windows-observation");
+  const inputs = on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(inputs), ["expected-sha", "calibrate"]);
+  assert.equal(inputs["expected-sha"].required, true);
+  assert.equal(inputs.calibrate.type, "boolean");
+  assert.equal(inputs.calibrate.default, false);
+  assert.deepEqual(permissions, { contents: "read", actions: "read" });
+  assert.equal(jobs.observe.if, "${{ !inputs.calibrate }}");
+  const job = jobs.calibrate;
+  assert.equal(
+    job.if,
+    "inputs.calibrate && github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/three-oh-five'",
+  );
+  assert.equal(job.permissions, undefined);
+  assert.equal(job.environment, undefined);
+  assert.deepEqual(job.strategy, {
+    "fail-fast": false,
+    matrix: { os: [windowsRunner(), "ubuntu-26.04"] },
+  });
+  assert.equal(job["runs-on"], "${{ matrix.os }}");
+  assert.equal(job.env.OBSERVATION_EXPECTED_SHA, "${{ inputs.expected-sha }}");
+  const { qualification } = workflow("qualification").jobs;
+  const [
+    guard,
+    checkout,
+    setup,
+    npm,
+    download,
+    owlapi,
+    webvowl,
+    measure,
+    upload,
+  ] = job.steps;
+  assert.equal(job.steps.length, 9);
+  assert.match(guard.run, /\$GITHUB_SHA" == "\$OBSERVATION_EXPECTED_SHA/u);
+  assert.match(guard.run, /binding\.json/u);
+  assert.deepEqual(checkout, qualification.steps[0]);
+  assert.equal(setup.uses, "./.github/actions/setup-producer");
+  assert.equal(
+    npm.run,
+    qualification.steps.find((s) => s.env?.CONSUMER_NPM).run,
+  );
+  for (const [key, value] of Object.entries(qualification.env))
+    assert.equal(job.env[key], value);
+  assert.deepEqual(
+    [owlapi, webvowl],
+    qualification.steps
+      .filter((s) => s.with?.path?.startsWith("performance-corpora/"))
+      .map((s) => ({ name: s.name, uses: s.uses, with: s.with })),
+  );
+  assert.deepEqual(download.env, { GH_TOKEN: "${{ github.token }}" });
+  assert.equal(download.run, "node scripts/calibrate-workloads.mjs download");
+  assert.equal(
+    JSON.stringify(job).match(/github\.token|secrets\./gu)?.length,
+    1,
+  );
+  assert.equal(measure.run, "node scripts/calibrate-workloads.mjs measure");
+  assert.equal(measure.env.CALIBRATION_CHECK_RUN_ID, "${{ job.check_run_id }}");
+  assert.equal(
+    measure.env.MARKDOWN_QUALITY_CONSUMER_NPM,
+    "${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js",
+  );
+  assert.equal(upload.if, "always()");
+  assert.equal(
+    upload.uses,
+    qualification.steps.find((s) => s.id === "performance-upload").uses,
+  );
+  const root =
+    "${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}";
+  assert.deepEqual(upload.with.path.trim().split("\n"), [
+    `${root}/binding.json`,
+    ...["old", "generated"].flatMap((kind) =>
+      ["json", "txt"].map((ext) => `${root}/${kind}/*.${ext}`),
+    ),
+  ]);
+  assert.equal(upload.with["if-no-files-found"], "error");
+});
+
 test("manual diagnostics and fixture qualification cannot masquerade as full CI", () => {
   for (const name of [
     "qualification-fixture",
