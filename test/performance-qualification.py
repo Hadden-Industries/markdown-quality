@@ -39,6 +39,7 @@ class GeneratedTests(unittest.TestCase):
             (package / "package.json").write_text(json.dumps(identity))
             engine = dict(backend="first-party", target="node", version="5.0.0", sourceSha256="a" * 64)
             source = dict(head="b" * 40, tree="c" * 40, clean=True, lockSha256="d" * 64)
+            runtime = dict(node="26.15.0", icu="78.2", unicode="17.0")
             config = dict(analyzerLimits={"maxDocumentDiagnostics": None})
             effective = qualifier.digest(b"markdown-quality:effective-configuration:3\n" + workloads.canonical(config))
             policy = b'{"preset":"authored-gfm@2"}\n'
@@ -116,12 +117,16 @@ observer.observe_process([sys.executable, "-B", "-c", child, str(os.getpid()), s
                     self.assertTrue(callable(handler))
                     handler(signal.SIGTERM, None)
                 result = dict(json.loads(json.dumps(case.expected)), package=identity, engine=dict(engine),
-                              runtime=dict(node="26.15.0"), preset="authored-gfm@2", configuration=config,
+                              runtime=dict(runtime), preset="authored-gfm@2", configuration=config,
                               configurationOrigin=dict(kind="file", path=POLICY_PATH, source=None),
                               configurationBytesSha256=qualifier.digest(policy),
                               effectiveConfigurationSha256=effective,
                               resourcePolicy=dict(resourceLimitMode="configured",
                                                   origins={"analyzerLimits.maxDocumentDiagnostics": "invocation"}))
+                if change == "icu":
+                    result["runtime"]["icu"] = "78.3"
+                if change == "unicode":
+                    result["runtime"]["unicode"] = "17.1"
                 if change == "order":
                     result["diagnostics"].reverse()
                 if change == "engine":
@@ -169,10 +174,16 @@ observer.observe_process([sys.executable, "-B", "-c", child, str(os.getpid()), s
                     raise KeyboardInterrupt("report interrupted")
                 return canonical(value)
 
+            def probe(command, *, env, timeout):
+                self.assertEqual(command[0], str(Path(sys.executable).resolve()))
+                self.assertEqual(env, qualifier.isolated_environment())
+                self.assertEqual(command[1], "--print")
+                return canonical(runtime)
+
             with (patch.object(workloads, "canonical", side_effect=serialize),
                   patch.object(workloads, "prepare_workload", side_effect=prepare),
                   patch.object(qualifier, "_fresh_observer", side_effect=launch, create=True),
-                  patch.object(subprocess, "check_output", return_value=b"v26.15.0\n")):
+                  patch.object(subprocess, "check_output", side_effect=probe)):
                 try:
                     qualifier._qualify_generated(sys.executable, package, root / "output",
                                                  engine=engine, source=source, correctness_only=correctness)
@@ -213,6 +224,7 @@ observer.observe_process([sys.executable, "-B", "-c", child, str(os.getpid()), s
             report = json.loads((root / "output/qualification.json").read_bytes())
             self.assertEqual((root / "output/qualification.json").read_bytes(), canonical(report) + b"\n")
             self.assertEqual(report["schemaVersion"], 2)
+            self.assertEqual(report["runtime"], runtime)
             self.assertEqual(report["source"], source)
             self.assertEqual(report["mode"], "correctness" if correctness else "measured")
             self.assertEqual(set(report["corpora"]), {"large-document", "linked-tree"})
@@ -237,6 +249,12 @@ observer.observe_process([sys.executable, "-B", "-c", child, str(os.getpid()), s
     def test_generated_series(self):
         self.exercise()
         self.exercise(correctness=True)
+
+    def test_reject_runtime_drift_with_renewed_process_receipts(self):
+        for correctness in (True, False):
+            for change in ("icu", "unicode"):
+                with self.subTest(correctness=correctness, change=change), self.assertRaisesRegex(ValueError, "runtime"):
+                    self.exercise(correctness=correctness, change=change)
 
     def test_callable_owner_restores_handler(self):
         previous = signal.getsignal(signal.SIGTERM)

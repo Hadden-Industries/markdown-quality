@@ -151,6 +151,7 @@ function example(
     schemaVersion: 2,
     platform: "win32",
     node,
+    runtime: { node: nodeSupport.reference, ...runtime },
     python,
     mode,
     layout: "root",
@@ -374,6 +375,8 @@ test("require independent producer runtime for original and compact evidence", (
       { ...subject.runtime, node: "26.14.0" },
       { ...subject.runtime, icu: 78 },
       { ...subject.runtime, unicode: false },
+      { ...subject.runtime, icu: "78.3" },
+      { ...subject.runtime, unicode: "17.1" },
       { ...subject.runtime, unicode: "17.0.0" },
       { ...subject.runtime, extra: true },
     ]) {
@@ -383,14 +386,43 @@ test("require independent producer runtime for original and compact evidence", (
         verify(expected, changed, mode === "measured" ? bytes : undefined),
       );
     }
-    const report = { ...JSON.parse(bytes), runtime: subject.runtime };
-    assert.throws(() => project(encode(report), subject));
-    assert.throws(() =>
-      verify(
-        { ...expected, runtime: subject.runtime },
-        subject,
-        mode === "measured" ? bytes : undefined,
-      ),
+    for (const change of [
+      (record) => delete record.runtime,
+      (record) => (record.runtime = null),
+      (record) => delete record.runtime.node,
+      (record) => delete record.runtime.icu,
+      (record) => delete record.runtime.unicode,
+      (record) => (record.runtime.icu = null),
+      (record) => (record.runtime.icu = "78.3"),
+      (record) => (record.runtime.unicode = "17.1"),
+      (record) => (record.runtime.extra = true),
+    ]) {
+      const report = JSON.parse(bytes);
+      const receipt = structuredClone(expected);
+      change(report);
+      change(receipt);
+      const renewed = encode(report);
+      assert.throws(() => project(renewed, subject), String(change));
+      assert.throws(
+        () => verify(receipt, subject, mode === "measured" ? bytes : undefined),
+        String(change),
+      );
+      if (mode === "measured") receipt.reportSha256 = digest(renewed);
+      assert.throws(() => verify(receipt, subject, renewed), String(change));
+    }
+
+    const nullable = example(mode, subject.version, {
+      icu: null,
+      unicode: null,
+    });
+    assert.deepEqual(
+      project(nullable.bytes, nullable.subject),
+      nullable.expected,
+    );
+    verify(
+      nullable.expected,
+      nullable.subject,
+      mode === "measured" ? nullable.bytes : undefined,
     );
   }
 });

@@ -755,14 +755,14 @@ def _verify_process(process, measure):
     ensure(process.keys() == fields, "Incomplete or unexpected process evidence.")
 
 
-def _read_generated_sample(case, prefix, observation, engine, node_version, measure):
+def _read_generated_sample(case, prefix, observation, engine, runtime, measure):
     """Reconcile the observer and process receipts with the actual validated SDK bytes."""
     from performance_workloads import canonical
 
     raw = _read_original(prefix.with_suffix(".stdout.json"))
     result = json.loads(raw)
     ensure(result["engine"] == engine, "Generated result engine differs from the admitted package.")
-    ensure("v" + result["runtime"]["node"] == node_version, "Generated result Node version differs.")
+    ensure(result.get("runtime") == runtime, "Generated result runtime differs from the admitted Node executable.")
     semantic = case.verify_result(result, engine["version"])
     process = json.loads(_read_original(prefix.with_suffix(".process.json")))
     _verify_process(process, measure)
@@ -865,14 +865,21 @@ def _qualify_generated(node, package_root, output, *, engine, source, correctnes
     minimum = tuple(map(int, (repository / ".python-version").read_text().strip().split(".")))
     ensure(sys.version_info >= minimum and sys.version_info.releaselevel == "final", "Unsupported Python version.")
     node = str(Path(node).resolve(strict=True))
-    node_version = subprocess.check_output([node, "--version"], env=isolated_environment(), timeout=30).decode().strip()
+    # Probe the exact observer executable independently of the installed SDK and its results.
+    probe = ("const {node, icu, unicode} = process.versions; "
+             "JSON.stringify({node, icu: icu ?? null, unicode: unicode ?? null})")
+    runtime = json.loads(subprocess.check_output([node, "--print", probe], env=isolated_environment(), timeout=30))
     matrix = json.loads((repository / "assets/node-support.json").read_bytes())
-    ensure(node_version == "v" + matrix["reference"] and sys.platform in MEMORY_METRICS
+    ensure(isinstance(runtime, dict) and runtime.keys() == {"node", "icu", "unicode"}
+           and runtime["node"] == matrix["reference"]
+           and all(value is None or isinstance(value, str) for value in runtime.values()),
+           "Unsupported generated runtime.")
+    ensure(sys.platform in MEMORY_METRICS
            and platform.machine().lower() in ("amd64", "x86_64"), "Unsupported generated observation host.")
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = dict(schemaVersion=2, mode="correctness" if correctness_only else "measured",
-                  platform=sys.platform, node=node_version, python=platform.python_version(),
+                  platform=sys.platform, node="v" + runtime["node"], runtime=runtime, python=platform.python_version(),
                   layout="root", package=dict(name="@hadden-industries/markdown-quality", version=version),
                   engine=engine, source=source, corpora={})
     observer, count = ("--observe-correctness", 1) if correctness_only else ("--observe", 6)
@@ -901,7 +908,7 @@ def _qualify_generated(node, package_root, output, *, engine, source, correctnes
                             raise
                         timings["verificationMs"].append((time.perf_counter() - started) * 1000)
                     attempt["phase"] = "verification"
-                    sample = _read_generated_sample(case, prefix, observation, engine, node_version, not correctness_only)
+                    sample = _read_generated_sample(case, prefix, observation, engine, runtime, not correctness_only)
                     ensure(not samples or samples[0]["resultSha256"] == sample["resultSha256"],
                            f"{name} results differ between observations.")
                     samples.append(sample)

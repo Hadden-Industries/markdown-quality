@@ -45,7 +45,7 @@ function semanticBytes(definition) {
   return size;
 }
 
-function envelopeBytes(header, definition, runtime) {
+function envelopeBytes(header, definition) {
   const { version } = header.package;
   const { policy, invocation } = definition;
   const resources = resolveResourcePolicy([
@@ -63,7 +63,7 @@ function envelopeBytes(header, definition, runtime) {
       markdownLint: version,
       sentenceLayout: version,
     },
-    runtime,
+    runtime: header.runtime,
     preset: configuration.preset,
     configuration,
     policy: effectivePolicy(configuration),
@@ -137,18 +137,18 @@ function inputsFor({
   for (const id of [head, tree]) assert.match(id, /^[a-f0-9]{40}$/u);
   assert.match(lockSha256, sha256);
   same(source, { head, tree, lockSha256, clean: true }, "source");
-  const header = {
+  return {
     schemaVersion: 2,
     mode,
     platform: platform.split("-")[0],
     node,
+    runtime: producer,
     python,
     layout: "root",
     package: { name: contract.members.core, version },
     engine,
     source,
   };
-  return { header, runtime: producer };
 }
 
 function verifyInventory(manifest, name, definition, pins) {
@@ -325,7 +325,7 @@ function projectCorpus(name, corpus, header, original) {
   return { ...summary, ...pins, observations };
 }
 
-function projectCorpora(corpora, header, runtime, original) {
+function projectCorpora(corpora, header, original) {
   same(Object.keys(corpora), names, "workload order");
   const projected = Object.fromEntries(
     names.map((name) => [
@@ -355,7 +355,7 @@ function projectCorpora(corpora, header, runtime, original) {
     assert.equal(
       results[index].resultBytes,
       semanticBytes(definitions[name]) +
-        envelopeBytes(header, definitions[name], runtime),
+        envelopeBytes(header, definitions[name]),
       "Invalid generated result length for " + name,
     );
   return projected;
@@ -379,10 +379,10 @@ function preserveIntegers(key, value, context) {
 
 /** Read one observer original against the admitted package and caller-selected
  * lane. The caller must supply subject.runtime from the independently admitted
- * producer, never from the report or an unrelated verifier process. Runtime
- * stays outside the v2 header. Projection alone cannot establish eligibility. */
+ * producer, never from the report or an unrelated verifier process. Both v2
+ * headers retain that identity. Projection alone cannot establish eligibility. */
 export function projectGeneratedCorpusEvidence(bytes, subject) {
-  const { header: expected, runtime } = inputsFor(subject);
+  const expected = inputsFor(subject);
   assert.ok(Buffer.isBuffer(bytes) && bytes.length <= 64 * 1024 * 1024);
   const text = new TextDecoder("utf-8", {
     fatal: true,
@@ -391,7 +391,7 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
   const report = JSON.parse(text, preserveIntegers);
   const { corpora, ...header } = report;
   same(header, expected, "original header");
-  const compact = projectCorpora(corpora, header, runtime, true);
+  const compact = projectCorpora(corpora, expected, true);
   // Python emits no escapes in this closed ASCII vocabulary. Each key
   // contributes one separator, including keys overwritten by JSON.parse.
   assert.ok(!text.includes("\\"), "Unexpected generated escape");
@@ -418,7 +418,7 @@ export function projectGeneratedCorpusEvidence(bytes, subject) {
  * as projection. Only an untimed check can travel without the authenticated
  * runner original. */
 export function verifyGeneratedCorpusEvidence(evidence, subject, bytes) {
-  const { header: expected, runtime } = inputsFor(subject);
+  const expected = inputsFor(subject);
   if (requiresCorpusMeasurements(subject.version))
     assert.equal(subject.mode, "measured");
   const { corpora, ...header } = evidence;
@@ -435,6 +435,6 @@ export function verifyGeneratedCorpusEvidence(evidence, subject, bytes) {
       { ...expected, archiveSha256: subject.archiveSha256 },
       "correctness header",
     );
-    projectCorpora(corpora, expected, runtime, false);
+    projectCorpora(corpora, expected, false);
   }
 }
