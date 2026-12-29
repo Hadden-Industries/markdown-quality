@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Qualify an already installed candidate against the pinned full corpora.
 
-The release command uses complete public Git checkouts. The private generated
-exercise uses isolated data roots. Installation and staging precede measurement.
+Current qualification generates both workloads in isolated data roots.
+Installation and staging precede measurement.
 Each observation gets a fresh driver and process tree. Correctness uses one
 observation per corpus. Performance qualification measures six and applies the
 timing and memory gates.
@@ -851,7 +851,7 @@ def _generated_attempt(output, report):
 
 @_owner_signals()
 def _qualify_generated(node, package_root, output, *, engine, source, correctness_only=False):
-    """Exercise an independently admitted root installation without selecting release evidence."""
+    """Qualify the admitted root installation against the two repository-owned workloads."""
     from performance_corpus import CORPUS_POLICY
     from performance_workloads import prepare_workload
 
@@ -928,7 +928,9 @@ def _qualify_generated(node, package_root, output, *, engine, source, correctnes
 
 
 def qualify(node, cli, corpus_parent, output, git_sources=None, *, correctness_only=False):
+    """Retain the external corpus exercise for pre-v5 historical checks only."""
     cli, (package_root, version) = measurement_cli(cli)
+    ensure(not version.startswith("5."), "First-party qualification requires generated workloads.")
     git_sources = git_sources or {}
     inventory = runpy.run_path(str(CORPUS_INVENTORY_PATH))
     policy_path = inventory["CORPUS_POLICY"]
@@ -1027,13 +1029,12 @@ if __name__ == "__main__":
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("--node", required=True)
-        parser.add_argument("--cli", required=True)
-        parser.add_argument("--corpora", required=True, type=Path)
+        parser.add_argument("--package-root", required=True, type=Path)
+        parser.add_argument("--engine", required=True, type=json.loads)
+        parser.add_argument("--source", required=True, type=json.loads)
         parser.add_argument("--output", required=True, type=Path)
-        parser.add_argument("--correctness-only", action="store_true", help="Run one untimed parity check per corpus")
-        parser.add_argument("--owlapi-source", type=Path, help="OwlAPI Git repository for a data-only snapshot")
-        parser.add_argument("--webvowl-source", type=Path, help="WebVOWL Git repository for a data-only snapshot")
+        parser.add_argument("--correctness-only", action="store_true", help="Run one untimed check per workload")
         arguments = parser.parse_args()
-        qualify(arguments.node, arguments.cli, arguments.corpora, arguments.output,
-                {"owlapi": arguments.owlapi_source, "webvowl": arguments.webvowl_source},
-                correctness_only=arguments.correctness_only)
+        _qualify_generated(arguments.node, arguments.package_root, arguments.output,
+                           engine=arguments.engine, source=arguments.source,
+                           correctness_only=arguments.correctness_only)

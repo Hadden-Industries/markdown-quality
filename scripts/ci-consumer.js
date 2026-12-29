@@ -23,6 +23,7 @@ import {
   windowsRunner,
 } from "./runner-policy.js";
 import { repository } from "./release-identity.js";
+import { verifyGeneratedCorpusEvidence } from "./generated-corpus-evidence.js";
 import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
 
 function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
@@ -41,14 +42,6 @@ function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
 
 function verifyReviewedDiagnosticAdditions(name, corpus, version, wasmSha256) {
   const digest = corpus.reviewedDiagnosticAdditionsSha256;
-  if (releaseContract(version).backend === "first-party") {
-    assert.equal(
-      digest,
-      corpusOracles.firstPartyDiagnosticAdditions[name],
-      `${name} reviewed diagnostic additions differ from the pinned oracle`,
-    );
-    return;
-  }
   const reviewed = corpusOracles.reviewedDiagnosticAdditions["4.0.1"];
   const reviewedWasm =
     version === "4.0.1" &&
@@ -89,7 +82,7 @@ function verifyCorpusCorrectness(evidence, version, wasmSha256) {
 }
 
 /** Use the same projection when recording and reopening a measured original. */
-function projectMeasuredCorpora(corpora, firstParty) {
+function projectMeasuredCorpora(corpora) {
   return Object.fromEntries(
     Object.entries(corpora).map(([name, result]) => [
       name,
@@ -106,18 +99,11 @@ function projectMeasuredCorpora(corpora, firstParty) {
             result.reviewedDiagnosticAdditionsSha256,
         }),
         observations: result.observations.map(
-          ({
+          ({ elapsedMs, peakTreeBytes, activeDescendants, resultSha256 }) => ({
             elapsedMs,
             peakTreeBytes,
             activeDescendants,
             resultSha256,
-            engine,
-          }) => ({
-            elapsedMs,
-            peakTreeBytes,
-            activeDescendants,
-            resultSha256,
-            ...(firstParty && { engine }),
           }),
         ),
       },
@@ -125,30 +111,12 @@ function projectMeasuredCorpora(corpora, firstParty) {
   );
 }
 
-function firstPartyMeasuredEngine(version, engine) {
-  if (releaseContract(version).backend !== "first-party") return undefined;
-  assert.ok(
-    matchesEngineSchema(engine, engineIdentitySchema) &&
-      engine.version === version,
-    "V5 measurements require a trusted engine identity for this release",
+function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
+  assert.notEqual(
+    releaseContract(version).backend,
+    "first-party",
+    "Schema 1 is historical evidence only",
   );
-  return engine;
-}
-
-function assertMeasuredSampleEngine(name, sample, engine) {
-  if (engine)
-    assert.deepEqual(
-      sample.engine,
-      engine,
-      `${name} measured sample engine differs from the trusted release`,
-    );
-}
-
-function readMeasuredCorpusOriginal(
-  bytes,
-  { version, node, platform, engine },
-) {
-  const trustedEngine = firstPartyMeasuredEngine(version, engine);
   const original = JSON.parse(bytes);
   assert.equal(original.schemaVersion, 1, "Invalid measured original schema");
   assert.equal(
@@ -177,7 +145,6 @@ function readMeasuredCorpusOriginal(
         version,
         `${name} measured original belongs to another package version`,
       );
-      assertMeasuredSampleEngine(name, sample, trustedEngine);
       assert.equal(sample.timedOut, false, `${name} measured sample timed out`);
       assert.equal(
         sample.exitCode,
@@ -206,16 +173,14 @@ export function verifyCandidateReportAgainstCiLane(report, consumer) {
   );
 }
 
+/** Project an original archived schema 1 measurement under its historical contract. */
 export function createMeasuredCorpusEvidence(bytes, subject, python) {
   const report = readMeasuredCorpusOriginal(bytes, subject);
   const performance = {
     schemaVersion: report.schemaVersion,
     python,
     reportSha256: createHash("sha256").update(bytes).digest("hex"),
-    corpora: projectMeasuredCorpora(
-      report.corpora,
-      releaseContract(subject.version).backend === "first-party",
-    ),
+    corpora: projectMeasuredCorpora(report.corpora),
   };
   verifyMeasuredCorpusEvidence(performance, subject);
   return { performance, report };
@@ -260,6 +225,7 @@ function verifyMeasuredBounds(corpus) {
     assert.equal(sample.activeDescendants, 0);
 }
 
+/** Only older contracts use the pinned incumbent and its narrow archived exception. */
 export function verifyMeasuredCorpusEvidence(
   performance,
   {
@@ -269,10 +235,13 @@ export function verifyMeasuredCorpusEvidence(
     readMeasuredCorpusEvidence,
     allowsArchivedIncumbent,
     wasmSha256,
-    engine,
   },
 ) {
-  const trustedEngine = firstPartyMeasuredEngine(version, engine);
+  assert.notEqual(
+    releaseContract(version).backend,
+    "first-party",
+    "Schema 1 is historical evidence only",
+  );
   verifyMeasuredHeader(performance);
   assert.match(
     performance.reportSha256,
@@ -289,9 +258,7 @@ export function verifyMeasuredCorpusEvidence(
       "Measured receipt differs from the original runner report digest",
     );
     originalCorpora = projectMeasuredCorpora(
-      readMeasuredCorpusOriginal(bytes, { version, platform, node, engine })
-        .corpora,
-      trustedEngine !== undefined,
+      readMeasuredCorpusOriginal(bytes, { version, platform, node }).corpora,
     );
     recoverIncumbent =
       Object.values(performance.corpora).some(
@@ -316,7 +283,6 @@ export function verifyMeasuredCorpusEvidence(
       `Invalid ${name} measured resultSha256`,
     );
     for (const sample of corpus.observations) {
-      assertMeasuredSampleEngine(name, sample, trustedEngine);
       assert.ok(
         Number.isFinite(sample.elapsedMs) && sample.elapsedMs > 0,
         `Invalid ${name} measured elapsedMs`,
@@ -452,7 +418,10 @@ export function consumerReleaseIdentity(
     manifestSha256,
     archives: archiveSummary(manifest.archives),
     core,
-    ...(contract.backend === "first-party" && { engine: manifest.engine }),
+    ...(contract.backend === "first-party" && {
+      engine: manifest.engine,
+      buildSource: manifest.source,
+    }),
     ...(contract.backend === "wasm" && {
       engine: snapperEngineIdentityFor(manifest.wasm),
       toolManifestSha256: manifest.toolManifestSha256,
@@ -477,6 +446,7 @@ export function validateConsumer(
     allowsArchivedIncumbent,
     lockSha256,
     requireInstalled = false,
+    host,
   },
 ) {
   const { version, engine, toolManifestSha256 } = release;
@@ -609,6 +579,75 @@ export function validateConsumer(
         readLayout(evidence.filename).equals(bytes),
         "Layout original differs from its admitted receipt",
       );
+  }
+  if (firstParty) {
+    if (
+      node !== policy.reference ||
+      qualification !== "transported candidate archives"
+    ) {
+      assert.equal(report.performance, undefined);
+      assert.equal(report.corpusCorrectness, undefined);
+      return report;
+    }
+    const root = layouts.find(({ layout }) => layout === "root");
+    if (host) {
+      assert.deepEqual(
+        root.runtime,
+        host.runtime,
+        "Generated runtime differs from original lane",
+      );
+      assert.equal(
+        root.python,
+        host.python,
+        "Generated Python differs from original lane",
+      );
+    }
+    const measured = requiresCorpusMeasurements(version);
+    const subject = {
+      version,
+      engine,
+      source: release.buildSource,
+      archiveSha256: release.core.sha256,
+      node: report.node,
+      platform: report.platform,
+      runtime: root.runtime,
+      python: root.python,
+    };
+    assert.equal(subject.source.head, source);
+    if (measured) {
+      assert.ok(
+        report.performance,
+        "Reference lane needs measured performance",
+      );
+      assert.equal(
+        report.corpusCorrectness,
+        undefined,
+        "Unexpected correctness projection for measured release",
+      );
+    } else {
+      assert.ok(
+        report.corpusCorrectness,
+        "Reference lane needs corpus correctness evidence",
+      );
+      verifyGeneratedCorpusEvidence(report.corpusCorrectness, {
+        ...subject,
+        mode: "correctness",
+      });
+    }
+    // A later release may attach measurements in addition to its mandatory untimed check.
+    if (report.performance !== undefined) {
+      assert.equal(
+        typeof readMeasuredCorpusEvidence,
+        "function",
+        "Missing original generated measurements",
+      );
+      verifyGeneratedCorpusEvidence(
+        report.performance,
+        { ...subject, mode: "measured" },
+        readMeasuredCorpusEvidence(),
+      );
+    }
+    return report;
   }
   if (
     node === policy.reference &&

@@ -780,33 +780,10 @@ class QualificationTests(unittest.TestCase):
     def test_correctness_checks_each_full_corpus_once_without_measurements(self):
         self.exercise(correctness_only=True)
 
-    def test_first_party_review_requires_exact_rule_counts_even_with_a_matching_digest(self):
-        def replay(owl_rules):
-            additions = iter((("owlapi", owl_rules), ("webvowl", ["layout"] * 19)))
-            pins = {}
-
-            def observed(result):
-                name, rules = next(additions)
-                result.update(schemaVersion=7, engine={"backend": "first-party"})
-                rows = result["diagnostics"]
-                for row in rows:
-                    row["source"] = {"snapper": "sentence", "eslint": "markdown"}.get(row["source"], row["source"])
-                extra = []
-                for rule in rules:
-                    record = {"source": "formatter", "rule": rule, "line": len(rows) + 1}
-                    extra.append([len(rows), record])
-                    rows.append(record)
-                pins[name] = qualifier.digest(json.dumps(extra, sort_keys=True, separators=(",", ":")).encode())
-
-            with patch.dict(qualifier.ORACLES, firstPartyDiagnosticAdditions=pins):
-                self.exercise(version="5.0.0", mutate=observed, correctness_only=True)
-
-        approved = ["layout"] * 17
-        replay(approved)
-        with self.assertRaisesRegex(ValueError, "owlapi diagnostic counts by rule"):
-            replay(approved[:-1] + ["fused"])
-        with self.assertRaisesRegex(ValueError, "owlapi diagnostic count differs"):
-            replay(approved[:-1])
+    def test_first_party_rejects_external_corpus_qualification(self):
+        for correctness_only in (True, False):
+            with self.subTest(correctness_only=correctness_only), self.assertRaisesRegex(ValueError, "generated workloads"):
+                self.exercise(version="5.0.0", correctness_only=correctness_only)
 
     def test_candidate_time_and_memory_gates_still_reject(self):
         for options, reason in [({"elapsed": 30001}, "observed p95"), ({"peak": 536870913}, "peak memory")]:

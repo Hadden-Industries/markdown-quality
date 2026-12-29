@@ -9,7 +9,7 @@ import {
 import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -27,12 +27,15 @@ import {
   workflow,
 } from "../scripts/ci-proof.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { verifyArchivedConsumerReports } from "../scripts/release-assets.js";
+import { verifyBuildEvidence } from "../scripts/release-reuse-evidence.js";
 import {
   createMeasuredCorpusEvidence,
   encodeConsumerLayoutReport,
   validateConsumer,
   verifyMeasuredCorpusEvidence,
 } from "../scripts/ci-consumer.js";
+import { engineIdentityFor } from "../src/engine-identity.js";
 import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
   assertHostedPlatform,
@@ -61,9 +64,10 @@ import {
 } from "../scripts/frozen-core-inputs.js";
 import {
   releaseContract,
-  requiresReleasePerformance,
+  requiresCorpusMeasurements,
 } from "../scripts/release-coordinates.js";
 import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import { example, digest, encode } from "./generated-corpus-fixture.js";
 import { measuredCorpusOriginal } from "./helpers.js";
 
 // Disposable provider fixtures supply independently authored core metadata.
@@ -161,98 +165,174 @@ test("v5 layout proof binds the first-party engine without a WASM tool manifest"
   );
 });
 
-test("v5 reference lanes reject correctness alone on both platforms", async () => {
-  const version = "5.0.0";
-  const f = fixture(1, false, version);
-  const { toolManifestSha256: _legacy, ...common } = (
-    await readRelease(f.records, f.ctx)
-  ).release;
-  const engine = firstPartyEngine(version);
-  const release = { ...common, version, engine };
-  const platforms = [];
-  for (const { lane, consumer } of f.records) {
-    if (lane.node !== nodeSupport.reference) continue;
-    platforms.push(consumer.platform);
-    const validation = {
-      ...lane,
-      source: f.ctx.sha,
-      release,
-      lockSha256: locked,
-      requireInstalled: true,
-    };
-    const subject = { ...consumer, engine };
-    const observed = measuredCorpusOriginal(consumer.performance, subject);
-    const additions = corpusOracles.firstPartyDiagnosticAdditions;
-    for (const [name, corpus] of Object.entries(observed.corpora)) {
-      corpus.reviewedDiagnosticAdditionsSha256 = additions[name];
-      for (const sample of corpus.observations) sample.engine = engine;
+const buildSource = {
+  head: "1".repeat(40),
+  tree: "2".repeat(40),
+  lockSha256: "b".repeat(64),
+  clean: true,
+};
+const generatedRelease = async (records, ctx, version = "5.0.0") => {
+  const {
+    release: { toolManifestSha256: _legacy, ...common },
+    lockSha256,
+  } = await readRelease(records, ctx);
+  return {
+    release: {
+      ...common,
+      version,
+      engine: firstPartyEngine(version),
+      buildSource,
+    },
+    lockSha256,
+  };
+};
+
+test("v5 binds the generated pair to the root, original archive and host on both platforms", async () => {
+  for (const version of ["5.0.0", "5.0.1"]) {
+    const f = fixture(1, false, version);
+    const { release } = await generatedRelease(f.records, f.ctx, version);
+    const platforms = [];
+    for (const { lane, consumer, host } of f.records) {
+      if (lane.node !== nodeSupport.reference) continue;
+      platforms.push(consumer.platform);
+      const measured = version === "5.0.0";
+      const key = measured ? "performance" : "corpusCorrectness";
+      const bytes = f.originals.get(lane.os);
+      const validation = {
+        ...lane,
+        source: f.ctx.sha,
+        release,
+        host,
+        lockSha256: locked,
+        requireInstalled: true,
+        ...(measured && { readMeasuredCorpusEvidence: () => bytes }),
+      };
+      const admit = (report, options = {}) =>
+        validateConsumer(report, { ...validation, ...options });
+      assert.equal(admit(consumer), consumer);
+      const legacy = corpusCorrectnessReceipt(
+        pythonVersion,
+        corpusOracles.firstPartyDiagnosticAdditions,
+      );
+      for (const change of [
+        (r) => delete r[key],
+        (r) => (r[key] = legacy),
+        (r) => (r[key].corpora.owlapi = legacy.corpora.owlapi),
+        (r) => delete r[key].corpora["linked-tree"],
+        (r) => (r[key].corpora["large-document"].policySha256 = "a".repeat(64)),
+        (r) => (r[key].archiveSha256 = r.manifestSha256),
+        (r) => (r[key].source.lockSha256 = locked),
+        (r) => (r[key].engine.sourceSha256 = "c".repeat(64)),
+        (r) => r[key].corpora["linked-tree"].observations.pop(),
+        (r) => (r[measured ? "corpusCorrectness" : "performance"] = legacy),
+      ]) {
+        const bad = structuredClone(consumer);
+        change(bad);
+        assert.throws(() => admit(bad), String(change));
+      }
+      assert.throws(() =>
+        admit(consumer, {
+          host: { ...host, runtime: { ...host.runtime, icu: "77" } },
+        }),
+      );
+      assert.throws(() =>
+        admit(consumer, { host: { ...host, python: newerPythonVersion } }),
+      );
+      if (!measured) {
+        const optional = example("measured", version, undefined, {
+          engine: release.engine,
+          source: release.buildSource,
+          platform: consumer.platform.split("-")[0],
+          python: host.python,
+          archiveSha256: release.core.sha256,
+        });
+        const both = { ...consumer, performance: optional.expected };
+        const original = { readMeasuredCorpusEvidence: () => optional.bytes };
+        assert.equal(admit(both, original), both);
+        assert.throws(() => admit(both));
+        assert.throws(() =>
+          admit({ ...both, corpusCorrectness: undefined }, original),
+        );
+        assert.throws(() =>
+          admit({ ...both, corpusCorrectness: legacy }, original),
+        );
+        assert.throws(() => admit({ ...both, performance: legacy }, original));
+        continue;
+      }
+      assert.throws(() =>
+        admit(consumer, { readMeasuredCorpusEvidence: undefined }),
+      );
+      assert.throws(() =>
+        admit(consumer, {
+          readMeasuredCorpusEvidence: () =>
+            f.originals.get(f.matrix.os.find((os) => os !== lane.os)),
+        }),
+      );
+      for (const change of [
+        (c) => (c.observations[5].engine.sourceSha256 = "3".repeat(64)),
+        (c) => c.observations.pop(),
+        (c) => c.observedP95Ms--,
+        (c) => (c.observations[0].version = "5.0.1"),
+      ]) {
+        const raw = JSON.parse(bytes);
+        const altered = structuredClone(consumer);
+        for (const report of [raw, altered.performance])
+          change(report.corpora["linked-tree"]);
+        const changed = encode(raw);
+        altered.performance.reportSha256 = digest(changed);
+        assert.throws(
+          () => admit(altered, { readMeasuredCorpusEvidence: () => changed }),
+          String(change),
+        );
+      }
     }
-    consumer.performance = createMeasuredCorpusEvidence(
-      Buffer.from(JSON.stringify(observed)),
-      subject,
-      pythonVersion,
-    ).performance;
-    assert.equal(validateConsumer(consumer, validation), consumer);
-    delete consumer.performance;
-    consumer.corpusCorrectness = corpusCorrectnessReceipt(
-      pythonVersion,
-      additions,
-    );
-    assert.throws(
-      () => validateConsumer(consumer, validation),
-      /Reference lane needs measured performance/u,
-    );
+    assert.deepEqual(platforms.sort(), ["linux-x64", "win32-x64"]);
   }
-  assert.deepEqual(platforms.sort(), ["linux-x64", "win32-x64"]);
 });
 
-test("corpus evidence retains only the reviewed ordered additions for each release", () => {
-  const version = "5.0.0";
-  const f = fixture(1, false, version);
+test("v5 CI and proof reopen the measured upload from the original lane attempt", async (t) => {
+  const f = fixture(2, false, "5.0.0");
+  const readRelease = (records, ctx) => generatedRelease(records, ctx);
+  for (const [index, [os, bytes]] of [...f.originals].entries()) {
+    const zip = qualificationZip(t, { "qualification.json": bytes });
+    f.performanceUploads.set(os, {
+      ...f.records[0].transport,
+      id: 650 + index,
+      name: "performance-" + os,
+      size_in_bytes: zip.length,
+      digest: "sha256:" + digest(zip),
+    });
+    f.bodies.set(650 + index, zip);
+  }
+  const make = () => proof(f, readRelease);
+  const args = await make();
+  await verifyProof({ ...args, readRelease });
+  const [first, second] = f.performanceUploads.values();
+  f.bodies.set(first.id, f.bodies.get(second.id));
+  first.digest = second.digest;
+  first.size_in_bytes = second.size_in_bytes;
+  await assert.rejects(make, /generated/u);
+  await assert.rejects(verifyProof({ ...args, readRelease }), /generated/u);
+});
+
+test("the 4.0.1 reviewed additions stay pinned exclusively to the archived WASM", () => {
+  const f = fixture();
   const { consumer } = f.records.find(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
-  const subject = { ...consumer, engine: firstPartyEngine(version) };
-  const observed = measuredCorpusOriginal(consumer.performance, subject);
-  for (const corpus of Object.values(observed.corpora))
-    for (const sample of corpus.observations) sample.engine = subject.engine;
+  const observed = measuredCorpusOriginal(consumer.performance, {
+    ...consumer,
+    version: "4.0.1",
+  });
   const python = consumer.performance.python;
   const encode = () => Buffer.from(JSON.stringify(observed));
+  const field = "reviewedDiagnosticAdditionsSha256";
   const historical =
     "9b08aa00ed19115080c71db8b491b5b5da1fdac479c0f6d0327bfa96a6a1dca9";
-  const reviewed = {
-    owlapi: "ac493f235fe2d8e62aa0fb18dd36ebe995481e169fdc434957366ab362388d52",
-    webvowl: "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8",
-  };
-  const field = "reviewedDiagnosticAdditionsSha256";
-  assert.throws(
-    () => createMeasuredCorpusEvidence(encode(), subject, python),
-    /owlapi reviewed diagnostic additions/u,
-  );
-  observed.corpora.owlapi[field] = historical;
-  observed.corpora.webvowl[field] = reviewed.webvowl;
-  assert.throws(
-    () => createMeasuredCorpusEvidence(encode(), subject, python),
-    /owlapi reviewed diagnostic additions/u,
-  );
-  for (const [name, digest] of Object.entries(reviewed))
-    observed.corpora[name][field] = digest;
-  const { performance } = createMeasuredCorpusEvidence(
-    encode(),
-    subject,
-    python,
-  );
-  for (const [name, digest] of Object.entries(reviewed))
-    assert.equal(performance.corpora[name][field], digest);
-  observed.corpora.webvowl[field] = reviewed.owlapi;
-  assert.throws(
-    () => createMeasuredCorpusEvidence(encode(), subject, python),
-    /webvowl reviewed diagnostic additions/u,
-  );
-
-  observed.corpora.webvowl[field] = reviewed.webvowl;
-  for (const corpus of Object.values(observed.corpora))
-    for (const sample of corpus.observations) sample.version = "4.0.1";
+  observed.corpora.owlapi[field] =
+    corpusOracles.firstPartyDiagnosticAdditions.owlapi;
+  observed.corpora.webvowl[field] =
+    "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8";
   const published = {
     ...consumer,
     version: "4.0.1",
@@ -280,54 +360,30 @@ test("corpus evidence retains only the reviewed ordered additions for each relea
   );
 });
 
-test("v5 measured samples bind the complete trusted engine during capture and replay", () => {
-  const version = "5.0.0";
-  const f = fixture(1, false, version);
+test("v5 cannot select schema 1 even through the historical measured API", () => {
+  const f = fixture();
   const { consumer } = f.records.find(
     ({ lane }) => lane.node === nodeSupport.reference,
   );
-  const engine = { ...firstPartyEngine(version), sourceSha256: "2".repeat(64) };
-  const subject = { ...consumer, engine };
+  const subject = {
+    ...consumer,
+    version: "5.0.0",
+    engine: firstPartyEngine("5.0.0"),
+  };
   const observed = measuredCorpusOriginal(consumer.performance, subject);
   for (const [name, corpus] of Object.entries(observed.corpora)) {
     corpus.reviewedDiagnosticAdditionsSha256 =
       corpusOracles.firstPartyDiagnosticAdditions[name];
-    for (const sample of corpus.observations) sample.engine = { ...engine };
+    for (const sample of corpus.observations) sample.engine = subject.engine;
   }
-  const encode = () => Buffer.from(JSON.stringify(observed));
-  const sample = observed.corpora.webvowl.observations.at(-1);
-  const capture = () =>
-    createMeasuredCorpusEvidence(encode(), subject, consumer.performance.python)
-      .performance;
-  const performance = capture();
-  sample.engine = firstPartyEngine(version);
-  assert.throws(capture, /webvowl measured sample engine differs/u);
-
-  const bytes = encode();
-  const changed = {
-    ...performance,
-    reportSha256: createHash("sha256").update(bytes).digest("hex"),
-  };
   assert.throws(
     () =>
-      verifyMeasuredCorpusEvidence(changed, {
-        ...subject,
-        readMeasuredCorpusEvidence: () => bytes,
-      }),
-    /webvowl measured sample engine differs/u,
+      createMeasuredCorpusEvidence(encode(observed), subject, pythonVersion),
+    /historical/u,
   );
-  assert.deepEqual(
-    performance.corpora.webvowl.observations.at(-1).engine,
-    engine,
-  );
-  verifyMeasuredCorpusEvidence(performance, subject);
-  performance.corpora.webvowl.observations.at(-1).engine = {
-    ...engine,
-    extra: true,
-  };
   assert.throws(
-    () => verifyMeasuredCorpusEvidence(performance, subject),
-    /webvowl measured sample engine differs/u,
+    () => verifyMeasuredCorpusEvidence(consumer.performance, subject),
+    /historical/u,
   );
 });
 
@@ -663,6 +719,8 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     name: "qualified-consumer-1.zip",
   };
   const installedOriginals = new Map();
+  const originals = new Map(),
+    performanceUploads = new Map();
   for (const [index, record] of records.entries()) {
     record.consumerTransport = consumerTransport;
     const id = 520 + index;
@@ -676,6 +734,34 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
       size_in_bytes: bytes.length,
       digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
     };
+    if (
+      contract.backend === "first-party" &&
+      record.lane.node === nodeSupport.reference
+    ) {
+      const mode = candidateVersion === "5.0.0" ? "measured" : "correctness";
+      const { expected, bytes, subject } = example(
+        mode,
+        candidateVersion,
+        undefined,
+        {
+          engine: layoutEngine,
+          source: buildSource,
+          python: pythonVersion,
+          platform: record.consumer.platform.split("-")[0],
+          archiveSha256: coreIdentity.sha256,
+        },
+      );
+      record.host.runtime = subject.runtime;
+      Object.assign(record.consumer.records[0], {
+        runtime: { ...subject.runtime },
+        python: pythonVersion,
+      });
+      delete record.consumer.performance;
+      record.consumer[
+        mode === "measured" ? "performance" : "corpusCorrectness"
+      ] = structuredClone(expected);
+      originals.set(record.lane.os, bytes);
+    }
     for (const layout of record.consumer.records) {
       const window = {
         requestSha256: "1".repeat(64),
@@ -760,6 +846,15 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
                   record.installedTransport,
                 ],
               ];
+      if (
+        record &&
+        record.lane.node === nodeSupport.reference &&
+        performanceUploads.has(record.lane.os)
+      )
+        uploads.push([
+          "performance-" + record.lane.os,
+          performanceUploads.get(record.lane.os),
+        ]);
       if (path === "/check-runs/" + checkId)
         return nativeCheck(run, job, uploads.length);
       assert.equal(
@@ -793,6 +888,9 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
       const id = Number(path.split("/").at(-2));
       if (installedOriginals.has(id)) return installedOriginals.get(id);
     }
+    for (const upload of performanceUploads.values())
+      if (path === "/actions/artifacts/" + upload.id)
+        return { ...upload, ...visible };
     const matchingInstalled = records.find(
       ({ installedTransport }) =>
         installedTransport &&
@@ -828,10 +926,14 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     records,
     needs,
     read,
+    originals,
+    performanceUploads,
+    bodies: installedOriginals,
   };
 }
-async function proof(f) {
+async function proof(f, originalRelease = readRelease) {
   const receipt = await createReceipt({
+    readRelease: originalRelease,
     ctx: f.ctx,
     matrix: f.matrix,
     records: f.records,
@@ -1065,7 +1167,9 @@ async function redirectedCoreQualification(
   } = {},
 ) {
   const f = fixture(attempt, false, candidateVersion);
-  const measured = requiresReleasePerformance(candidateVersion);
+  const contract = releaseContract(candidateVersion);
+  const firstParty = contract.backend === "first-party";
+  const measured = requiresCorpusMeasurements(candidateVersion);
   assert.deepEqual([f.matrix.os.length, f.matrix.node.length], [2, 4]);
   const dimensions = {
     platforms: f.matrix.os.length,
@@ -1093,8 +1197,9 @@ async function redirectedCoreQualification(
     await readFile(new URL("../assets/tool-manifest.json", import.meta.url)),
   );
   wasm.engine.wasm.sha256 = shippedWasm(candidateVersion);
+  const producerPackage = bytes({ name: core.package, version: core.version });
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: contract.manifestSchemaVersion,
     version: core.version,
     archives: [core],
     source: {
@@ -1109,6 +1214,39 @@ async function redirectedCoreQualification(
     toolManifestSha256: "c".repeat(64),
     sbom: { filename: "source-sbom.cdx.json", sha256: digest(sbom) },
   };
+  if (firstParty) {
+    delete manifest.wasm;
+    delete manifest.toolManifestSha256;
+    core.files = [
+      "LICENSE",
+      "NOTICE",
+      "THIRD-PARTY-NOTICES.md",
+      "package.json",
+      "src/engine-identity.js",
+      "LICENSES/MIT-eslint-markdown.txt",
+      "LICENSES/MIT-universal-ontology.txt",
+      "LICENSES/Unicode-3.0.txt",
+      "LICENSES/BSD-3-Clause-WHATWG.txt",
+      "assets/qualification/observe.py",
+      "src/cli.js",
+      "src/qualify-git-cli.js",
+      "src/quality.js",
+      "assets/source-identity.json",
+    ]
+      .sort()
+      .map((path) => ({ path, size: 2, sha256: digest(path) }));
+    manifest.engineSources = Object.fromEntries(
+      core.files
+        .filter(({ path }) => path.endsWith(".js"))
+        .map(({ path, sha256 }) => [path, sha256]),
+    );
+    manifest.engine = engineIdentityFor(
+      candidateVersion,
+      manifest.engineSources,
+    );
+    manifest.sourcePackageFilename = "build-package.json";
+    manifest.sourcePackageDigest = digest(producerPackage);
+  }
   const manifestBytes = bytes(manifest);
   const pkg = bytes(consumerPackage(core));
   const lock = bytes({
@@ -1132,6 +1270,7 @@ async function redirectedCoreQualification(
     [core.filename]: archive,
     "source-sbom.cdx.json": sbom,
     "build-package-lock.json": producerLock,
+    ...(firstParty && { "build-package.json": producerPackage }),
   });
   const consumerZip = qualificationZip(t, {
     "consumer-fixture.json": bytes(consumer),
@@ -1223,6 +1362,8 @@ async function redirectedCoreQualification(
     for (const layout of record.consumer.records.filter(
       (value) => value.layout,
     )) {
+      if (firstParty)
+        layout.runtimeQualification.engine = layout.engine = manifest.engine;
       layout.lockSha256 = consumer.lockSha256;
       layout.sha256 = core.sha256;
       layout.integrity = core.integrity;
@@ -1253,7 +1394,23 @@ async function redirectedCoreQualification(
       ),
     );
     const reference = node === nodeSupport.reference;
-    if (reference && !measured) {
+    let generated;
+    if (reference && firstParty) {
+      generated = example(
+        measured ? "measured" : "correctness",
+        candidateVersion,
+        undefined,
+        {
+          engine: manifest.engine,
+          source: manifest.source,
+          platform: record.consumer.platform.split("-")[0],
+          python: record.host.python,
+          archiveSha256: core.sha256,
+        },
+      );
+      record.consumer[measured ? "performance" : "corpusCorrectness"] =
+        generated.expected;
+    } else if (reference && !measured) {
       delete record.consumer.performance;
       record.consumer.corpusCorrectness = corpusCorrectnessReceipt(
         record.host.python,
@@ -1264,9 +1421,9 @@ async function redirectedCoreQualification(
     }
     if (reference && measured) {
       const performance = record.consumer.performance;
-      const original = bytes(
-        measuredCorpusOriginal(performance, record.consumer),
-      );
+      const original =
+        generated?.bytes ??
+        bytes(measuredCorpusOriginal(performance, record.consumer));
       performance.reportSha256 = digest(original);
       const fault = os === f.matrix.os[0] ? measurementFault : undefined;
       const files = { "proof.txt": "redirected exact predecessor bytes" };
@@ -1377,6 +1534,196 @@ async function reuseRedirectedQualification(
     },
   });
 }
+
+// Exercise the report boundary with the exact bytes admitted by reuse. Direct
+// qualification uses the original manifest and has no PR receipt.
+async function checkArchivedReferenceReports(directory) {
+  const read = (...path) => readFile(join(directory, ...path));
+  const build = await read("build-manifest.json");
+  const manifest = JSON.parse(build);
+  const {
+    version,
+    archives,
+    qualificationMatrix: matrix,
+    runtimePolicy,
+  } = manifest;
+  const node = runtimePolicy.reference;
+  const qualified = {
+    schemaVersion: 4,
+    version,
+    archives,
+    source: manifest.source.head,
+    manifestSha256: digest(build),
+    candidate: { matrix, runtimePolicy },
+    reports: {},
+    evidence: {},
+  };
+  const measured = version === "5.0.0";
+  const slots = [];
+  for (const os of matrix.os) {
+    const name = `candidate-${os}-${node}.json`;
+    const bytes = await read(
+      "qualification-evidence",
+      "candidate-" + os,
+      "candidate-qualification.json",
+    );
+    const descriptor = {
+      node,
+      platform: os === windows ? "win32-x64" : "linux-x64",
+      qualification: "transported candidate archives",
+    };
+    qualified.reports[name] = descriptor;
+    const write = async (data) => {
+      await writeFile(join(directory, name), data);
+      descriptor.sha256 = digest(data);
+    };
+    await write(bytes);
+    const original = `performance-${os}-qualification.json`;
+    if (measured) {
+      const data = await read(
+        "qualification-evidence",
+        "performance-" + os,
+        "qualification.json",
+      );
+      await writeFile(join(directory, original), data);
+      qualified.evidence[original] = digest(data);
+    }
+    slots.push({ bytes, write, original });
+  }
+  const direct = () =>
+    verifyArchivedConsumerReports(qualified, directory, manifest);
+  direct();
+  const release = await read("release-manifest.json");
+  const promoted = JSON.parse(release);
+  const receipt = verifyBuildEvidence(promoted, directory);
+  const promote = () =>
+    verifyArchivedConsumerReports(
+      {
+        ...qualified,
+        promotion: promoted.promotion,
+        manifestSha256: digest(release),
+      },
+      directory,
+      promoted,
+      receipt,
+    );
+  promote();
+  const lane = receipt.lanes.find(({ lane }) => lane.node === node);
+  lane.host.python = "3.99.0";
+  assert.throws(promote, /Generated Python differs from original lane/u);
+
+  const [first, second] = slots;
+  await first.write(second.bytes);
+  await second.write(first.bytes);
+  assert.throws(direct, /win32-x64|linux-x64/u);
+  await second.write(second.bytes);
+  const stale = JSON.parse(first.bytes);
+  const evidence = measured ? stale.performance : stale.corpusCorrectness;
+  evidence.schemaVersion = 1;
+  await first.write(encode(stale));
+  assert.throws(
+    direct,
+    /Invalid generated (receipt against original|correctness header)/u,
+  );
+  await first.write(first.bytes);
+  const changedSource = structuredClone(manifest);
+  changedSource.source.tree = "f".repeat(40);
+  assert.throws(
+    () => verifyArchivedConsumerReports(qualified, directory, changedSource),
+    /Invalid generated (original|correctness) header/u,
+  );
+  if (measured) {
+    const { original } = first;
+    const bytes = await read(original);
+    qualified.evidence[original] = "0".repeat(64);
+    assert.throws(
+      direct,
+      /Release evidence differs from the original runner report digest/u,
+    );
+    qualified.evidence[original] = digest(bytes);
+    await writeFile(
+      join(directory, original),
+      Buffer.concat([bytes, Buffer.from("\n")]),
+    );
+    assert.throws(direct, /Invalid generated receipt against original/u);
+  }
+}
+
+test("v5 redirected proof and archive admit generated evidence only from the matching original job", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "generated-proof-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [name, options, reason] of [
+    ["measured", {}],
+    ["untimed", { candidateVersion: "5.0.1" }],
+    ["stale", { measurementFault: "different bytes" }, /generated/u],
+    ["missing", { measurementFault: "missing" }, /qualification.json/u],
+    ["attempt", {}, /attempt|acknowledgement/u],
+    [
+      "candidate",
+      {
+        changeCandidate: (report, { reference }) => {
+          if (reference)
+            report.performance.corpora["linked-tree"].policySha256 = "e".repeat(
+              64,
+            );
+          return report;
+        },
+      },
+      /differs from the original CI lane/u,
+    ],
+  ]) {
+    const q = await redirectedCoreQualification(t, 4, {
+      candidateVersion: "5.0.0",
+      ...options,
+    });
+    const target = join(root, name);
+    if (name === "attempt") {
+      const row = [...q.provider.annotations.values()]
+        .flat()
+        .find(
+          (row) =>
+            row.message &&
+            JSON.parse(row.message).role === "performance-" + q.f.matrix.os[0],
+        );
+      row.message = JSON.stringify({ ...JSON.parse(row.message), attempt: 2 });
+    }
+    const result = await reuseRedirectedQualification(q, target);
+    if (reason) {
+      assert.equal(result.reused, "false", name);
+      assert.match(result.reason, reason);
+      await assert.rejects(access(target), { code: "ENOENT" });
+    } else {
+      assert.equal(result.reused, "true", result.reason);
+      assert.equal(result.originalAttempt, 1);
+      await t.test(name + " archive admission", () =>
+        checkArchivedReferenceReports(target),
+      );
+      assert.ok(
+        q.provider.requests.length <=
+          qualificationRequestLimit("reuse", q.dimensions),
+      );
+      for (const os of q.f.matrix.os) {
+        const path = join(
+          target,
+          "qualification-evidence",
+          "performance-" + os,
+          "qualification.json",
+        );
+        if (name === "untimed")
+          await assert.rejects(access(path), { code: "ENOENT" });
+        else {
+          const receipt = q.receipt.lanes.find(
+            ({ lane }) => lane.os === os && lane.node === nodeSupport.reference,
+          );
+          assert.equal(
+            digest(await readFile(path)),
+            receipt.consumer.performance.reportSha256,
+          );
+        }
+      }
+    }
+  }
+});
 
 test("manual reuse opens every predecessor of a 2×4 v4 qualification through a bounded redirected provider", async (t) => {
   const qualification = await redirectedCoreQualification(t, 4);

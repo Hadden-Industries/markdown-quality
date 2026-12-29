@@ -23,13 +23,13 @@ import {
   readRegistryLatest,
   waitForRegistryIntegrity,
 } from "./wait-registry-integrity.js";
+import { runtimeIdentity } from "../src/result-construction.js";
+import { nodeSupport } from "./node-matrix.js";
+import { projectGeneratedCorpusEvidence } from "./generated-corpus-evidence.js";
 import { validateMarkdownStream } from "../src/events.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
 import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
-import {
-  createMeasuredCorpusEvidence,
-  encodeConsumerLayoutReport,
-} from "./ci-consumer.js";
+import { encodeConsumerLayoutReport } from "./ci-consumer.js";
 import {
   installedLayoutContext,
   readInstalledLayoutEvidence,
@@ -39,7 +39,10 @@ import { bindRecipientSbom } from "./distribution-sbom.js";
 import { recipientOrigin } from "./distribution-recipient-origin.js";
 import { reportCiResult } from "./ci-result.js";
 import { repositoryPython, supportsPython } from "./python-target.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  requiresCorpusMeasurements,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
 import {
   assertFirstPartyDependencies,
   verifyWasmAssets,
@@ -63,7 +66,6 @@ const { values, positionals } = parseArgs({
     "recovery-origins-sha256": { type: "string" },
     "retained-only": { type: "boolean", default: false },
     "native-only": { type: "boolean", default: false },
-    "performance-corpora": { type: "string" },
     "performance-output": { type: "string" },
     "corpus-check-only": { type: "boolean", default: false },
     "layout-output": { type: "string" },
@@ -77,16 +79,14 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
 });
 assert.ok(positionals.length <= 1);
-const corpusInput = values["performance-corpora"];
 const corpusOutput = values["performance-output"];
 const corpusCheckOnly = values["corpus-check-only"];
-assert.equal(Boolean(corpusInput), Boolean(corpusOutput));
 assert.ok(
-  !corpusCheckOnly || corpusInput,
-  "Corpus checks need an input and output directory",
+  !corpusCheckOnly || corpusOutput,
+  "Corpus checks need an output directory",
 );
 assert.ok(
-  !corpusInput || values.archives,
+  !corpusOutput || values.archives,
   "Corpus qualification requires frozen transported candidate archives",
 );
 const boundedFile = (path, maximum) => releaseBytes(path, maximum);
@@ -121,6 +121,21 @@ if (coreOnly) {
   );
 }
 const archives = values.archives ? resolve(values.archives) : null;
+const referenceCandidate =
+  firstParty &&
+  Boolean(archives) &&
+  process.versions.node === nodeSupport.reference;
+assert.equal(
+  Boolean(corpusOutput),
+  referenceCandidate,
+  "Only a transported first-party reference candidate requires --performance-output",
+);
+if (referenceCandidate)
+  assert.equal(
+    corpusCheckOnly,
+    !requiresCorpusMeasurements(expected.version),
+    "Incorrect generated workload mode for this release",
+  );
 assert.equal(
   Boolean(values["installed-evidence"]),
   Boolean(values["frozen-consumer"]),
@@ -199,7 +214,9 @@ assert.ok(
 );
 assert.ok(!values["native-only"] || (values.provenance && publicationOrigins));
 assert.ok(!(values["retained-only"] && values["native-only"]));
-assert.ok(!corpusInput || (!values["retained-only"] && !values["native-only"]));
+assert.ok(
+  !corpusOutput || (!values["retained-only"] && !values["native-only"]),
+);
 assert.ok(
   values["recovery-run"] ||
     (!values["recovery-attempt"] && !values["recovery-origins-sha256"]),
@@ -624,7 +641,8 @@ try {
     );
     verifyFiles();
     if (includesCore) checkSmokeDocument();
-    if (includesCore && layout === "root" && corpusInput) {
+    let producerHost;
+    if (includesCore && layout === "root" && corpusOutput) {
       const python = repositoryPython();
       const probe = spawnSync(
         python,
@@ -642,19 +660,19 @@ try {
         supportsPython(actualPython),
         "Corpus Python is outside the approved stable policy",
       );
+      producerHost = { runtime: runtimeIdentity(), python: actualPython };
       const observed = spawnSync(
         python,
         [
           fileURLToPath(new URL("./qualify-performance.py", import.meta.url)),
           "--node",
           process.execPath,
-          "--cli",
-          join(
-            install,
-            "node_modules/@hadden-industries/markdown-quality/src/cli.js",
-          ),
-          "--corpora",
-          resolve(corpusInput),
+          "--package-root",
+          join(install, "node_modules/@hadden-industries/markdown-quality"),
+          "--engine",
+          JSON.stringify(expectedEngine),
+          "--source",
+          JSON.stringify(expected.source),
           "--output",
           resolve(corpusOutput),
           ...(corpusCheckOnly ? ["--correctness-only"] : []),
@@ -666,51 +684,18 @@ try {
         join(resolve(corpusOutput), "qualification.json"),
         64 * 1024 * 1024,
       );
-      let corpusReport;
-      if (corpusCheckOnly) {
-        corpusReport = JSON.parse(reportBytes);
-        assert.equal(corpusReport.mode, "correctness");
-        corpusCorrectness = {
-          schemaVersion: corpusReport.schemaVersion,
-          python: actualPython,
-          corpora: Object.fromEntries(
-            Object.entries(corpusReport.corpora).map(([name, result]) => {
-              assert.equal(result.observations.length, 1);
-              const [observation] = result.observations;
-              assert.equal(observation.timedOut, false);
-              assert.equal(observation.activeDescendants, 0);
-              return [
-                name,
-                {
-                  completeDiagnosticAndSelectedSourceParity:
-                    result.completeDiagnosticAndSelectedSourceParity,
-                  manifestSha256: result.manifest.sha256,
-                  incumbentResultSha256WithoutVersion:
-                    result.incumbentResultSha256WithoutVersion,
-                  ...(Object.hasOwn(
-                    result,
-                    "reviewedDiagnosticAdditionsSha256",
-                  ) && {
-                    reviewedDiagnosticAdditionsSha256:
-                      result.reviewedDiagnosticAdditionsSha256,
-                  }),
-                  resultSha256: observation.resultSha256,
-                },
-              ];
-            }),
-          ),
-        };
-      } else {
-        const subject = {
-          version: expected.version,
-          node: process.version,
-          platform,
-          wasmSha256: expectedEngine?.wasmSha256,
-          engine: expectedEngine,
-        };
-        ({ performance: performanceEvidence, report: corpusReport } =
-          createMeasuredCorpusEvidence(reportBytes, subject, actualPython));
-      }
+      const corpusReport = projectGeneratedCorpusEvidence(reportBytes, {
+        ...producerHost,
+        version: expected.version,
+        node: process.version,
+        platform,
+        mode: corpusCheckOnly ? "correctness" : "measured",
+        engine: expectedEngine,
+        source: expected.source,
+        archiveSha256: expected.archives[0].sha256,
+      });
+      if (corpusCheckOnly) corpusCorrectness = corpusReport;
+      else performanceEvidence = corpusReport;
       for (const [corpus, result] of Object.entries(corpusReport.corpora))
         reportCiResult(
           corpusCheckOnly ? "Corpus correctness" : "Performance qualification",
@@ -718,7 +703,7 @@ try {
             Status: "passed",
             Corpus: corpus,
             Samples: result.observations.length,
-            "Complete parity": result.completeDiagnosticAndSelectedSourceParity,
+            "Complete result verified": result.completeResultVerified,
             ...(!corpusCheckOnly && {
               "Observed maximum (ms)": result.observedP95Ms,
               "Peak process tree (bytes)": result.peakTreeBytes,
@@ -756,6 +741,7 @@ try {
     }
     const layoutRecord = {
       layout,
+      ...producerHost,
       platform,
       installedVersion: expected.version,
       allInstalledFileHashesVerified: true,

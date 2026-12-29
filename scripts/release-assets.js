@@ -387,6 +387,7 @@ export function verifyPromotedCandidateReport(
     "Expected one original CI proof lane for the candidate report",
   );
   verifyCandidateReportAgainstCiLane(report, lanes[0].consumer);
+  return lanes[0].host;
 }
 
 export function releaseNames(qualified) {
@@ -453,6 +454,122 @@ export function verifyProvider(provider, expected) {
     if (expected.workflow === registryWorkflow)
       assertMatrixJobLabel(matches[0]);
   }
+}
+
+/** Check archived report bytes against the already authenticated release and build evidence. */
+export function verifyArchivedConsumerReports(
+  qualified,
+  directory,
+  manifest,
+  buildReceipt,
+) {
+  const coreOnly = releaseContract(qualified.version).kind === "core-only";
+  const latest = isCoreLatest(manifest.version, qualified.channel);
+  const registryReports = latest ? new Map() : undefined;
+  const coreArchive = manifest.archives.find(({ name }) => name === "core");
+  const slots =
+    qualified.schemaVersion === 1
+      ? undefined
+      : releaseReportSlots(qualified.candidate.matrix);
+  let retainedPerformance;
+  for (const [name, expected] of Object.entries(qualified.reports)) {
+    const bytes = regularBytes(join(directory, name));
+    assert.equal(hash(bytes), expected.sha256);
+    const report = JSON.parse(bytes);
+    if (latest && name.startsWith("registry-"))
+      registryReports.set(name, report);
+    if (slots) {
+      const slot = slots.get(name);
+      const { os, node, kind, qualification } = slot;
+      for (const field of ["platform", "node", "qualification"])
+        assert.equal(
+          expected[field],
+          slot[field],
+          `Report descriptor differs from the frozen matrix slot ${name}`,
+        );
+      const promotedCandidate = buildReceipt && kind === "candidate";
+      const host = promotedCandidate
+        ? verifyPromotedCandidateReport(buildReceipt, slot, report)
+        : undefined;
+      if (
+        promotedCandidate &&
+        releaseContract(manifest.version).backend === "first-party"
+      )
+        assert.ok(host, "Missing original candidate host");
+      validateConsumer(report, {
+        host,
+        source: qualified.source,
+        node,
+        os,
+        qualification,
+        policy: qualified.candidate.runtimePolicy,
+        release: consumerReleaseIdentity(
+          manifest,
+          qualified.promotion && name.startsWith("candidate-")
+            ? qualified.promotion.buildManifestSha256
+            : qualified.manifestSha256,
+          { admittedMembership: true },
+        ),
+        requireInstalled:
+          coreOnly &&
+          expected.qualification === "transported candidate archives",
+        readRetainedPerformance: () =>
+          (retainedPerformance ??= retainedArchivePerformance(
+            directory,
+            coreArchive,
+          ).comparison),
+        readMeasuredCorpusEvidence: () => {
+          const original = `performance-${os}-qualification.json`;
+          assert.equal(
+            qualified.evidence?.[original],
+            report.performance.reportSha256,
+            "Release evidence differs from the original runner report digest",
+          );
+          return regularBytes(join(directory, original));
+        },
+        allowsArchivedIncumbent: (reportSha256) =>
+          matchesArchivedCorpusReport(
+            manifest,
+            qualified.manifestSha256,
+            os,
+            reportSha256,
+          ),
+      });
+    }
+    assert.equal(report.passed, true);
+    if (qualified.schemaVersion !== 1)
+      assert.equal(
+        report.manifestSha256,
+        qualified.promotion && name.startsWith("candidate-")
+          ? qualified.promotion.buildManifestSha256
+          : qualified.manifestSha256,
+        "Report does not identify its original archive manifest",
+      );
+    assert.equal(report.version, qualified.version);
+    assert.equal(report.candidate, qualified.source);
+    assert.equal(report.platform, expected.platform);
+    assert.equal(report.qualification, expected.qualification);
+    if (expected.node) assert.equal(report.node, `v${expected.node}`);
+    assert.equal(
+      report.scope,
+      undefined,
+      "Partial qualification is insufficient",
+    );
+    for (const archive of qualified.archives) {
+      const found = report.records.filter((r) => r.package === archive.package);
+      assert.equal(found.length, 1);
+      assert.equal(found[0].sha256, archive.sha256);
+      assert.equal(found[0].integrity, archive.integrity);
+    }
+    if (coreOnly)
+      assert.equal(
+        report.records.filter((record) => Object.hasOwn(record, "package"))
+          .length,
+        1,
+        "Core-only consumer evidence has extra packages",
+      );
+  }
+  return registryReports;
 }
 
 export function verifyPayloads(
@@ -557,103 +674,12 @@ export function verifyPayloads(
     assert.deepEqual(origins.decision, qualified.decision);
     assert.equal(qualified.channel, releaseChannel(origins.decision.channel));
   }
-  const latest = isCoreLatest(manifest.version, qualified.channel);
-  const registryReports = latest ? new Map() : undefined;
-  const coreArchive = manifest.archives.find(({ name }) => name === "core");
-  const slots =
-    qualified.schemaVersion === 1
-      ? undefined
-      : releaseReportSlots(qualified.candidate.matrix);
-  let retainedPerformance;
-  for (const [name, expected] of Object.entries(qualified.reports)) {
-    const bytes = regularBytes(join(directory, name));
-    assert.equal(hash(bytes), expected.sha256);
-    const report = JSON.parse(bytes);
-    if (latest && name.startsWith("registry-"))
-      registryReports.set(name, report);
-    if (slots) {
-      const slot = slots.get(name);
-      const { os, node, kind, qualification } = slot;
-      for (const field of ["platform", "node", "qualification"])
-        assert.equal(
-          expected[field],
-          slot[field],
-          `Report descriptor differs from the frozen matrix slot ${name}`,
-        );
-      if (buildReceipt && kind === "candidate")
-        verifyPromotedCandidateReport(buildReceipt, slot, report);
-      validateConsumer(report, {
-        source: qualified.source,
-        node,
-        os,
-        qualification,
-        policy: qualified.candidate.runtimePolicy,
-        release: consumerReleaseIdentity(
-          manifest,
-          qualified.promotion && name.startsWith("candidate-")
-            ? qualified.promotion.buildManifestSha256
-            : qualified.manifestSha256,
-          { admittedMembership: true },
-        ),
-        requireInstalled:
-          coreOnly &&
-          expected.qualification === "transported candidate archives",
-        readRetainedPerformance: () =>
-          (retainedPerformance ??= retainedArchivePerformance(
-            directory,
-            coreArchive,
-          ).comparison),
-        readMeasuredCorpusEvidence: () => {
-          const original = `performance-${os}-qualification.json`;
-          assert.equal(
-            qualified.evidence?.[original],
-            report.performance.reportSha256,
-            "Release evidence differs from the original runner report digest",
-          );
-          return regularBytes(join(directory, original));
-        },
-        allowsArchivedIncumbent: (reportSha256) =>
-          matchesArchivedCorpusReport(
-            manifest,
-            qualified.manifestSha256,
-            os,
-            reportSha256,
-          ),
-      });
-    }
-    assert.equal(report.passed, true);
-    if (qualified.schemaVersion !== 1)
-      assert.equal(
-        report.manifestSha256,
-        qualified.promotion && name.startsWith("candidate-")
-          ? qualified.promotion.buildManifestSha256
-          : qualified.manifestSha256,
-        "Report does not identify its original archive manifest",
-      );
-    assert.equal(report.version, qualified.version);
-    assert.equal(report.candidate, qualified.source);
-    assert.equal(report.platform, expected.platform);
-    assert.equal(report.qualification, expected.qualification);
-    if (expected.node) assert.equal(report.node, `v${expected.node}`);
-    assert.equal(
-      report.scope,
-      undefined,
-      "Partial qualification is insufficient",
-    );
-    for (const archive of qualified.archives) {
-      const found = report.records.filter((r) => r.package === archive.package);
-      assert.equal(found.length, 1);
-      assert.equal(found[0].sha256, archive.sha256);
-      assert.equal(found[0].integrity, archive.integrity);
-    }
-    if (coreOnly)
-      assert.equal(
-        report.records.filter((record) => Object.hasOwn(record, "package"))
-          .length,
-        1,
-        "Core-only consumer evidence has extra packages",
-      );
-  }
+  const registryReports = verifyArchivedConsumerReports(
+    qualified,
+    directory,
+    manifest,
+    buildReceipt,
+  );
   const candidateProvider = readJson(
     join(directory, "candidate-provider.json"),
   );
@@ -775,7 +801,7 @@ export function verifyPayloads(
           observedAt <= Date.parse(acceptance.acceptedAt),
         "Private stage inspection must precede public registry qualification and acceptance",
       );
-      if (latest)
+      if (registryReports)
         verifyRegistryLatest(
           manifest,
           qualified.originsSha256,

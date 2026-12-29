@@ -6,16 +6,11 @@ on:
         description: Exact reviewed diagnostic commit to observe once
         required: true
         type: string
-      calibrate:
-        description: Compare old and generated workloads without granting qualification
-        type: boolean
-        default: false
 permissions:
   contents: read
   actions: read
 jobs:
   observe:
-    if: ${{ !inputs.calibrate }}
     name: Observe Windows policy reference
     runs-on: windows-2025-vs2026
     timeout-minutes: 120
@@ -121,71 +116,3 @@ jobs:
             "Native phase timings and original-limit crossings are retained in the job log."
             "This diagnostic run supplies no release qualification receipt or publishing authority."
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-  calibrate:
-    name: Compare installed workloads on ${{ matrix.os }} (diagnostic only)
-    if: inputs.calibrate && github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/three-oh-five'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025-vs2026, ubuntu-26.04]
-    env:
-      OBSERVATION_EXPECTED_SHA: ${{ inputs.expected-sha }}
-      CALIBRATION_HOST: ${{ matrix.os }}
-      GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: core.longpaths
-      GIT_CONFIG_VALUE_0: "true"
-    steps:
-      - name: Require the reviewed diagnostic commit before checkout
-        shell: bash
-        run: |
-          [[ "$GITHUB_SHA" == "$OBSERVATION_EXPECTED_SHA" ]] || exit 1
-          echo "CALIBRATION_START=$(date +%s)" >> "$GITHUB_ENV"
-          # Retain a diagnostic binding even if checkout, setup or acquisition fails.
-          root="$RUNNER_TEMP/calibration-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir "$root"
-          printf '{"admission":"not-release-or-pr-qualification","status":"preparing","source":"%s","host":"%s","job":"%s","run":"%s","attempt":"%s"}\n' \
-            "$GITHUB_SHA" "$CALIBRATION_HOST" "$GITHUB_JOB" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$root/binding.json"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-producer
-      - name: Provision floor-compatible consumer npm
-        run: node scripts/qualification-process.js consumer-npm "${{ runner.temp }}/consumer-npm"
-      - name: Authenticate the fixed pre-CLI transports
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/calibrate-workloads.mjs download
-      - name: Acquire full OwlAPI corpus as data
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Hadden-Industries/owlapi
-          ref: 073beefb7805130bc0452472d1a9c801471fbaf1
-          path: performance-corpora/owlapi
-          persist-credentials: false
-      - name: Acquire full WebVOWL corpus as data
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Hadden-Industries/webvowl
-          ref: b0fe00404eedf12a59084871863500869474bd3a
-          path: performance-corpora/webvowl
-          persist-credentials: false
-      - name: Compare both workload pairs on one verified offline installation
-        env:
-          MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
-          CALIBRATION_CHECK_RUN_ID: ${{ job.check_run_id }}
-        run: node scripts/calibrate-workloads.mjs measure
-      - name: Retain diagnostic originals, including incomplete attempts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: calibration-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}/binding.json
-            ${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}/old/*.json
-            ${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}/old/*.txt
-            ${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}/generated/*.json
-            ${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}/generated/*.txt
-          if-no-files-found: error
-          retention-days: 30

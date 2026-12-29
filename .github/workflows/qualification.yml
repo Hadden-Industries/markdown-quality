@@ -167,22 +167,6 @@ jobs:
           PRODUCER_ARTIFACT_ID: ${{ steps.installed.outputs.artifact-id }}
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.installed.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
-      - name: Acquire full OwlAPI corpus as data
-        if: matrix.node == needs.producer.outputs.reference && (needs.producer.outputs.corpus-mode == 'correctness' || needs.producer.outputs.corpus-mode == 'performance')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Hadden-Industries/owlapi
-          ref: 073beefb7805130bc0452472d1a9c801471fbaf1
-          path: performance-corpora/owlapi
-          persist-credentials: false
-      - name: Acquire full WebVOWL corpus as data
-        if: matrix.node == needs.producer.outputs.reference && (needs.producer.outputs.corpus-mode == 'correctness' || needs.producer.outputs.corpus-mode == 'performance')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Hadden-Industries/webvowl
-          ref: b0fe00404eedf12a59084871863500869474bd3a
-          path: performance-corpora/webvowl
-          persist-credentials: false
       - name: Qualify original archives in root and isolated layouts
         env:
           MARKDOWN_QUALITY_CONSUMER_NPM: ${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js
@@ -191,8 +175,8 @@ jobs:
         run: |
           args=(--installed-evidence installed-evidence --frozen-consumer transported-consumer)
           case "$CORPUS_MODE" in
-            correctness) args+=(--performance-corpora performance-corpora --performance-output corpus-correctness-observations --corpus-check-only) ;;
-            performance) args+=(--performance-corpora performance-corpora --performance-output performance-observations) ;;
+            correctness) args+=(--performance-output corpus-correctness-observations --corpus-check-only) ;;
+            performance) args+=(--performance-output performance-observations) ;;
             retained|off) ;;
             *) printf 'Unexpected corpus qualification mode %s\n' "$CORPUS_MODE" >&2; exit 1 ;;
           esac

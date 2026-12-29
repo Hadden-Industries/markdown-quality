@@ -40,10 +40,10 @@ class TextOutputTests(unittest.TestCase):
         spec.loader.exec_module(observer)
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / 'summary'
-            # Empty aggregation isolates this writer; the JS observer test exercises
-            # real nonempty input/process measurements. This does not qualify a fleet.
-            with patch.object(observer, 'CORPORA', {}), contextlib.redirect_stdout(io.StringIO()):
-                observer.qualify('node', str(ROOT / 'src/cli.js'), Path(temporary), output)
+            output.mkdir()
+            with patch.object(sys, 'path', [str(ROOT / 'scripts'), *sys.path]):
+                with observer._generated_attempt(output, {"corpora": {}}):
+                    pass
             data = (output / 'qualification.json').read_bytes()
             self.assert_lf(data)
             self.assertEqual(json.loads(data)['corpora'], {})

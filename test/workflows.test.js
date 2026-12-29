@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, join } from "node:path";
-import { consumer } from "./helpers.js";
-import { observe, readObservations } from "../scripts/calibrate-workloads.mjs";
-import { hash } from "../scripts/release-bytes.js";
-import { defaultReconciliationInventory } from "../src/documents.js";
+import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "yaml";
 import { checkWorkflows } from "../scripts/check-workflows.js";
 import { candidateJobNames } from "../scripts/node-matrix.js";
@@ -22,7 +11,6 @@ import {
   testFiles,
 } from "../scripts/verification-suites.js";
 import { nodeMatrixFixture } from "./node-matrix-fixture.js";
-import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
 const text = (path) =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const workflow = (name) => parse(text(`.github/workflows/${name}.yml`));
@@ -303,7 +291,7 @@ test("one producer owns packing and both ordinary and release qualification use 
   assert.match(consumer.run, /--archives transported-release/u);
   assert.match(
     consumer.run,
-    /correctness\)[^\n]+--performance-corpora performance-corpora[^\n]+--corpus-check-only/u,
+    /correctness\)[^\n]+--performance-output corpus-correctness-observations[^\n]+--corpus-check-only/u,
   );
   assert.match(
     consumer.run,
@@ -350,7 +338,7 @@ test("one producer owns packing and both ordinary and release qualification use 
     );
 });
 
-test("both platform corpus checkouts retain the frozen complete data sources", () => {
+test("both reference platforms qualify generated workloads without external checkout", () => {
   const { producer, qualification } = workflow("qualification").jobs;
   assert.equal(
     producer.outputs["corpus-mode"],
@@ -363,24 +351,10 @@ test("both platform corpus checkouts retain the frozen complete data sources", (
   const steps = qualification.steps;
   const reference = "matrix.node == needs.producer.outputs.reference";
   const whenMeasured = "needs.producer.outputs.corpus-mode == 'performance'";
-  const whenCorrectness = "needs.producer.outputs.corpus-mode == 'correctness'";
-  const corpora = steps.filter((s) =>
-    s.with?.path?.startsWith("performance-corpora/"),
+  assert.doesNotMatch(
+    JSON.stringify(steps),
+    /performance-corpora|owlapi|webvowl/iu,
   );
-  assert.deepEqual(
-    corpora.map((s) => [s.with.repository, s.with.ref]),
-    Object.entries(corpusOracles.corpora).map(([name, { revision }]) => [
-      `Hadden-Industries/${name}`,
-      revision,
-    ]),
-  );
-  for (const s of corpora) {
-    assert.equal(
-      s.if,
-      `${reference} && (${whenCorrectness} || ${whenMeasured})`,
-    );
-    assert.equal(s.with["persist-credentials"], false);
-  }
   assert.equal(
     steps.find(({ id }) => id === "performance-upload").if,
     `always() && ${reference} && ${whenMeasured}`,
@@ -527,221 +501,6 @@ test("the historical Windows WASM verifier retains its bounded children and uplo
       childLimits.reduce((total, seconds) => total + seconds, 0) / 60 >=
       40,
   );
-});
-
-test("temporary workload calibration is opt-in, read-only and retains only observer outputs", () => {
-  const { on, permissions, jobs } = workflow("windows-observation");
-  const inputs = on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(inputs), ["expected-sha", "calibrate"]);
-  assert.equal(inputs["expected-sha"].required, true);
-  assert.equal(inputs.calibrate.type, "boolean");
-  assert.equal(inputs.calibrate.default, false);
-  assert.deepEqual(permissions, { contents: "read", actions: "read" });
-  assert.equal(jobs.observe.if, "${{ !inputs.calibrate }}");
-  const job = jobs.calibrate;
-  assert.equal(
-    job.if,
-    "inputs.calibrate && github.repository == 'Hadden-Industries/markdown-quality' && github.ref == 'refs/heads/three-oh-five'",
-  );
-  assert.equal(job.permissions, undefined);
-  assert.equal(job.environment, undefined);
-  assert.deepEqual(job.strategy, {
-    "fail-fast": false,
-    matrix: { os: [windowsRunner(), "ubuntu-26.04"] },
-  });
-  assert.equal(job["runs-on"], "${{ matrix.os }}");
-  assert.equal(job.env.OBSERVATION_EXPECTED_SHA, "${{ inputs.expected-sha }}");
-  const { qualification } = workflow("qualification").jobs;
-  const [
-    guard,
-    checkout,
-    setup,
-    npm,
-    download,
-    owlapi,
-    webvowl,
-    measure,
-    upload,
-  ] = job.steps;
-  assert.equal(job.steps.length, 9);
-  assert.match(guard.run, /\$GITHUB_SHA" == "\$OBSERVATION_EXPECTED_SHA/u);
-  assert.match(guard.run, /binding\.json/u);
-  assert.deepEqual(checkout, qualification.steps[0]);
-  assert.equal(setup.uses, "./.github/actions/setup-producer");
-  assert.equal(
-    npm.run,
-    qualification.steps.find((s) => s.env?.CONSUMER_NPM).run,
-  );
-  for (const [key, value] of Object.entries(qualification.env))
-    assert.equal(job.env[key], value);
-  assert.deepEqual(
-    [owlapi, webvowl],
-    qualification.steps
-      .filter((s) => s.with?.path?.startsWith("performance-corpora/"))
-      .map((s) => ({ name: s.name, uses: s.uses, with: s.with })),
-  );
-  assert.deepEqual(download.env, { GH_TOKEN: "${{ github.token }}" });
-  assert.equal(download.run, "node scripts/calibrate-workloads.mjs download");
-  assert.equal(
-    JSON.stringify(job).match(/github\.token|secrets\./gu)?.length,
-    1,
-  );
-  assert.equal(measure.run, "node scripts/calibrate-workloads.mjs measure");
-  assert.equal(measure.env.CALIBRATION_CHECK_RUN_ID, "${{ job.check_run_id }}");
-  assert.equal(
-    measure.env.MARKDOWN_QUALITY_CONSUMER_NPM,
-    "${{ runner.temp }}/consumer-npm/node_modules/npm/bin/npm-cli.js",
-  );
-  assert.equal(upload.if, "always()");
-  assert.equal(
-    upload.uses,
-    qualification.steps.find((s) => s.id === "performance-upload").uses,
-  );
-  const root =
-    "${{ runner.temp }}/calibration-${{ github.run_id }}-${{ github.run_attempt }}";
-  assert.deepEqual(upload.with.path.trim().split("\n"), [
-    `${root}/binding.json`,
-    ...["old", "generated"].flatMap((kind) =>
-      ["json", "txt"].map((ext) => `${root}/${kind}/*.${ext}`),
-    ),
-  ]);
-  assert.equal(upload.with["if-no-files-found"], "error");
-});
-
-test("legacy calibration stages under checkout Git and retains only observer files on failure", (t) => {
-  const root = consumer(t);
-  const workspace = consumer(t);
-  mkdirSync(join(workspace, ".git"));
-  let staged;
-  const run = (args) => {
-    const output = args.at(-1);
-    staged = join(output, "owlapi-data");
-    mkdirSync(staged, { recursive: true });
-    writeFileSync(join(staged, "input.json"), "{}");
-    writeFileSync(join(output, "extra.txt"), "unrelated");
-    writeFileSync(join(output, "owlapi-1.stdout.json"), "partial");
-    return {
-      status: 1,
-      stderr: Buffer.from("failed"),
-      stdout: Buffer.alloc(0),
-    };
-  };
-  assert.throws(
-    () => observe("old", root, { installedCore: root }, run, workspace),
-    /observer failed/u,
-  );
-  assert.equal(staged, join(workspace, basename(root), "old", "owlapi-data"));
-  assert.equal(defaultReconciliationInventory(staged), "git");
-  assert.deepEqual(readdirSync(join(root, "old")).sort(), [
-    "owlapi-1.stdout.json",
-    "owner.stderr.txt",
-    "owner.stdout.txt",
-  ]);
-});
-
-test("calibration reopens both phases and rejects missing, exchanged or modified originals", (t) => {
-  const root = consumer(t);
-  const subject = { node: process.version };
-  for (const [kind, names] of Object.entries({
-    old: ["owlapi", "webvowl"],
-    generated: ["large-document", "linked-tree"],
-  })) {
-    const dir = join(root, kind);
-    mkdirSync(dir);
-    const put = (name, data) => writeFileSync(join(dir, name), data);
-    put(
-      "owner.stdout.txt",
-      kind === "old"
-        ? JSON.stringify({
-            passed: true,
-            output: join(process.cwd(), basename(root), kind),
-          })
-        : "",
-    );
-    put("owner.stderr.txt", "");
-    const corpora = {};
-    for (const name of names) {
-      const observations = [];
-      corpora[name] = { observations };
-      for (let i = 1; i <= 6; i++) {
-        const prefix = name + "-" + i + ".";
-        const raw = JSON.stringify({ name });
-        const workers = '{"workers":1}\n';
-        const timing = {
-          elapsedMs: i,
-          peakTreeBytes: 100,
-          activeDescendants: 0,
-          timedOut: false,
-          exitCode: 1,
-          memoryMetric: "fixture",
-          cpuIncludesUnreapedDescendants: process.platform === "win32",
-          userCpuMsIncludingDriver: 1,
-          kernelCpuMsIncludingDriver: 0,
-          ...(process.platform === "win32"
-            ? { processesIncludingDriver: 2 }
-            : { sampledProcessesIncludingDriver: 2, memorySamples: 1 }),
-          resultSha256: hash(raw),
-          stderrSha256: hash(""),
-        };
-        const receipt = {
-          ...timing,
-          workerCount: 1,
-          workerCountSha256: hash(workers),
-        };
-        observations.push(
-          kind === "old"
-            ? receipt
-            : { ...receipt, semanticResultSha256: hash(raw) },
-        );
-        for (const [suffix, data] of Object.entries({
-          "stdout.json": raw,
-          "stderr.txt": "",
-          "process.json": JSON.stringify(timing),
-          "resources.json": JSON.stringify(receipt),
-          "workers.json": workers,
-          "driver.stdout.txt": JSON.stringify(receipt),
-          "driver.stderr.txt": "",
-        }))
-          put(prefix + suffix, data);
-      }
-    }
-    put(
-      "qualification.json",
-      JSON.stringify({ ...subject, platform: process.platform, corpora }),
-    );
-    const read = () => readObservations(kind, root, subject);
-    const original = read();
-    const first = names[0] + "-1.";
-    for (const name of ["qualification.json", first + "driver.stdout.txt"]) {
-      const saved = readFileSync(join(dir, name));
-      put(name, saved.toString() + "\n");
-      assert.throws(() => readObservations(kind, root, subject, original), {
-        message: new RegExp(name, "u"),
-      });
-      put(name, saved);
-    }
-    for (const [name, replacement] of [
-      [first + "stdout.json", null],
-      [first + "stderr.txt", "changed"],
-      [first + "workers.json", "{"],
-      [first + "process.json", "{}"],
-      [first + "resources.json", "{}"],
-      [
-        first + "driver.stdout.txt",
-        readFileSync(join(dir, names[0] + "-2.driver.stdout.txt")),
-      ],
-      [first + "driver.stderr.txt", "changed"],
-      ["qualification.json", "{}"],
-    ]) {
-      const path = join(dir, name);
-      const saved = readFileSync(path);
-      if (replacement === null) rmSync(path);
-      else put(name, replacement);
-      assert.throws(read, undefined, name);
-      put(name, saved);
-    }
-    assert.deepEqual(read(), original);
-  }
 });
 
 test("manual diagnostics and fixture qualification cannot masquerade as full CI", () => {

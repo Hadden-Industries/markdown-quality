@@ -23,6 +23,7 @@ import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import {
   releaseContract,
   requiresReleasePerformance,
+  requiresCorpusMeasurements,
 } from "./release-coordinates.js";
 import { retainedArchivePerformance } from "./performance-reuse.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -345,6 +346,7 @@ async function verifyOriginalTransports(
   run,
   read,
   acknowledged,
+  { release, lockSha256, retainedPerformance },
 ) {
   const match = async (job, role, transport) => {
     const execution = executions.find((value) => value.job.name === job);
@@ -378,24 +380,74 @@ async function verifyOriginalTransports(
       `installed-${os}-${node}`,
       record.installedTransport,
     );
-    await readEvidenceBytes({
-      id: artifact.id,
-      expectedArtifact: artifact,
+    const origin = {
       read,
       runId: run.id,
       repositoryId: run.repository.id,
       headRepositoryId: run.head_repository.id,
       headSha: run.head_sha,
+    };
+    await readEvidenceBytes({
+      ...origin,
+      id: artifact.id,
+      expectedArtifact: artifact,
+    });
+    // The full measurement stays in the original job's ZIP, outside the compact proof.
+    let bytes;
+    if (
+      releaseContract(release.version).backend === "first-party" &&
+      node === nodeSupport.reference &&
+      (requiresCorpusMeasurements(release.version) ||
+        record.consumer.performance !== undefined)
+    ) {
+      const execution = executions.find(
+        (item) => item.job.name === laneProducer(record.lane),
+      );
+      assert.equal(
+        execution.runAttempt,
+        record.runAttempt,
+        "Performance upload belongs to another lane attempt",
+      );
+      const role = "performance-" + os;
+      const upload = await acknowledged({
+        execution,
+        role,
+        name: role,
+        workflow: qualificationWorkflow,
+      });
+      const directory = mkdtempSync(
+        join(realpathSync(tmpdir()), "markdown-quality-ci-measurements-"),
+      );
+      try {
+        await downloadEvidence({
+          ...origin,
+          id: upload.id,
+          expectedArtifact: upload,
+          destination: directory,
+        });
+        bytes = releaseBytes(
+          join(directory, "qualification.json"),
+          64 * 1024 * 1024,
+        );
+      } finally {
+        if (realpathSync(directory) === directory)
+          rmSync(directory, { recursive: true, force: true });
+      }
+    }
+    validateConsumer(record.consumer, {
+      source: record.snapshot.commit,
+      ...record.lane,
+      release,
+      lockSha256,
+      requireInstalled: true,
+      host: record.host,
+      readMeasuredCorpusEvidence: bytes ? () => bytes : undefined,
+      readRetainedPerformance: () => retainedPerformance,
     });
   }
 }
 
-function lanes(
-  records,
-  ctx,
-  matrix,
-  { release, lockSha256, retainedPerformance },
-) {
+function lanes(records, ctx, matrix, { release, lockSha256 }) {
   assert.equal(
     records.length,
     matrixLanes(matrix).length,
@@ -423,14 +475,15 @@ function lanes(
     assert.equal(record.host.npm, nodeSupport.consumerNpm);
     assertHostedPlatform(record.host, lane.os);
     assert.match(record.consumer.archiveSha256, /^[a-f0-9]{64}$/u);
-    validateConsumer(record.consumer, {
-      source: ctx.sha,
-      ...lane,
-      release,
-      lockSha256,
-      requireInstalled: true,
-      readRetainedPerformance: () => retainedPerformance,
-    });
+    assert.equal(
+      record.consumer.archiveSha256,
+      release.manifestSha256,
+      "CI archive alias differs from the original manifest",
+    );
+    if (releaseContract(release.version).backend === "first-party") {
+      assert.equal(release.buildSource.tree, ctx.snapshot.tree);
+      assert.equal(release.buildSource.head, ctx.sha);
+    }
     if (lane.node === nodeSupport.reference)
       for (const evidence of [
         record.consumer.performance,
@@ -608,6 +661,7 @@ export async function createReceipt({
     run,
     provider,
     acknowledged,
+    original,
   );
   return {
     schemaVersion: 2,
@@ -799,6 +853,7 @@ export async function verifyProof({
     run,
     readAttempt,
     acknowledgedArtifactReader(readAttempt, run, { now: () => now }),
+    original,
   );
   assert.equal(hosts.length, matrix.os.length);
   for (const lane of matrix.os) {

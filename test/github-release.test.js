@@ -239,6 +239,10 @@ test(
       "assets/node-support.json",
       "assets/tool-manifest.json",
       "test/fixtures/performance-oracles.json",
+      "test/fixtures/performance-workloads.json",
+      "schemas/execution.schema.json",
+      "schemas/configuration.schema.json",
+      "schemas/effective-configuration.schema.json",
     ])
       cpSync(join(cwd, name), join(reader, name), { recursive: true });
     const scripts = join(reader, "scripts");
