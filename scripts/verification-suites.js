@@ -19,6 +19,7 @@ const producerOnly = new Set([
   "first-party-release",
   "formatter-oracle-qualification",
   "generated-contracts",
+  "generated-corpus-evidence",
   "generated-windows-job",
   "github-release",
   "node-projections",
