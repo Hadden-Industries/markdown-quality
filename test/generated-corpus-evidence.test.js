@@ -105,6 +105,10 @@ for (const mode of ["measured", "correctness"]) {
     "generated " + mode + " compact evidence is independently checked",
     () => {
       const { subject, bytes, expected } = example(mode);
+      const read = mode === "measured" ? sampleReader(bytes) : undefined;
+      const check = (receipt) =>
+        verify(receipt, subject, mode === "measured" ? bytes : undefined, read);
+      check(expected);
       for (const change of [
         (r) => (r.archiveSha256 = "a".repeat(64)),
         (r) =>
@@ -120,11 +124,7 @@ for (const mode of ["measured", "correctness"]) {
       ]) {
         const changed = structuredClone(expected);
         change(changed, changed.corpora["large-document"]);
-        assert.throws(
-          () =>
-            verify(changed, subject, mode === "measured" ? bytes : undefined),
-          String(change),
-        );
+        assert.throws(() => check(changed), String(change));
       }
     },
   );
@@ -150,6 +150,9 @@ for (const runtime of [
 test("require independent producer runtime for original and compact evidence", () => {
   for (const mode of ["correctness", "measured"]) {
     const { bytes, subject, expected } = example(mode);
+    const original = mode === "measured" ? bytes : undefined;
+    const read = mode === "measured" ? sampleReader(bytes) : undefined;
+    verify(expected, subject, original, read);
     for (const runtime of [
       undefined,
       null,
@@ -165,9 +168,7 @@ test("require independent producer runtime for original and compact evidence", (
     ]) {
       const changed = { ...subject, runtime };
       assert.throws(() => project(bytes, changed));
-      assert.throws(() =>
-        verify(expected, changed, mode === "measured" ? bytes : undefined),
-      );
+      assert.throws(() => verify(expected, changed, original, read));
     }
     for (const change of [
       (record) => delete record.runtime,
@@ -187,11 +188,14 @@ test("require independent producer runtime for original and compact evidence", (
       const renewed = encode(report);
       assert.throws(() => project(renewed, subject), String(change));
       assert.throws(
-        () => verify(receipt, subject, mode === "measured" ? bytes : undefined),
+        () => verify(receipt, subject, original, read),
         String(change),
       );
       if (mode === "measured") receipt.reportSha256 = digest(renewed);
-      assert.throws(() => verify(receipt, subject, renewed), String(change));
+      assert.throws(
+        () => verify(receipt, subject, renewed, read),
+        String(change),
+      );
     }
 
     const nullable = example(mode, subject.version, {
@@ -233,6 +237,8 @@ function rejectImpossibleResults(label, change, runtime) {
   test("reject impossible raw results with " + label, () => {
     for (const mode of ["correctness", "measured"]) {
       const { bytes, subject, expected } = example(mode, "5.10.11", runtime);
+      const read = mode === "measured" ? sampleReader(bytes) : undefined;
+      verify(expected, subject, mode === "measured" ? bytes : undefined, read);
       const report = JSON.parse(bytes);
       for (const record of [report, expected])
         for (const name of names)
@@ -242,7 +248,12 @@ function rejectImpossibleResults(label, change, runtime) {
       assert.throws(() => project(changed, subject));
       if (mode === "measured") expected.reportSha256 = digest(changed);
       assert.throws(() =>
-        verify(expected, subject, mode === "measured" ? changed : undefined),
+        verify(
+          expected,
+          subject,
+          mode === "measured" ? changed : undefined,
+          read,
+        ),
       );
     }
   });
@@ -450,12 +461,17 @@ test("only measured originals satisfy the initial major gate", () => {
   assert.deepEqual(project(bytes, subject), expected);
   assert.throws(() => verify(expected, subject, bytes));
   const measured = example("measured");
-  assert.throws(() => verify(measured.expected, measured.subject));
+  const read = sampleReader(measured.bytes);
+  verify(measured.expected, measured.subject, measured.bytes, read);
+  assert.throws(() =>
+    verify(measured.expected, measured.subject, undefined, read),
+  );
   assert.throws(() =>
     verify(
       measured.expected,
       measured.subject,
       Buffer.concat([measured.bytes, Buffer.from("\n")]),
+      read,
     ),
   );
 });
@@ -499,16 +515,18 @@ test("fresh generated evidence enforces the current reference, interpreter and r
     undefined,
     { resolver: "e".repeat(64) },
   );
+  const read = sampleReader(bytes);
   assert.throws(
-    () => verify(expected, subject, bytes, sampleReader(bytes)),
+    () => verify(expected, subject, bytes, read),
     /policyResolverInputsSha256/u,
   );
 });
 
 test("archived generated measurements require each original resolver input", () => {
   const { bytes, subject, expected } = example("measured");
+  const read = sampleReader(bytes);
   const check = (files) =>
-    verify(expected, subject, bytes, sampleReader(bytes), {
+    verify(expected, subject, bytes, read, {
       reference: nodeSupport.reference,
       files,
     });
