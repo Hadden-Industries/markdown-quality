@@ -19,9 +19,8 @@ const definitionHashes = [
   "afa30b61c5ae3bdac4b1309c6d1c77e3c8e1a1c3049f114a322b08cb7cc78ddf",
 ];
 
-// Materialize only the recipe's file records. The reviewed fixture owns the
-// expected digests independently of the observer and the reader.
-const inventories = JSON.parse(
+// Expand the authored recipe without running a candidate or reading its output.
+const recipes = JSON.parse(
   execFileSync(
     repositoryPython(),
     [
@@ -29,16 +28,20 @@ const inventories = JSON.parse(
       "-c",
       `
 import json
-from performance_workloads import DEFINITIONS, _inputs, sha256
-def inventory(definition):
-    return [dict(path=p, bytes=len(t.encode()), sha256=sha256(t.encode()))
-            for p,t in sorted(_inputs(definition["construction"]))]
-print(json.dumps({n:inventory(d) for n,d in json.loads(DEFINITIONS.read_bytes()).items()}))
+from performance_workloads import DEFINITIONS, _expected, _inputs, canonical, sha256
+def recipe(definition):
+    params = definition["construction"]
+    files = [dict(path=p, bytes=len(t.encode()), sha256=sha256(t.encode()))
+             for p,t in sorted(_inputs(params))]
+    answer = canonical(_expected(params))
+    return dict(files=files, digest=sha256(answer), answer=json.loads(answer))
+print(json.dumps({n:recipe(d) for n,d in json.loads(DEFINITIONS.read_bytes()).items()}))
 `,
     ],
     {
       cwd: new URL("../scripts/", import.meta.url),
       windowsHide: true,
+      maxBuffer: 4 * 1024 * 1024,
       timeout: 30000,
     },
   ),
@@ -103,7 +106,7 @@ function example(mode, version = mode === "measured" ? "5.0.0" : "5.0.1") {
         version,
         resultSchemaVersion: 7,
         resultSha256: (index ? "b" : "c").repeat(64),
-        resultBytes: 1000000,
+        resultBytes: index ? 1100000 : 1300000,
         stderrSha256: digest(""),
         activeDescendants: 0,
         timedOut: false,
@@ -144,7 +147,7 @@ function example(mode, version = mode === "measured" ? "5.0.0" : "5.0.1") {
         definitionVersion: revision,
         definitionSha256,
         sha256: manifestSha256,
-        files: inventories[name],
+        files: recipes[name].files,
       },
       constructionMs: 100,
       verificationMs: Array(measured ? 7 : 2).fill(10),
@@ -271,7 +274,106 @@ for (const mode of ["measured", "correctness"]) {
   );
 }
 
-test("Linux uses sampled RSS and its own process counts", () => {
+test("workloads cannot share raw output even when the sizes agree", () => {
+  for (const mode of ["correctness", "measured"]) {
+    const { bytes, subject, expected } = example(mode);
+    const report = JSON.parse(bytes);
+    for (const record of [report, expected]) {
+      const { resultSha256, resultBytes } =
+        record.corpora["large-document"].observations[0];
+      for (const sample of record.corpora["linked-tree"].observations)
+        Object.assign(sample, { resultSha256, resultBytes });
+    }
+    assert.throws(() => project(encode(report), subject));
+    if (mode === "correctness") assert.throws(() => verify(expected, subject));
+  }
+});
+
+for (const name of names) {
+  test(
+    name + " result must fit the authored answer and known SDK fields",
+    () => {
+      const { bytes, subject, expected } = example("correctness", "5.10.11");
+      const report = JSON.parse(bytes);
+      const { definition } = report.corpora[name];
+      assert.equal(recipes[name].digest, definition.expectedResultSha256);
+      const minimum = encode({
+        ...recipes[name].answer,
+        package: report.package,
+        engine: report.engine,
+        runtime: { node: report.node.slice(1) },
+        preset: definition.policy.preset,
+        configurationOrigin: {
+          kind: "file",
+          path: definition.invocation.config,
+          source: null,
+        },
+        configurationBytesSha256: definition.policySha256,
+        effectiveConfigurationSha256: definition.effectiveConfigurationSha256,
+      }).length;
+      for (const size of [
+        minimum,
+        8 * 1024 * 1024,
+        minimum - 1,
+        1,
+        8 * 1024 * 1024 + 1,
+      ]) {
+        for (const record of [report, expected])
+          record.corpora[name].observations[0].resultBytes = size;
+        if (size === minimum || size === 8 * 1024 * 1024) {
+          assert.deepEqual(project(encode(report), subject), expected);
+          verify(expected, subject);
+        } else {
+          assert.throws(() => project(encode(report), subject));
+          assert.throws(() => verify(expected, subject));
+        }
+      }
+    },
+  );
+}
+
+for (const token of [
+  '"bytes":13',
+  '"pages":60',
+  '"tabWidth":2',
+  '"workerCount":1',
+  '"activeDescendants":0',
+  '"layout":29',
+  '"processesIncludingDriver":2',
+]) {
+  test("preserve original integer token " + token, () => {
+    const { bytes, subject } = example("measured");
+    for (const suffix of [".0", "e0"]) {
+      const changed = Buffer.from(
+        bytes.toString().replace(token, token + suffix),
+      );
+      assert.notDeepEqual(changed, bytes);
+      assert.deepEqual(JSON.parse(changed), JSON.parse(bytes));
+      assert.throws(() => project(changed, subject));
+    }
+  });
+}
+
+test("Python durations may use floating-point tokens", () => {
+  const { bytes, subject } = example("measured");
+  const text = bytes
+    .toString()
+    .replace('"constructionMs":100', '"constructionMs":100.0')
+    .replace('"verificationMs":[10', '"verificationMs":[1e-5')
+    .replace('"elapsedMs":50', '"elapsedMs":50.0')
+    .replace('"observedP95Ms":30000', '"observedP95Ms":30000.0')
+    .replace(
+      '"kernelCpuMsIncludingDriver":0',
+      '"kernelCpuMsIncludingDriver":0.0',
+    )
+    .replace(
+      '"userCpuMsIncludingDriver":10',
+      '"userCpuMsIncludingDriver":10.0',
+    );
+  project(Buffer.from(text), subject);
+});
+
+function linuxExample() {
   const { bytes, subject } = example("measured", "5.0.1");
   const report = JSON.parse(bytes);
   report.platform = "linux";
@@ -281,16 +383,34 @@ test("Linux uses sampled RSS and its own process counts", () => {
     for (const sample of corpus.observations) {
       delete sample.processesIncludingDriver;
       sample.sampledProcessesIncludingDriver = 2;
-      sample.memorySamples = 100;
+      // Allow time for process enumeration as well as each 10 ms sleep.
+      sample.memorySamples = 1 + Math.floor(sample.elapsedMs / 11);
+      sample.peakTreeBytes = Math.floor(sample.peakTreeBytes / 4096) * 4096;
       sample.cpuIncludesUnreapedDescendants = false;
       sample.memoryMetric =
         "Sum of Linux process-group and owned descendant VmRSS, including fresh Python driver, sampled every 10 ms; brief peaks/children may be missed; shared pages may be counted more than once";
     }
-  const original = encode(report);
+  return { original: encode(report), subject };
+}
+
+test("Linux uses sampled RSS and its own process counts", () => {
+  const { original, subject } = linuxExample();
   verify(project(original, subject), subject, original);
-  report.corpora["linked-tree"].observations[2].memorySamples = 0;
-  assert.throws(() => project(encode(report), subject));
 });
+
+for (const change of [
+  (samples) => (samples[1].memorySamples = 3002),
+  (samples) => (samples[3].memorySamples = 100),
+  (samples) => (samples[2].memorySamples = 0),
+  (samples) => samples[0].peakTreeBytes++,
+]) {
+  test("Linux rejects " + change, () => {
+    const { original, subject } = linuxExample();
+    const changed = JSON.parse(original);
+    change(changed.corpora["linked-tree"].observations);
+    assert.throws(() => project(encode(changed), subject), String(change));
+  });
+}
 
 test("only measured originals satisfy the initial major gate", () => {
   const { bytes, subject, expected } = example("correctness", "5.0.0");
