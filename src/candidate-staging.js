@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import {
-  readdirSync,
   lstatSync,
   realpathSync,
   existsSync,
@@ -14,6 +13,7 @@ import {
 } from "node:fs";
 import { resolve, dirname, join, relative, sep } from "node:path";
 import { isCanonicalRelativePath } from "./canonical-path.js";
+import { visitDirectoryEntries } from "./directory-entries.js";
 import { safePath } from "./consumer-root.js";
 import { loadConfiguration } from "./configuration.js";
 import { reportedResourcePolicy } from "./resource-controls.js";
@@ -45,11 +45,14 @@ function tree(root, profile, strip = false, checkpoint) {
   let bytes = 0,
     entries = 0;
   function visit(directory) {
-    checkpoint?.();
-    for (const name of readdirSync(directory).sort()) {
-      checkpoint?.();
+    const names = [];
+    visitDirectoryEntries(directory, checkpoint, ({ name }) => {
       if (exceeds(++entries, profile.maxStagedEntries))
         fail("STAGING_LIMIT", "Candidate exceeds the staged entry bound.");
+      names.push(name);
+    });
+    for (const name of names.sort()) {
+      checkpoint?.();
       // Check physical components before converting native separators. A
       // literal backslash on POSIX must never alias a nested directory.
       if (!isCanonicalRelativePath(name) || !name.isWellFormed())

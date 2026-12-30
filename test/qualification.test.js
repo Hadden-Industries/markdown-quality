@@ -338,16 +338,19 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
         await t.test(
           "a duplicate directory cannot stand in for a missing file",
           () => {
-            const original = fs.readdirSync;
+            const original = fs.opendirSync;
             const roots = new Set();
             try {
-              fs.readdirSync = (root, ...args) => {
-                const names = original(root, ...args);
-                return roots.has(root)
-                  ? names.map((name) =>
-                      name === "candidate.mjs" ? "empty" : name,
-                    )
-                  : names;
+              fs.opendirSync = (root, ...args) => {
+                const directory = original(root, ...args);
+                if (!roots.has(root)) return directory;
+                const read = directory.readSync.bind(directory);
+                directory.readSync = () => {
+                  const entry = read();
+                  if (entry?.name === "candidate.mjs") entry.name = "empty";
+                  return entry;
+                };
+                return directory;
               };
               syncBuiltinESMExports();
               rejectReceipts(({ staging }, data) => {
@@ -355,7 +358,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
                 staging.stagedDataSha256 = stagedDataDigest(data, profile);
               }, "STAGED_DATA_CHANGED");
             } finally {
-              fs.readdirSync = original;
+              fs.opendirSync = original;
               syncBuiltinESMExports();
             }
           },
