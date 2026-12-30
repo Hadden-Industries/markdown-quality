@@ -12,6 +12,7 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  realpathSync,
   unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -143,7 +144,8 @@ function receive(root, args, expected, input) {
   });
 }
 test("a write commits ordered originals, candidates, and only confirmed effects", (t) => {
-  const paths = ["docs/guide.md", "docs2.md", "\ue000.md", "\u{10000}.md"];
+  // U+1F642 reverses UTF-16 order against U+E000 without the Windows Node 22.13 U+10000 abort.
+  const paths = ["docs/guide.md", "docs2.md", "\ue000.md", "\u{1f642}.md"];
   const root = consumer(
     t,
     Object.fromEntries(paths.map((path) => [path, "_test_\n"])),
@@ -1661,7 +1663,8 @@ function virtualFixture(open, path, root = "/", profile = {}) {
       full: false,
       repair: false,
       marker: null,
-      actual: root,
+      // Only the CLI scope expands a short Windows temp path in the request.
+      actual: measured ? realpathSync.native(root) : root,
       identity,
     },
     policyObservations: [

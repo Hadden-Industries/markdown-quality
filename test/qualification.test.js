@@ -126,7 +126,8 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
     "second.md": "Alpha.\n",
     ".markdown-quality.json": "Candidate policy is data.\n",
     ".hi/omitted.md": "Skipped.\n",
-    ".hi/\u{10000}.md": "Skipped.\n",
+    // Keep the UTF-16 ordering contrast without the Windows Node 22.13 U+10000 abort.
+    ".hi/\u{1f642}.md": "Skipped.\n",
     ".hi/\ue000.md": "Skipped.\n",
     "candidate.mjs": "throw new Error('Never execute this');",
     "nested/.hi/stripped.bin": "Excluded.\n",
@@ -716,7 +717,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           assert.deepEqual(paths.slice(0, 3), [
             ".hi/omitted.md",
             ".hi/\ue000.md",
-            ".hi/\u{10000}.md",
+            ".hi/\u{1f642}.md",
           ]);
           rejectEvidence(events, expectedStatus, (stream) => {
             const index = stream.findIndex((event) => event.type === type);
@@ -879,7 +880,7 @@ test("bundled Windows/Linux observer runs real full trusted staging and detects 
           ),
           [
             ".hi/omitted.md",
-            ".hi/\u{10000}.md",
+            ".hi/\u{1f642}.md",
             ".hi/\ue000.md",
             "README.md",
             "guide.markdown",
