@@ -338,6 +338,29 @@ test("one producer owns packing and both ordinary and release qualification use 
     );
 });
 
+test("qualification commands inherit no indexed Git configuration overrides", () => {
+  const q = workflow("qualification");
+  const job = q.jobs.qualification;
+  for (const command of [
+    "node scripts/verify.js --runtime",
+    "node scripts/verify.js --ci-installed-qualification",
+    "node scripts/qualify-public-registry.mjs",
+  ]) {
+    const steps = job.steps.filter((step) => step.run?.includes(command));
+    assert.ok(steps.length, command);
+    for (const step of steps) {
+      const env = { ...q.env, ...job.env, ...step.env };
+      assert.deepEqual(
+        Object.keys(env).filter((key) =>
+          /^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)$/iu.test(key),
+        ),
+        [],
+        command,
+      );
+    }
+  }
+});
+
 test("both reference platforms qualify generated workloads without external checkout", () => {
   const { producer, qualification } = workflow("qualification").jobs;
   assert.equal(
