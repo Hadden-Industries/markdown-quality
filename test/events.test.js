@@ -386,6 +386,25 @@ test("operational paths remain valid raw identities and tracked omissions", (t) 
     records.find((e) => e.type === "omission" && e.path === path).reason,
     "operational-boundary",
   );
+  const windows = validateMarkdownStream(
+    renewedEvidence(records, (stream) => {
+      for (const event of stream) {
+        if (event.path !== path) continue;
+        event.path = "docs/venv./b.md";
+        event.matchedPath = "docs/venv./";
+      }
+    }),
+    { status: 0, complete: true },
+  );
+  for (const patch of [
+    { matchedPath: "docs/" },
+    { matchedPath: null },
+    { pattern: "docs/**" },
+  ])
+    rejectEvidence(windows, 0, (stream) => {
+      for (const event of stream)
+        if (event.path === "docs/venv./b.md") Object.assign(event, patch);
+    });
 });
 test("ordinary source events preserve the admitted document dialect", (t) => {
   const input = "Plain.\n";
@@ -1020,6 +1039,58 @@ test("ordinary exclusions permit dependency reads but operational omissions forb
     }
   });
 });
+
+for (const role of ["source", "dependency"])
+  test(`operational omissions must agree with sibling ${role} paths`, (t) => {
+    const target = "docs/venvx/b.md",
+      sibling = "docs/venvx/c.md";
+    const root = consumer(
+      t,
+      {
+        "a.md": `# A\n\n[B](${target}#b)\n`,
+        [target]: "# B\n",
+        [sibling]: "# C\n",
+      },
+      { exclude: [role === "dependency" ? "docs/**" : "docs/**/c.md"] },
+    );
+    fixtureGit(root, "init", "-q");
+    fixtureGit(root, "add", "--", "a.md", sibling);
+    for (const alias of ["venv ", "venv."]) {
+      if (alias === "venv.") fixtureGit(root, "add", "--", target);
+      const records = receive(root, ["check", "--all"], 0);
+      assert.ok(records.some((e) => e.type === role && e.path === target));
+      // Exercise literal Git spellings without creating Win32 aliases on disk.
+      const control = validateMarkdownStream(
+        renewedEvidence(records, (stream) => {
+          const digest = createHash("sha256");
+          for (const event of stream) {
+            for (const field of ["path", "matchedPath"])
+              if (event[field]?.startsWith("docs/venvx/"))
+                event[field] = event[field].replace("venvx", alias);
+            if (event.type === "source")
+              digest.update(
+                [event.path, event.sha256, event.byteLength, ""].join("\0"),
+              );
+          }
+          stream.at(-1).checkedPhysicalSha256 = digest.digest("hex");
+        }),
+        { status: 0, complete: true },
+      );
+      assert.equal(control.at(-1).completeRepositoryCheck, true);
+      rejectEvidence(control, 0, (stream) => {
+        const pair = stream.filter((e) => e.path === `docs/${alias}/c.md`);
+        assert.deepEqual(
+          pair.map((e) => e.type),
+          ["omission", "reconciliation"],
+        );
+        pair[0].reason = pair[1].decision = "operational-boundary";
+        for (const event of pair) {
+          event.pattern = null;
+          event.matchedPath = `docs/${alias}/`;
+        }
+      });
+    }
+  });
 
 for (const status of [0, 2])
   test(

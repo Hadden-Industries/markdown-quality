@@ -199,27 +199,34 @@ function requireExclusionOrder(winners) {
   }
 }
 
+// The recipient may run on another OS. Keep only interpretations consistent
+// with every boundary and ordinary path observed in this command.
+function boundaryObserver() {
+  let git = true,
+    windows = true;
+  return (path, reason, pattern, matchedPath) => {
+    const boundary = reason === "operational-boundary";
+    if (boundary) requireEvent(pattern === null && matchedPath !== null);
+    const subject = boundary ? matchedPath : undefined;
+    git &&= operationalBoundary(path, "git") === subject;
+    windows &&= operationalBoundary(path, "win32") === subject;
+    requireEvent(git || windows);
+  };
+}
+
 /** Qualification filters by Markdown membership before applying one ordered
  * policy to the whole Git census. A sparse trusted file can replace either
  * list independently. Only the winning exclusions are public. */
 function requireQualificationCensus(decisions, absent, within) {
   const defaults = createPathDecision(packageConfigurationDefaults, "git");
-  let inherited = true,
-    git = true,
-    windows = true;
+  let inherited = true;
+  const observeBoundary = boundaryObserver();
   const winners = new Map();
   for (const { path, decision, pattern, matchedPath } of decisions.values()) {
     if (absent) requireEvent(defaults.markdownPath(path));
     const expected = defaults(path);
-    const boundary = decision === "operational-boundary";
-    const subject = boundary ? matchedPath : undefined;
-    git &&= operationalBoundary(path, "git") === subject;
-    windows &&= operationalBoundary(path, "win32") === subject;
-    requireEvent(git || windows);
-    if (boundary) {
-      requireEvent(pattern === null && matchedPath !== null);
-      continue;
-    }
+    observeBoundary(path, decision, pattern, matchedPath);
+    if (decision === "operational-boundary") continue;
     if (decision === "excluded") {
       requireEvent(pattern !== null && matchedPath !== null);
       if (!winners.has(pattern)) winners.set(pattern, { paths: [] });
@@ -492,6 +499,7 @@ export function eventState(open) {
     within("maxSourceBytes", bytes);
     return BigInt(bytes);
   }
+  const observeBoundary = boundaryObserver();
   const sources = new Map(),
     omitted = new Map(),
     decisions = new Map(),
@@ -675,6 +683,8 @@ export function eventState(open) {
     switch (type) {
       case "omission":
         requireEvent(!stdin && !profile && !omitted.has(path));
+        if (!open.qualification)
+          observeBoundary(path, event.reason, event.pattern, event.matchedPath);
         omitted.set(path, event);
         break;
       case "reconciliation": {
@@ -696,7 +706,6 @@ export function eventState(open) {
             !source &&
             !omitted.has(path) &&
             (path === null ? raw : !hasUnsupportedDialect(path)) &&
-            (raw || open.qualification || !operationalBoundary(path, "git")) &&
             (event.sha256 === null) === (event.byteLength === null) &&
             (event.analysisStatus !== "completed" || event.sha256 !== null) &&
             (!inspect ||
@@ -707,6 +716,7 @@ export function eventState(open) {
             (event.peerReason !== "preflight" || namedPreflight) &&
             (!event.outsideDiscovery || (namedPreflight && !event.peerReason)),
         );
+        if (!raw && !open.qualification) observeBoundary(path);
         // Physical sources are read in the emitted UTF-8 order. Only
         // the last observed incomplete one could have failed admission.
         // Stdin already passed both byte checks before analysis.
@@ -749,12 +759,13 @@ export function eventState(open) {
               decisions.get(path)?.decision,
             ),
           );
-        else
-          requireEvent(
-            !hasUnsupportedDialect(path) &&
-              !operationalBoundary(path, "git") &&
-              omitted.get(path)?.reason !== "operational-boundary",
-          );
+        else {
+          requireEvent(!hasUnsupportedDialect(path));
+          const omission = omitted.get(path);
+          if (omission)
+            requireEvent(omission.reason !== "operational-boundary");
+          else observeBoundary(path);
+        }
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),
         );
