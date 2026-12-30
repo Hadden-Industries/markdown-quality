@@ -751,7 +751,9 @@ export function eventState(open) {
           );
         else
           requireEvent(
-            !hasUnsupportedDialect(path) && !operationalBoundary(path, "git"),
+            !hasUnsupportedDialect(path) &&
+              !operationalBoundary(path, "git") &&
+              omitted.get(path)?.reason !== "operational-boundary",
           );
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),

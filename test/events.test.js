@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { fixtureGit } from "./fixture-git.js";
 import { eventState } from "../src/event-state.js";
 import { executionFrame } from "../src/execution-frame.js";
-import { rejectEvidence } from "./event-evidence.js";
+import { rejectEvidence, renewedEvidence } from "./event-evidence.js";
 import {
   validateMarkdownEvent,
   validateMarkdownStream,
@@ -979,6 +979,45 @@ test("fragment identities match raw and encoded spellings of a changed anchor", 
     stream[0].limits.find(
       (item) => item.name === "maximumNormalizationChanges",
     ).value = "2";
+  });
+});
+
+test("ordinary exclusions permit dependency reads but operational omissions forbid them", (t) => {
+  const portable = "docs/venv./b.md";
+  // Windows cannot create the literal trailing-dot directory used on Linux.
+  const path = process.platform === "win32" ? "docs/venvx/b.md" : portable;
+  const root = consumer(
+    t,
+    { "a.md": `# A\n\n[B](${path}#b)\n`, [path]: "# B\n" },
+    { exclude: ["docs/**"] },
+  );
+  fixtureGit(root, "init", "-q");
+  fixtureGit(root, "add", "--", "a.md", path);
+  const records = receive(root, ["check", "--all"], 0);
+  const omission = records.findIndex((e) => e.type === "omission");
+  const decision = records.findIndex(
+    (e) => e.type === "reconciliation" && e.path === path,
+  );
+  assert.equal(records[omission].path, path);
+  assert.equal(records[omission].reason, "excluded");
+  assert.equal(records[decision].decision, "excluded");
+  assert.equal(records.find((e) => e.type === "dependency").path, path);
+  const control = validateMarkdownStream(
+    renewedEvidence(records, (stream) => {
+      for (const event of stream) {
+        if (event.path === path) event.path = portable;
+        if (event.matchedPath === path) event.matchedPath = portable;
+      }
+    }),
+    { status: 0, complete: true },
+  );
+  rejectEvidence(control, 0, (stream) => {
+    stream[omission].reason = stream[decision].decision =
+      "operational-boundary";
+    for (const index of [omission, decision]) {
+      stream[index].matchedPath = "docs/venv./";
+      stream[index].pattern = null;
+    }
   });
 });
 
