@@ -1,5 +1,15 @@
 # Markdown Quality v5.0.0 — Churn-Free Completion Implementation Plan
 
+## Current direction for 30 December 2026
+
+The [approved repository-owned qualification plan](2026-12-28-repository-owned-qualification-implementation-plan.md) supersedes incompatible checks throughout this document, including Slice 3B and QUAL-EXT.
+Keep the 130 selected documents and 217 public files as historical evidence only.
+Use the [revision 1 workloads](../performance-qualification.md#packed-and-hosted-qualification) for packed SDK checks and measure both on each reference lane.
+Verify installed CLI selection, previews, writes and repeat behavior separately.
+Keep the independent real-document comparison, authenticated archive readback and all applicable final reviews.
+The retired 4.0.1 comparison requires no successor.
+Earlier verdicts apply only to their recorded inputs.
+
 **Date:** 19 December 2026 **Package:** `@hadden-industries/markdown-quality` `5.0.0` (`engines.node: ">=22.13.0"`, active repository pin `26.15.0`, zero runtime npm dependencies, 20 `devDependencies`) **Repository:** `C:\Users\maksy\GitHub\markdown-quality` **Branch:** `three-oh-five` **Baseline Commits:**
 - Signed HEAD (formatter): `e0e1c6279c5c00b3e0aa25b345f1d02a27ac98a4` (`fix(formatter): Preserve source ownership through layout`, 2026-12-18)
 - Signed qualification hold: `fa787a871e695c7f8181bc26c0fa3ba99139a921` (`fix(qualification): Verify the producing admission and retained writer`, 2026-12-18)
@@ -2912,6 +2922,8 @@ The eleven separate Milestone 1 blockers remain in force before Milestone 3, eit
    - Any case testing retired Tier 2 unescaped mixed `$10 ... 5$` English heuristics is recorded as out-of-spec per DEC-01/DEC-06 without reintroducing wordlists.
 
 #### Slice 3B — Fresh Tarball Pack and Full Multi-Node Qualification
+
+Apply the [30 December direction](#current-direction-for-30-december-2026) in place of the old consumer document requirement below.
 
 1. Build a fresh package tarball (`npm pack`) and install it into a clean isolated consumer directory:
    - Verify **zero** runtime npm dependencies (`package.json` + installed `node_modules` tree).

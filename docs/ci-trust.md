@@ -20,8 +20,14 @@ The v5 producer reconciles the first-party JavaScript core, its engine digest an
 The historical `native-qualification.yml` job verifies native companion artifacts.
 Published v4 proof binds its own WebAssembly assets.
 
-`CI / acceptance` requires the complete authenticated successful inventory, both installed layouts and reference corpus evidence; skipped or missing obligations fail.
+`CI / acceptance` requires the complete authenticated successful inventory, both installed layouts and [both generated workloads](performance-qualification.md#packed-and-hosted-qualification) on each reference lane.
+Skipped or missing obligations fail.
+The trusted release contract selects the workload family.
+Reject missing, duplicate, extra, mixed or relabelled workloads even if the report names an older version.
 The policy job runs source admission before the producer builds the shared archive tuple and runs the final JSON check.
+A source checkout without packed outputs may have zero native JSON members.
+Once a release manifest is present, require the exact archive tuple and every eligible member against the verified package inventory.
+Keep the manifest and SBOM checks mandatory.
 Runtime consumers exercise source behavior and the same archive ID on both operating systems.
 
 ## Interpret the main qualification result
@@ -43,7 +49,8 @@ GitHub API permissions are read-only; no extra credential or publication authori
 
 Main observation is a reuse decision, not newly executed qualification or release proof.
 Manual `release-qualification.yml` can promote the exact archives from an authenticated ordinary merged PR whose complete qualification inputs still match.
-Its successful resolver supplies original source, engine, runtime and corpus evidence; the fresh branch is skipped only after that admission.
+Its resolver must match original source, engine, installed layout, lock, runtime and workload evidence to the exact archive and platform.
+Only successful admission skips fresh qualification.
 CI retains the recipient locks and distribution inventories during the original qualification.
 Release security refreshes current alerts and advisory checks against those locks; it reuses the original exact-source CodeQL executions.
 The recipient audit retains its report.
@@ -157,10 +164,13 @@ Recovery readers authenticate original upload receipts and exact pilot-refusal r
 They bind each record to the producing workflow, source, run, attempt and job before using it.
 
 Performance artifacts retain all top-level JSON observations and text driver logs under their existing names and layout.
-The upload omits the copied corpus directories; the release collector never consumed those trees.
-For a matching implementation, the producer can select a retained comparison and the owner records the [reuse decision](release-operations.md#reuse-performance-evidence).
+Exclude generated staging trees from uploads.
+Keep original receipts binding each workload revision, physical inventory, policy, invocation and expected answer to its observed result and verdict.
+Verify compact claims against authenticated originals in the matching platform slot.
+For measured evidence check the original report digest, recompute maxima and require identical result digests within each set.
+For correctness alone verify the expected answer even without a timing artifact.
+Apply the [release rules](release-operations.md#reuse-performance-evidence) before promotion.
 
-Original receipts still contain the complete corpus manifests and identity checks needed to verify reconstruction.
 Package archives, distribution and recipient SBOMs, security records, package proof/reuse transfers and staging/recovery journals retain their verified evidence and retention periods.
 Historical releases also retain their original native or WebAssembly licensing evidence.
 

@@ -147,27 +147,33 @@ Dispatch those exact checked bytes; do not add a preflight record afterward with
 Acceptance binds that review, source/controller/candidate/channel/guards and completed publicQualificationRun/Attempt.
 Its trials may record OwlAPI, WebVOWL or restoration as accepted with the exact tuple/evidence, or skipped with a reason.
 Downstream adoption and timed rehearsal are optional.
-Fresh corpus qualification uses the pinned OwlAPI and WebVOWL corpora.
+Neither consumer supplies a required qualification input.
 The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical records.
 
 ### Reuse performance evidence
 
-Version 5.0.0 sets the first-party performance baseline.
-Run each [packed corpus](performance-qualification.md#packed-and-hosted-qualification) six times on Windows x64 and Linux x64.
-Each run must meet the 30-second and 512 MiB limits.
-Retain the measurements for future releases.
-No paired comparison or retained comparison waiver applies to the new first-party review.
-Minor and patch releases can proceed through qualification and publication with both performance admission fields omitted.
-For these releases, each hosted reference lane runs one untimed check per pinned corpus against its retained full report.
-The original candidate report records parity of the full diagnostic list, selected paths, exit code and outcome.
-For 4.0.1, the comparison also checks the exact ordered diagnostic additions reviewed for the bundled formatter and retains every original finding in order.
-Run benchmarks separately when performance measurements would help the release decision.
-[Paired benchmark procedure](performance-paired-qualification.md)
+For 5.0.0 require the [revision 1 workloads](performance-qualification.md#packed-and-hosted-qualification) on both Windows x64 and Ubuntu x64 reference lanes.
+Run `large-document` and `linked-tree` six times each per lane.
+Every run must match its complete expected answer and stay within 30 seconds and 512 MiB.
+Use the authenticated measurements for the exact archive or qualify it fresh.
+Calibration, earlier v5 trials, correctness alone and [retired paired comparisons](performance-paired-qualification.md) cannot establish this baseline.
+
+Omit both retired fields `readiness.performanceAdmission` and `readiness.performanceAdmissionSha256` from every new v5 review.
+Later v5 minor and patch releases require one untimed correctness check per workload per reference lane.
+Measurements are optional for those releases.
+Validate them against their originals and require each workload's measured result to match its untimed SHA-256 digest and byte length on the same lane.
+If reuse fails, require fresh qualification before publication.
+Withhold the candidate on invalid fresh evidence or archive mismatch.
+
+For restore, reopen authenticated originals under the archived release's own contract.
+Preserve signed payloads, byte and canonical identities, revision pins and narrowly scoped historical exceptions.
+After publication preserve the immutable archive and use a supported restore or forward fix.
 
 #### Historical performance admissions
 
 The following procedures describe earlier releases that used paired performance evidence.
 Any performance admission in an archived review must still meet its original evidence checks.
+For 4.0.1, the comparison also checks the exact ordered diagnostic additions reviewed for the bundled formatter and retains every original finding in order.
 
 When performance is required, the producer checks the exact shipped implementation and public package entry points against retained benchmark records.
 When they match, the qualification workflow omits fresh timing runs on the OwlAPI and WebVOWL corpora.
