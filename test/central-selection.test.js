@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { bindCliScope, cliAuthority } from "../src/cli-scope.js";
+import { loadConfiguration } from "../src/configuration.js";
+import { selectDocuments } from "../src/documents.js";
+import { fixtureGit } from "./fixture-git.js";
 import {
   runQuality,
   executeQualityRequest,
@@ -150,6 +154,56 @@ test("full Git checkout requests automatically account for tracked operational-b
         decision,
       ]),
       [["docs/venv/hidden.md", "operational-boundary"]],
+    );
+  }
+});
+
+test("full CLI discovery keeps native operational boundaries in both policies", (t) => {
+  const windows = process.platform === "win32";
+  const directories = ["docs/venv /", "docs/venv./"];
+  const aliases = directories.map((directory) => directory + "b.md");
+  const tracked = "docs/venv/b.md";
+  const root = consumer(t, {
+    "a.md": "Alpha.\n",
+    [tracked]: "Hidden.\n",
+    "override.json": JSON.stringify({ include: ["a.md"] }),
+    // On Windows these spellings only enter through supplied inventory.
+    ...(!windows &&
+      Object.fromEntries(aliases.map((path) => [path, "Beta.\n"]))),
+  });
+  fixtureGit(root, "init", "--quiet");
+  fixtureGit(root, "add", "--", "a.md", tracked);
+  for (const config of [undefined, "override.json"]) {
+    const options = { root, mode: "check", config };
+    const internal = { cliScope: bindCliScope(root, options.mode) };
+    const context = loadConfiguration(options, internal);
+    const { selectionOptions } = cliAuthority(context, options, internal);
+    const git = selectDocuments(context, undefined, selectionOptions);
+    assert.deepEqual(git.omissions, [
+      {
+        path: tracked,
+        pattern: null,
+        matchedPath: "docs/venv/",
+        reason: "operational-boundary",
+      },
+    ]);
+    const result = selectDocuments(context, undefined, {
+      ...selectionOptions,
+      reconciliationInventory: ["a.md", ...aliases],
+    });
+    assert.deepEqual(result.files, windows ? ["a.md"] : ["a.md", ...aliases]);
+    assert.deepEqual(
+      result.reconciliationDecisions.slice(1),
+      aliases.map((path, index) => ({
+        path,
+        decision: windows ? "operational-boundary" : "selected",
+        pattern: null,
+        matchedPath: windows ? directories[index] : null,
+      })),
+    );
+    assert.deepEqual(
+      result.omissions.map(({ path, reason }) => [path, reason]),
+      windows ? aliases.map((path) => [path, "operational-boundary"]) : [],
     );
   }
 });

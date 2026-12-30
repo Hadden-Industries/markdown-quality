@@ -346,7 +346,7 @@ export function cliAuthority(context, options, internal) {
     fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
   assertCliControls(context.profile, context.observations);
   recheckObservations(context.observations, undefined, checkpoint);
-  const decisions = policies.map(createPathDecision);
+  const decisions = policies.map((policy) => createPathDecision(policy));
   if (scope.virtual)
     internal.excluded = decisions.some(
       (decide) =>
