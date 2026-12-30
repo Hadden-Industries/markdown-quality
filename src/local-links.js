@@ -148,7 +148,7 @@ export function createSpellingObserver(
 }
 
 // A conflicting observation stays invalid even if the original name returns.
-export function retainPeerTarget(targets, path, actual, identity) {
+export function retainLinkTarget(targets, path, actual, identity) {
   const previous = targets.get(path);
   if (!previous) targets.set(path, { actual, identity });
   else if (previous.actual !== actual || previous.identity !== identity)
@@ -162,10 +162,10 @@ function propagateObservationFailure(error) {
     throw error;
 }
 
-/** Recheck the peer's original spelling and leaf identity without opening assets.
+/** Recheck the original link spelling and leaf identity without opening assets.
  * Already published documents have a stronger, handle-based output observation.
  */
-export function createPeerTargetGuard(
+export function createLinkTargetGuard(
   root,
   budgets,
   { admitDirectory, checkpoint, published },
@@ -175,7 +175,7 @@ export function createPeerTargetGuard(
     add(observations) {
       for (const [path, { actual, identity }] of observations) {
         checkpoint();
-        retainPeerTarget(targets, path, actual, identity);
+        retainLinkTarget(targets, path, actual, identity);
       }
     },
     recheck(stagedPath) {
@@ -197,8 +197,7 @@ export function createPeerTargetGuard(
         } catch (error) {
           propagateObservationFailure(error);
         }
-        if (!valid)
-          fail("DEPENDENCY_CHANGED", "A peer's local link target changed.");
+        if (!valid) fail("DEPENDENCY_CHANGED", "A local link target changed.");
       }
     },
   };

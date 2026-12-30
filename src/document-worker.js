@@ -5,7 +5,7 @@ import { holdNotices } from "./literal-protection.js";
 import { checkLinks } from "./analysis.js";
 import { lintDocument } from "./markdown-lint.js";
 import { assertCliDirectory } from "./cli-scope.js";
-import { createSpellingObserver, retainPeerTarget } from "./local-links.js";
+import { createSpellingObserver, retainLinkTarget } from "./local-links.js";
 import { diagnosticBudget, OperationError } from "./contracts.js";
 import { checkTrailingWhitespace } from "./whitespace.js";
 import { checkQualityRules } from "./quality-diagnostics.js";
@@ -228,10 +228,7 @@ parentPort.on(
           ),
           reportedHolds,
         );
-        const targets =
-          context.observePeerTargets && mode === "check"
-            ? new Map()
-            : undefined;
+        const targets = context.observeLinkTargets ? new Map() : undefined;
         const links = checkLinks(
           context,
           proposed,
@@ -240,7 +237,7 @@ parentPort.on(
           targets
             ? (path) =>
                 spelling(path, (actual, identity) =>
-                  retainPeerTarget(targets, path, actual, identity),
+                  retainLinkTarget(targets, path, actual, identity),
                 )
             : spelling,
         );

@@ -148,6 +148,54 @@ function verify(root, a) {
   assert.equal(readFileSync(join(root, "b.md"), "utf8"), original["b.md"]);
   assert.ok(!readdirSync(root).some((p) => p.endsWith(".tmp")));
 }
+function atPreflight(change) {
+  return `
+    const launch=cp.spawn;
+    cp.spawn=(file,args,...rest)=>{
+      const child=launch(file,args,...rest);
+      if(!args[0]?.endsWith("cli-output-worker.js"))return child;
+      const send=child.send.bind(child);
+      child.send=(message,...other)=>{
+        const sent=send(message,...other);
+        if(message.bytes?.includes("write-preflight")){ ${change} }
+        return sent;
+      };
+      return child;
+    };
+    syncBuiltinESMExports();
+  `;
+}
+for (const [scope, args] of [
+  ["standalone", ["a.md"]],
+  ["named Git", ["a.md"]],
+  ["repository", ["--preflight=repository", "a.md"]],
+  ["all", ["--all"]],
+])
+  for (const remove of [true, false])
+    test(`${scope} selected metadata at preflight delivery, removed=${remove}`, (t) => {
+      const source = "_a_ [Manual](manual.pdf)\n";
+      const root = consumer(t, {
+        "a.md": source,
+        "manual.pdf": Buffer.of(255),
+      });
+      if (scope !== "standalone") fixtureGit(root, "init", "-q");
+      const child = run(
+        root,
+        "",
+        ["format", "--write", ...args],
+        atPreflight(remove ? 'fs.unlinkSync("manual.pdf")' : ""),
+      );
+      assert.equal(readdirSync(root).includes("manual.pdf"), !remove);
+      const events = receive(child, remove ? 2 : 0);
+      assert.ok(events.some((e) => e.type === "write-preflight"));
+      assert.ok(!events.some((e) => e.type === "dependency"));
+      assert.equal(events.at(-1).writtenPathCount, remove ? "0" : "1");
+      if (remove) assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
+      assert.equal(
+        readFileSync(join(root, "a.md"), "utf8"),
+        remove ? source : "*a* [Manual](manual.pdf)\n",
+      );
+    });
 for (const [name, change, status, all] of [
   ["unchanged", "", 0],
   ["missing", 'fs.unlinkSync("manual.pdf")', 2],
@@ -180,21 +228,7 @@ for (const [name, change, status, all] of [
         "--write",
         ...(all ? ["--all"] : ["--preflight=repository", "a.md"]),
       ],
-      `
-    const launch=cp.spawn;
-    cp.spawn=(file,args,...rest)=>{
-      const child=launch(file,args,...rest);
-      if(!args[0]?.endsWith("cli-output-worker.js"))return child;
-      const send=child.send.bind(child);
-      child.send=(message,...other)=>{
-        const sent=send(message,...other);
-        if(message.bytes?.includes("write-preflight")){ ${change} }
-        return sent;
-      };
-      return child;
-    };
-    syncBuiltinESMExports();
-  `,
+      atPreflight(change),
     );
     const events = receive(child, status);
     assert.ok(events.some((e) => e.type === "write-preflight"));
@@ -205,23 +239,27 @@ for (const [name, change, status, all] of [
       status === 2 ? original["a.md"] : "*a*\n",
     );
   });
-for (const scope of ["--preflight=repository", "--all"]) {
+for (const scope of ["--preflight=repository", "--all", "named"]) {
+  const selected = scope === "named";
+  const flags = selected ? [] : [scope];
+  const subject = selected ? "selected" : "peer";
   const all = scope === "--all";
   const ignore = all ? { ".gitignore": "peer.md\n" } : {};
   for (const remove of [true, false]) {
-    test(
-      scope + " peer metadata at preview shutdown, removed=" + remove,
-      (t) => {
-        const root = consumer(t, {
-          ...ignore,
-          "a.md": "Cafe\u0301.\n",
-          "peer.md": "[Manual](manual.pdf)\n",
-          "manual.pdf": Buffer.of(255),
-        });
-        fixtureGit(root, "init", "-q");
-        // Preview runs in a supervised checker. Change the asset as its
-        // document workers shut down, before final input verification.
-        const hook = `
+    test(`${scope} ${subject} metadata at preview shutdown, removed=${remove}`, (t) => {
+      const source = selected
+        ? "Cafe\u0301 [Manual](manual.pdf)\n"
+        : "Cafe\u0301.\n";
+      const root = consumer(t, {
+        ...ignore,
+        "a.md": source,
+        ...(selected ? {} : { "peer.md": "[Manual](manual.pdf)\n" }),
+        "manual.pdf": Buffer.of(255),
+      });
+      fixtureGit(root, "init", "-q");
+      // Preview runs in a supervised checker. Change the asset as its
+      // document workers shut down, before final input verification.
+      const hook = `
         import {Worker} from "node:worker_threads";
         import {unlinkSync} from "node:fs";
         const terminate = Worker.prototype.terminate;
@@ -231,12 +269,12 @@ for (const scope of ["--preflight=repository", "--all"]) {
           return terminate.apply(this, args);
         };
       `;
-        const child = run(
-          root,
-          "",
-          ["normalize", "--dry-run", scope, ...(all ? [] : ["a.md"])],
-          remove
-            ? `
+      const child = run(
+        root,
+        "",
+        ["normalize", "--dry-run", ...flags, ...(all ? [] : ["a.md"])],
+        remove
+          ? `
         const launch=cp.spawn;
         cp.spawn=(file,args,...rest)=>{
           if(args[0]?.endsWith("execution-worker.js"))
@@ -245,54 +283,54 @@ for (const scope of ["--preflight=repository", "--all"]) {
         };
         syncBuiltinESMExports();
       `
-            : "",
-        );
-        assert.equal(readdirSync(root).includes("manual.pdf"), !remove);
-        const events = receive(child, remove ? 2 : 0);
-        assert.equal(
-          events.find((e) => e.type === "source" && e.path === "peer.md")
-            ?.peerReason,
-          all ? "git-ignored" : "preflight",
-        );
-        if (remove) assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
-        assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Cafe\u0301.\n");
-      },
-    );
-    test(
-      scope + " peer metadata after first publication, removed=" + remove,
-      (t) => {
-        const root = consumer(t, {
-          ...original,
-          ...ignore,
-          "peer.md": "[A](a.md) [Manual](manual.pdf)\n",
-          "manual.pdf": Buffer.of(255),
-        });
-        fixtureGit(root, "init", "-q");
-        // Count the driver and Git metadata, including any ignore file.
-        const events = receive(
-          run(root, remove ? 'fs.unlinkSync("manual.pdf");' : "", [
-            ...(all ? ["format", "--write"] : write),
-            scope,
-            "--max-enumerated-entries",
-            all ? "8" : "7",
-            "--max-read-dependency-documents",
-            "1",
-          ]),
-          remove ? 2 : 0,
-        );
-        assert.deepEqual(
-          events.filter((e) => e.type === "written").map((e) => e.path),
-          remove ? ["a.md"] : ["a.md", "b.md"],
-        );
-        if (remove) {
-          assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
-          assert.equal(events.at(-1).pendingPathCount, "1");
-          verify(root, "*a*\n");
-        } else {
-          assert.equal(readFileSync(join(root, "b.md"), "utf8"), "*b*\n");
-        }
-      },
-    );
+          : "",
+      );
+      assert.equal(readdirSync(root).includes("manual.pdf"), !remove);
+      const events = receive(child, remove ? 2 : 0);
+      assert.equal(
+        events.find((e) => e.type === "source" && e.path === "peer.md")
+          ?.peerReason,
+        selected ? undefined : all ? "git-ignored" : "preflight",
+      );
+      if (remove) assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
+      assert.equal(readFileSync(join(root, "a.md"), "utf8"), source);
+    });
+    test(`${scope} ${subject} metadata after first publication, removed=${remove}`, (t) => {
+      const links = "[A](a.md) [Manual](manual.pdf)\n";
+      const root = consumer(t, {
+        ...original,
+        ...ignore,
+        ...(selected ? { "b.md": "_b_ " + links } : { "peer.md": links }),
+        "manual.pdf": Buffer.of(255),
+      });
+      fixtureGit(root, "init", "-q");
+      // Count the driver and Git metadata, including any ignore file.
+      const events = receive(
+        run(root, remove ? 'fs.unlinkSync("manual.pdf");' : "", [
+          ...(all ? ["format", "--write"] : write),
+          ...flags,
+          "--max-enumerated-entries",
+          all ? "8" : "7",
+          "--max-read-dependency-documents",
+          "1",
+        ]),
+        remove ? 2 : 0,
+      );
+      assert.deepEqual(
+        events.filter((e) => e.type === "written").map((e) => e.path),
+        remove ? ["a.md"] : ["a.md", "b.md"],
+      );
+      if (remove) {
+        assert.equal(events.at(-1).code, "DEPENDENCY_CHANGED");
+        assert.equal(events.at(-1).pendingPathCount, "1");
+      }
+      assert.equal(readFileSync(join(root, "a.md"), "utf8"), "*a*\n");
+      assert.equal(
+        readFileSync(join(root, "b.md"), "utf8"),
+        (remove ? "_b_" : "*b*") + (selected ? " " + links : "\n"),
+      );
+      assert.ok(!readdirSync(root).some((p) => p.endsWith(".tmp")));
+    });
   }
 }
 test("a missing peer asset blocks repository preflight only", (t) => {
