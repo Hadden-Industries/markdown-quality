@@ -696,6 +696,7 @@ export function eventState(open) {
             !source &&
             !omitted.has(path) &&
             (path === null ? raw : !hasUnsupportedDialect(path)) &&
+            (raw || open.qualification || !operationalBoundary(path, "git")) &&
             (event.sha256 === null) === (event.byteLength === null) &&
             (event.analysisStatus !== "completed" || event.sha256 !== null) &&
             (!inspect ||
@@ -748,7 +749,10 @@ export function eventState(open) {
               decisions.get(path)?.decision,
             ),
           );
-        else requireEvent(!hasUnsupportedDialect(path));
+        else
+          requireEvent(
+            !hasUnsupportedDialect(path) && !operationalBoundary(path, "git"),
+          );
         requireEvent(
           !raw && !inspect && !unread && !source && !dependencies.has(path),
         );

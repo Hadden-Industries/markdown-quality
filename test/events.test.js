@@ -337,6 +337,56 @@ test("ordinary dependencies allow opted-in filenames and MDX directory names", (
     ["b.txt", "folder.mdx/b.md"],
   );
 });
+for (const stdin of [false, true]) {
+  for (const type of ["source", "dependency"]) {
+    test(`operational boundaries constrain ${stdin ? "policy stdin" : "physical"} ${type} events`, (t) => {
+      // Equal lengths preserve the observed stdin frame size.
+      const ordinary = "project_docs/b.md",
+        boundary = "node_modules/b.md",
+        target = "# Title\n",
+        link = "[Title](project_docs/b.md#title)\n";
+      const root = consumer(t, { [ordinary]: target, "a.md": link });
+      const records = receive(
+        root,
+        [
+          "check",
+          ...(stdin ? ["--stdin", "--stdin-filepath"] : []),
+          type === "source" ? ordinary : "a.md",
+        ],
+        0,
+        stdin ? (type === "source" ? target : link) : undefined,
+      );
+      rejectEvidence(records, 0, (stream) => {
+        const event = stream.find((e) => e.type === type);
+        assert.equal(event.path, ordinary);
+        event.path = boundary;
+        if (!stdin && type === "source")
+          stream.at(-1).checkedPhysicalSha256 = sha(
+            [boundary, event.sha256, event.byteLength, ""].join("\0"),
+          );
+      });
+    });
+  }
+}
+test("operational paths remain valid raw identities and tracked omissions", (t) => {
+  const path = "node_modules/b.md",
+    input = "# Title\n";
+  const root = consumer(t, { [path]: input, "a.md": input });
+  const raw = receive(
+    root,
+    ["check", "--stdin", "--raw", "--stdin-filepath", path],
+    0,
+    input,
+  );
+  assert.equal(raw.find((e) => e.type === "source").path, path);
+  fixtureGit(root, "init", "-q");
+  fixtureGit(root, "add", "--force", "--", path);
+  const records = receive(root, ["check", "--all"], 0);
+  assert.equal(
+    records.find((e) => e.type === "omission" && e.path === path).reason,
+    "operational-boundary",
+  );
+});
 test("ordinary source events preserve the admitted document dialect", (t) => {
   const input = "Plain.\n";
   const root = consumer(t, { "a.txt": input, "a.mdx": input });
