@@ -9,6 +9,7 @@ import { assertCliRoot, bindCliScope, cliAuthority } from "../src/cli-scope.js";
 import { isOperationalEntry } from "../src/operational-boundaries.js";
 import { loadConfiguration } from "../src/configuration.js";
 import { selectDocuments } from "../src/documents.js";
+import { createLinkGraph } from "../src/link-graph.js";
 import { fixtureGit } from "./fixture-git.js";
 import {
   runQuality,
@@ -250,6 +251,86 @@ test("operational aliases consume the discovery, named and root entry allowance"
   assert.equal(streams.length, folded ? 1 : 2);
   assert.equal(eager.mock.callCount(), 0);
   assert.equal(isOperationalEntry(root, ".Hi", new Set([".hi", ".Hi"])), false);
+});
+
+function mixedParent(t, files = {}) {
+  const root = consumer(t, {
+    ...files,
+    "z/.Hi/a.md": "# Alpha\n",
+    "z/.Hi/b.md": "# Beta\n",
+    "z/marker.txt": "",
+  });
+  const alternate = join(root, "z", "Marker.txt");
+  if (fs.existsSync(alternate)) {
+    assert.equal(isOperationalEntry(join(root, "z"), ".Hi"), true);
+    // Model only the absent alternate spelling on case-insensitive hosts.
+    const stat = fs.lstatSync;
+    t.mock.method(fs, "lstatSync", (path, ...args) => {
+      if (path === alternate)
+        throw Object.assign(new Error("Missing alternate"), { code: "ENOENT" });
+      return stat(path, ...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+  }
+  return root;
+}
+
+test("named alias admission is independent of analysis batch boundaries", async (t) => {
+  const earlier = Array.from({ length: 33 }, (_, i) => `doc${100 + i}.md`);
+  const root = mixedParent(
+    t,
+    Object.fromEntries(earlier.map((file) => [file, "Alpha.\n"])),
+  );
+  const check = (files, maxEnumeratedEntries) =>
+    runQuality({
+      root,
+      mode: "check",
+      files,
+      analyzerLimits: { maxEnumeratedEntries },
+    });
+  for (const count of [31, 33, 32]) {
+    const files = [...earlier.slice(0, count), "z/.Hi/a.md", "z/.Hi/b.md"];
+    if (count === 32)
+      assert.equal((await check(files, 1)).errors[0].code, "SELECTION_LIMIT");
+    const result = await check(files, 2);
+    assert.equal(result.exitCode, 0, JSON.stringify(result.errors));
+    assert.deepEqual(result.selection.files, files);
+  }
+});
+
+test("dependency alias admission rechecks changed parents without refunding entries", (t) => {
+  const root = mixedParent(t);
+  const { config } = loadConfiguration({ root });
+  function prepare(maxEnumeratedEntries) {
+    const graph = createLinkGraph(
+      {
+        root,
+        config: {
+          ...config,
+          analyzerLimits: { ...config.analyzerLimits, maxEnumeratedEntries },
+        },
+      },
+      { admitBytes() {} },
+    );
+    graph.indexDependency("z/.Hi/a.md");
+    graph.addDocument(
+      "source.md",
+      [],
+      [{ target: "z/.Hi/b.md", fragment: "beta" }],
+    );
+    return () => graph.resolve(assert.fail);
+  }
+  const changed = prepare(2);
+  const protectedAlias = prepare(3);
+  prepare(2)();
+  fs.unlinkSync(join(root, "z", "marker.txt"));
+  fs.utimesSync(join(root, "z"), 1000000000, 1000000000);
+  assert.throws(changed, { code: "SELECTION_LIMIT" });
+  assert.throws(protectedAlias, { code: "UNSAFE_SELECTION" });
 });
 
 test("full CLI discovery keeps native operational boundaries in both policies", (t) => {

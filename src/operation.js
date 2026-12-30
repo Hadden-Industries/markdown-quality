@@ -755,7 +755,7 @@ export async function analyzeOperation(
         inputBytes + item.bytes.length > 4 * 1024 * 1024
       ) {
         await flushInputs();
-        readObserver.clearEvidence();
+        readObserver.nextBatch();
       }
       inputs.push({ file, item, original });
       inputBytes += item.bytes.length;

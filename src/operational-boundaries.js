@@ -5,6 +5,7 @@ import { hasUnsupportedDialect } from "./canonical-path.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { exceeds, fail } from "./contracts.js";
 import { visitDirectoryEntries } from "./directory-entries.js";
+import { fileIdentity } from "./regular-file.js";
 /** Hard operational boundaries: never enumerated, selected, read as link targets or
  * staged as candidate data. They are not ordinary exclusions, so `exclude: []`
  * cannot erase them. Tracked members remain visible as operational omissions.
@@ -58,6 +59,11 @@ function knownBoundary(spelling) {
   if (name === folded) return true;
 }
 
+function parentRevision(directory) {
+  const stat = lstatSync(directory, { bigint: true });
+  return `${fileIdentity(stat)}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
 /** Share one allowance and sibling inventory across a physical admission pass. */
 export function createOperationalObserver(
   budgets = defaultAnalyzerLimits,
@@ -65,8 +71,11 @@ export function createOperationalObserver(
   stagedPath,
 ) {
   let visited = 0;
+  let batch = 0;
   const inventories = new Map();
   function visit(directory, accept, check = checkpoint) {
+    // Only named lookups can reuse a scan across analysis batches.
+    const revision = accept ? undefined : parentRevision(directory);
     const names = new Set();
     const pending = [];
     visitDirectoryEntries(directory, check, (entry) => {
@@ -82,24 +91,38 @@ export function createOperationalObserver(
     // Stream ordinary entries. Only mixed spellings need completed sibling
     // evidence, both before descent and during tracked and final admission.
     if (accept && !pending.length) names.clear();
-    inventories.set(directory, names);
+    if (accept || revision === parentRevision(directory))
+      inventories.set(directory, { names, revision, batch });
+    else inventories.delete(directory);
     for (const entry of pending) {
       check?.();
       if (!isOperationalEntry(directory, entry.name, names)) accept(entry);
     }
     return names;
   }
-  function operational(directory, spelling, check) {
-    return (
-      knownBoundary(spelling) ??
-      ambiguousAlias(
-        directory,
-        spelling,
-        inventories.get(directory) ?? visit(directory, undefined, check),
-      )
-    );
+  function operational(directory, spelling, check = checkpoint) {
+    const known = knownBoundary(spelling);
+    if (known !== undefined) return known;
+    const cached = inventories.get(directory);
+    if (cached && cached.batch !== batch) {
+      check?.();
+      if (cached.revision === parentRevision(directory)) cached.batch = batch;
+    }
+    const names =
+      cached?.batch === batch
+        ? cached.names
+        : visit(directory, undefined, check);
+    return ambiguousAlias(directory, spelling, names);
   }
-  return { visit, operational, clearEvidence: () => inventories.clear() };
+  return {
+    visit,
+    operational,
+    clearEvidence: () => inventories.clear(),
+    // Revalidate lazily without revisiting unrelated parents or refunding reads.
+    nextBatch() {
+      batch++;
+    },
+  };
 }
 
 /** Resolve an ambiguous folded reserved spelling without inspecting the protected entry. */

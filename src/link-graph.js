@@ -82,7 +82,7 @@ export function createLinkGraph(
     },
     /** Resolve every pending reference once the whole batch is known. */
     resolve(report) {
-      operationalObserver.clearEvidence();
+      operationalObserver.nextBatch();
       const severity =
         config.lint["quality/unresolved-local-fragment"] ??
         qualityRuleDefaults["quality/unresolved-local-fragment"];
