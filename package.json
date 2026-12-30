@@ -104,11 +104,13 @@
     "governance:inspect": "node scripts/github-governance.js"
   },
   "overrides": {
+    "archiver-utils": {
+      "glob": "15.0.5"
+    },
     "dependency-cruiser": {
       "picomatch": "$picomatch"
     },
     "fast-xml-parser": ">=5.12.1",
-    "glob": "14.0.7",
     "minimatch": "11.0.31",
     "micromark-extension-math": {
       "katex": "0.19.1"
