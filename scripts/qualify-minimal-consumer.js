@@ -290,26 +290,60 @@ export function qualifyMinimalConsumer({
     installed.version + "\n",
   );
   if (!current) npmExec(["format", "--help"], { status: 0 });
-  scenario({ "a.md": "_text_\n", "peer.md": "```\nbad\n```\n" });
-  if (backend === "first-party") {
-    npmExec(["format", "--write", "--root", rootArgument], { status: 2 });
-    assert.equal(read("a.md"), "_text_\n");
-    assert.equal(read("peer.md"), "```\nbad\n```\n");
+  // Compare disk effects independently of the installed command's own receipts.
+  function fileState(path) {
+    const { dev, ino, mtimeNs, ctimeNs } = lstatSync(join(root, path), {
+      bigint: true,
+    });
+    return { dev, ino, mtimeNs, ctimeNs };
   }
-  npmExec(["format", "--root", rootArgument, "--", "a.md"], { status: 2 });
-  assert.equal(read("a.md"), "_text_\n");
+  function namedTransform(operation, original, expected, terminal) {
+    const peer = "_Caf" + D + "_\n";
+    scenario({ "a.md": original, "peer.md": peer });
+    const sibling = fileState("peer.md");
+    const selected = fileState("a.md");
+    function checkDisk(bytes, unchanged) {
+      assert.equal(read("peer.md"), peer);
+      assert.deepEqual(fileState("peer.md"), sibling);
+      assert.equal(read("a.md"), bytes);
+      if (unchanged) assert.deepEqual(fileState("a.md"), unchanged);
+    }
+    if (operation === "format") {
+      npmExec(["format", "--write", "--root", rootArgument], { status: 2 });
+      checkDisk(original, selected);
+      npmExec(["format", "--root", rootArgument, "--", "a.md"], { status: 2 });
+      checkDisk(original, selected);
+    }
+    const preview = events(operation, ["--dry-run"], ["a.md"], terminal);
+    checkDisk(original, selected);
+    assert.equal(preview.at(-1).writtenPathCount, "0");
+    const apply = () =>
+      events(operation, ["--write"], ["a.md"], "write-terminal");
+    const write = apply();
+    checkDisk(expected);
+    assert.deepEqual(
+      write.filter((e) => e.type === "written").map((e) => [e.path, e.sha256]),
+      [["a.md", hash(expected)]],
+    );
+    assert.equal(write.at(-1).changedPathCount, "1");
+    assert.equal(write.at(-1).writtenPathCount, "1");
+    const repaired = fileState("a.md");
+    const repeat = apply();
+    checkDisk(expected, repaired);
+    assert.equal(repeat.at(-1).changedPathCount, "0");
+    assert.equal(repeat.at(-1).writtenPathCount, "0");
+    assert.ok(!repeat.some((e) => e.type === "written"));
+    return { preview, write };
+  }
   if (current) {
     const original = "_text_\n";
     const expected = "*text*\n";
-    const preview = events(
+    const { preview, write } = namedTransform(
       "format",
-      ["--dry-run"],
-      ["a.md"],
+      original,
+      expected,
       "format-preview-terminal",
     );
-    assert.equal(read("a.md"), original);
-    assert.equal(preview.at(-1).writtenPathCount, "0");
-    const write = events("format", ["--write"], ["a.md"], "write-terminal");
     for (const stream of [preview, write]) {
       const source = stream.find((e) => e.type === "source");
       assert.equal(source.path, "a.md");
@@ -327,12 +361,6 @@ export function qualifyMinimalConsumer({
       assert.equal(stream.at(-1).changedPathCount, "1");
       assert.equal(stream.at(-1).findingCount, "0");
     }
-    const written = write.filter((e) => e.type === "written");
-    assert.deepEqual(
-      written.map((e) => [e.path, e.sha256]),
-      [["a.md", hash(expected)]],
-    );
-    assert.equal(write.at(-1).writtenPathCount, "1");
 
     // Individually legal records cannot authorize contradictory effects or a different producer exit.
     const options = {
@@ -363,6 +391,9 @@ export function qualifyMinimalConsumer({
       validateMarkdownStream(encode(write), { ...options, status: 1 }),
     );
   } else {
+    scenario({ "a.md": "_text_\n", "peer.md": "```\nbad\n```\n" });
+    npmExec(["format", "--root", rootArgument, "--", "a.md"], { status: 2 });
+    assert.equal(read("a.md"), "_text_\n");
     const formatPreview = historicalJson(
       ["format", "--dry-run", "--root", rootArgument, "--json", "--", "a.md"],
       { status: 0 },
@@ -381,17 +412,16 @@ export function qualifyMinimalConsumer({
     );
   }
   assert.equal(read("a.md"), "*text*\n");
-  scenario({ "a.md": "Caf" + D + ".\n" });
   if (current) {
-    const normalization = events(
+    const { preview: normalization } = namedTransform(
       "normalize",
-      ["--dry-run"],
-      ["a.md"],
+      "Caf" + D + ".\n",
+      "Caf" + C + ".\n",
       "normalization-preview-terminal",
     );
     assert.equal(normalization.at(-1).changeCount, "1");
-    assert.equal(normalization.at(-1).writtenPathCount, "0");
   } else {
+    scenario({ "a.md": "Caf" + D + ".\n" });
     const normalizePreview = historicalJson(
       [
         "normalize",
@@ -405,11 +435,11 @@ export function qualifyMinimalConsumer({
       { status: 0 },
     );
     assert.equal(normalizePreview.operationStatus, "previewed");
+    assert.equal(read("a.md"), "Caf" + D + ".\n");
+    npmExec(["normalize", "--write", "--root", rootArgument, "--", "a.md"], {
+      status: 0,
+    });
   }
-  assert.equal(read("a.md"), "Caf" + D + ".\n");
-  npmExec(["normalize", "--write", "--root", rootArgument, "--", "a.md"], {
-    status: 0,
-  });
   assert.equal(read("a.md"), "Caf" + C + ".\n");
   const raw = npmExec(
     [

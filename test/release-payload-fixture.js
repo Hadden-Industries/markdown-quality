@@ -171,6 +171,7 @@ function currentCommands(layout) {
   for (const operation of ["format", "normalize"]) {
     events(0, operation, "--dry-run", "--", "a.md");
     events(0, operation, "--write", "--", "a.md");
+    events(0, operation, "--write", "--", "a.md");
   }
   events(1, "normalize", "--update-links", "--write", "--", "a.md");
   probe(0, "format", "--stdin");

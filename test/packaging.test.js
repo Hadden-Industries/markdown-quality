@@ -117,6 +117,27 @@ test("installed readback requires current commands and exits even when the recei
       "package/installed.json",
     );
     const original = JSON.parse(readFileSync(path));
+    for (const operation of ["format", "normalize"]) {
+      const commands = structuredClone(original.commands);
+      const writes = commands.filter(
+        ({ command }) =>
+          command[1] === operation &&
+          command.includes("--write") &&
+          command.at(-1) === "a.md" &&
+          !command.includes("--update-links"),
+      );
+      assert.equal(writes.length, 2);
+      // A later matching write cannot replace the immediate repeat.
+      const later = structuredClone(writes[1]);
+      later.command[6] = "consumer-" + commands.length;
+      commands.push(later);
+      writes[1].command.splice(-1, 1, "peer.md");
+      assert.throws(
+        () => verifyInstalledCommands(layout, commands),
+        /missing installed command repeat/iu,
+        layout + " " + operation,
+      );
+    }
     const extra = (command, exit) =>
       verifyInstalledCommands(layout, [
         ...original.commands,

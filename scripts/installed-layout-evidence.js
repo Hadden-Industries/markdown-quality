@@ -113,7 +113,7 @@ function verifyWindow(root, label, producer, engine, context) {
   };
 }
 
-/** Check the required v5 npm probes independently of extra cases and their order.
+/** Check the required v5 npm probes, including adjacent convergence pairs.
  * The qualifier's operational evidence is checked separately by verifyWindow.
  */
 export function verifyInstalledCommands(layout, records) {
@@ -185,7 +185,25 @@ export function verifyInstalledCommands(layout, records) {
   events(0, "inspect-profile");
   for (const operation of ["format", "normalize"]) {
     events(0, operation, "--dry-run", "--", "a.md");
-    events(0, operation, "--write", "--", "a.md");
+    const write = [
+      0,
+      cli,
+      operation,
+      "--root",
+      root,
+      "--ndjson",
+      "--write",
+      "--",
+      "a.md",
+    ];
+    assert.ok(
+      seen.some(
+        (args, index) =>
+          isDeepStrictEqual(args, write) &&
+          isDeepStrictEqual(seen[index + 1], write),
+      ),
+      "Missing installed command repeat: " + operation,
+    );
   }
   events(1, "normalize", "--update-links", "--write", "--", "a.md");
   requireCase(0, cli, "format", "--stdin");
