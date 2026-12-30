@@ -21,7 +21,6 @@ import {
   validateMarkdownStream,
 } from "../src/events.js";
 import { hash } from "./release-bytes.js";
-import { npmCliPath } from "./commands.js";
 import { releaseContract } from "./release-coordinates.js";
 import { engineIdentity } from "../src/engine-identity.js";
 
@@ -79,13 +78,37 @@ export function expectedResultVersion(version, schema) {
   return expectedVersion;
 }
 
+/** Use only platform settings and the layout's private npm files. */
+export function layoutNpmEnvironment(home, source) {
+  const environment = {};
+  for (const name of [
+    "SystemRoot",
+    "SYSTEMROOT",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "PATH",
+    "Path",
+  ])
+    if (source[name]) environment[name] = source[name];
+  return {
+    ...environment,
+    HOME: home,
+    USERPROFILE: home,
+    NPM_CONFIG_USERCONFIG: join(home, "npmrc"),
+    NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
+    NPM_CONFIG_CACHE: join(home, "cache"),
+    NPM_CONFIG_IGNORE_SCRIPTS: "true",
+  };
+}
+
 /** Run the exact public command shapes; return the evidence summary. */
 export function qualifyMinimalConsumer({
   install,
   root = install,
   packageName = "@hadden-industries/markdown-quality",
-  environment = process.env,
-  npmCli = environment.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
+  environment,
+  npmCli,
   selection = "all",
   expectedEngine,
 }) {
@@ -115,7 +138,8 @@ export function qualifyMinimalConsumer({
   // Network is unavailable to product operations; npm itself runs offline and never
   // prompts to acquire a missing binary.
   const env = {
-    ...environment,
+    ...layoutNpmEnvironment(environment.HOME, environment),
+    npm_config_offline: "true",
     npm_config_update_notifier: "false",
     npm_config_fund: "false",
     npm_config_audit: "false",
@@ -131,7 +155,6 @@ export function qualifyMinimalConsumer({
       status,
       bin = "markdown-quality",
       encoding = "utf8",
-      childEnv = env,
     } = {},
   ) {
     const result = spawnSync(
@@ -139,7 +162,7 @@ export function qualifyMinimalConsumer({
       [npmCli, "exec", "--offline", "--yes=false", "--", bin, ...args],
       {
         cwd,
-        env: childEnv,
+        env,
         input,
         encoding,
         timeout: 120_000,
@@ -215,22 +238,9 @@ export function qualifyMinimalConsumer({
         npmExec([flag], { bin, status: 0 }).stdout,
         installed.version + "\n",
       );
-    // No arguments mean discovery only without ambient checkout identities.
-    const discoveryEnv = { ...env };
-    for (const key of Object.keys(discoveryEnv))
-      if (
-        /^MARKDOWN_QUALITY_(?:TRUSTED|CANDIDATE)_(?:ROOT|COMMIT_ID|SHA)$/iu.test(
-          key,
-        )
-      )
-        delete discoveryEnv[key];
     for (const args of [[], ["--help"], ["-h"]])
       assert.match(
-        npmExec(args, {
-          bin,
-          status: 0,
-          childEnv: args.length ? env : discoveryEnv,
-        }).stdout,
+        npmExec(args, { bin, status: 0 }).stdout,
         /markdown-quality-qualify-git/u,
       );
   }

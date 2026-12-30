@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
-import { npmCommand } from "./commands.js";
+import { npmCliPath, npmCommand } from "./commands.js";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseProvenance } from "./provenance.js";
@@ -31,7 +31,10 @@ import {
 } from "./generated-corpus-evidence.js";
 import { validateMarkdownStream } from "../src/events.js";
 import { qualifyRuntime } from "./qualify-runtime.js";
-import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
+import {
+  layoutNpmEnvironment,
+  qualifyMinimalConsumer,
+} from "./qualify-minimal-consumer.js";
 import { encodeConsumerLayoutReport } from "./ci-consumer.js";
 import {
   installedLayoutContext,
@@ -322,30 +325,12 @@ try {
     const home = join(temporary, `home-${layout}`);
     mkdirSync(install, { recursive: true });
     mkdirSync(home);
-    const config = join(home, "npmrc");
+    const environment = layoutNpmEnvironment(home, process.env);
+    if (coreOnly) environment.NPM_CONFIG_OMIT = "optional";
     writeFileSync(
-      config,
+      environment.NPM_CONFIG_USERCONFIG,
       "registry=https://registry.npmjs.org/\nignore-scripts=true\naudit=false\nfund=false\n",
     );
-    const environment = {};
-    for (const name of [
-      "SystemRoot",
-      "SYSTEMROOT",
-      "WINDIR",
-      "TEMP",
-      "TMP",
-      "PATH",
-      "Path",
-    ])
-      if (process.env[name]) environment[name] = process.env[name];
-    Object.assign(environment, {
-      HOME: home,
-      USERPROFILE: home,
-      NPM_CONFIG_USERCONFIG: config,
-      NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
-      NPM_CONFIG_CACHE: join(home, "cache"),
-      ...(coreOnly ? { NPM_CONFIG_OMIT: "optional" } : {}),
-    });
     writeFileSync(environment.NPM_CONFIG_GLOBALCONFIG, "");
     writeFileSync(
       join(install, "package.json"),
@@ -621,7 +606,8 @@ try {
       dependencyOnlyConsumer = qualifyMinimalConsumer({
         install,
         root: consumer,
-        environment: { ...process.env, ...runtimeEnvironment },
+        environment,
+        npmCli: process.env.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
         expectedEngine,
       });
       // The corpus clears fixture inputs. Reinstall must preserve this document.

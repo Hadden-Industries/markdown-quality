@@ -6,14 +6,15 @@ import {
   writeFileSync,
   readFileSync,
   mkdirSync,
+  symlinkSync,
   readdirSync,
   rmSync,
   writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { spawnSync } from "node:child_process";
-import { npmCommand } from "../scripts/commands.js";
+import { npmCliPath, npmCommand } from "../scripts/commands.js";
 import { checkLinks, parse } from "../src/analysis.js";
 import { digest, metadata } from "../src/contracts.js";
 import { resultSchemaVersion } from "../src/result-construction.js";
@@ -26,6 +27,7 @@ import { installedFixture } from "./release-payload-fixture.js";
 import { verifyCoreTree } from "../scripts/qualify-distribution-sbom.js";
 import {
   expectedResultVersion,
+  layoutNpmEnvironment,
   qualifyMinimalConsumer,
 } from "../scripts/qualify-minimal-consumer.js";
 import {
@@ -43,6 +45,100 @@ import {
   readHistoricalNative,
   retainedAcceptanceDirectory,
 } from "./frozen-core-consumer.js";
+
+function installedNpm(temp, layout) {
+  const home = join(temp, "home-" + layout);
+  mkdirSync(home);
+  return {
+    environment: layoutNpmEnvironment(home, process.env),
+    npmCli: process.env.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
+  };
+}
+
+for (const layout of ["root", "isolated"])
+  test(
+    layout + " installed npm exec keeps host markers out of the child",
+    (t) => {
+      const temp = mkdtempSync(join(tmpdir(), "markdown-quality-child-"));
+      t.after(() => rmSync(temp, { recursive: true, force: true }));
+      const root = join(temp, layout);
+      const install =
+        layout === "root" ? root : join(root, "tooling", "markdown");
+      const home = join(temp, "home-" + layout);
+      const bin = join(install, "node_modules", ".bin", "markdown-quality");
+      const cli = join(install, "node_modules", "fixture", "src", "cli.js");
+      mkdirSync(home);
+      mkdirSync(dirname(bin), { recursive: true });
+      mkdirSync(dirname(cli), { recursive: true });
+      writeFileSync(
+        join(install, "package.json"),
+        JSON.stringify({ dependencies: { fixture: metadata.version } }),
+      );
+      writeFileSync(
+        join(install, "node_modules", "fixture", "package.json"),
+        JSON.stringify({ name: "fixture", version: metadata.version }),
+      );
+      writeFileSync(cli, "");
+      if (process.platform === "win32")
+        writeFileSync(bin + ".cmd", '"%dp0%\\..\\fixture\\src\\cli.js"');
+      else symlinkSync(cli, bin);
+      // Observe the first real spawn without installing packages or running the corpus.
+      const npmCli = join(temp, "observe.cjs");
+      const observed = join(temp, "observed.json");
+      writeFileSync(
+        npmCli,
+        String.raw`
+      const { HOME, USERPROFILE, NPM_CONFIG_CACHE, NPM_CONFIG_USERCONFIG,
+        NPM_CONFIG_GLOBALCONFIG, NPM_CONFIG_IGNORE_SCRIPTS, PATH, TEMP,
+        MQ_TEST_MARKER } = process.env;
+      require("node:fs").writeFileSync(require("node:path").join(__dirname, "observed.json"),
+        JSON.stringify({ HOME, USERPROFILE, NPM_CONFIG_CACHE, NPM_CONFIG_USERCONFIG,
+          NPM_CONFIG_GLOBALCONFIG, NPM_CONFIG_IGNORE_SCRIPTS, PATH, TEMP,
+          MQ_TEST_MARKER, args: process.argv.slice(2) }));
+      process.exitCode = 42;
+    `,
+      );
+      const settings = {
+        PATH: "fixture-path",
+        TEMP: temp,
+        HOME: home,
+        USERPROFILE: home,
+        NPM_CONFIG_USERCONFIG: join(home, "npmrc"),
+        NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
+        NPM_CONFIG_CACHE: join(home, "cache"),
+      };
+      const environment = {
+        ...settings,
+        MQ_TEST_MARKER: "host-only",
+        NPM_CONFIG_USERCONFIG: "ambient-npmrc",
+      };
+      assert.throws(
+        () =>
+          qualifyMinimalConsumer({
+            install,
+            root,
+            packageName: "fixture",
+            environment,
+            npmCli,
+          }),
+        { actual: 42, expected: 0 },
+      );
+      const child = JSON.parse(readFileSync(observed));
+      assert.equal(child.MQ_TEST_MARKER, undefined);
+      assert.deepEqual(child, {
+        ...settings,
+        NPM_CONFIG_IGNORE_SCRIPTS: "true",
+        args: [
+          "exec",
+          "--offline",
+          "--yes=false",
+          "--",
+          "markdown-quality",
+          "-v",
+        ],
+      });
+    },
+  );
 
 test("consumer results follow the installed artifact contract for either acquisition route", () => {
   const read = (name) =>
@@ -439,11 +535,7 @@ test(
             install,
             root,
             packageName: core.package,
-            environment: {
-              ...env,
-              MARKDOWN_QUALITY_TRUSTED_ROOT: root,
-              MARKDOWN_QUALITY_CANDIDATE_SHA: "obsolete",
-            },
+            ...installedNpm(temp, layout),
             expectedEngine: release.engine,
           }),
         );
@@ -713,6 +805,7 @@ test(
           install,
           root: consumer,
           packageName: core.package,
+          ...installedNpm(temp, layout),
         }),
       );
       assert.equal(minimal.layout, layout);
