@@ -13,7 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { consumer } from "./helpers.js";
@@ -52,73 +53,18 @@ test("paired policies, data-only fixtures and Ubuntu provenance pass offline che
   }
 });
 
-test("corpus driver maps historical controls onto the selected formatter vocabulary", (t) => {
-  const root = consumer(t);
-  const cli = join(root, "fixture.mjs");
-  const driver = fileURLToPath(
-    new URL("../scripts/performance-check.mjs", import.meta.url),
-  );
-  writeFileSync(
-    join(root, "package.json"),
-    JSON.stringify({
-      name: "@hadden-industries/markdown-quality",
-      version: "4.1.0",
-      type: "module",
-      exports: "./fixture.mjs",
-    }),
-  );
-  writeFileSync(
-    cli,
-    "export async function runQuality(options) { return { ...options, exitCode: 0 }; }",
-  );
-  const controls = {
-    documentDiagnostics: null,
-    nativeMs: 1200,
-    nativeOutputBytes: 2400,
-    stagingMs: 600,
-    stagingOutputBytes: 1234,
-  };
-  const expected = {
-    wasm: {
-      maxDocumentDiagnostics: null,
-      sentenceFormatterTimeoutMs: 1200,
-      maxSentenceFormatterOutputBytes: 2400,
-      privateDirectoryAccessTimeoutMs: 600,
-      maxPrivateDirectoryCommandOutputBytes: 1234,
-    },
-    native: {
-      maxDocumentDiagnostics: null,
-      nativeInvocationTimeoutMs: 1200,
-      maxNativeOutputBytes: 2400,
-      nativeStagingAccessTimeoutMs: 600,
-      maxNativeStagingCommandOutputBytes: 1234,
-    },
-  };
-  for (const [backend, limits] of Object.entries(expected)) {
-    const result = execFileSync(
-      process.execPath,
-      [
-        driver,
-        cli,
-        root,
-        JSON.stringify(controls),
-        "unused",
-        "policy.json",
-        backend,
-      ],
-      { encoding: "utf8" },
-    );
-    assert.deepEqual(JSON.parse(result).analyzerLimits, limits);
-  }
-});
+const config = ".markdown-quality-trusted-inputs/policy.json";
+const owner = fileURLToPath(new URL("../package.json", import.meta.url));
+const version = JSON.parse(readFileSync(owner)).version;
+const cliPath = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+const driver = fileURLToPath(
+  new URL("../scripts/performance-check.mjs", import.meta.url),
+);
 
 test("corpus driver rejects a different installed SDK before imports or validation", (t) => {
   const root = consumer(t);
   const name = "@hadden-industries/markdown-quality";
   const cli = join(root, "fixture.mjs");
-  const driver = fileURLToPath(
-    new URL("../scripts/performance-check.mjs", import.meta.url),
-  );
   const packageRoot = join(root, "node_modules", name);
   mkdirSync(packageRoot, { recursive: true });
   writeFileSync(
@@ -145,11 +91,15 @@ test("corpus driver rejects a different installed SDK before imports or validati
       [root, "{}"],
       ["--validate-result", input],
     ]) {
-      const observed = spawnSync(process.execPath, [driver, cli, ...args], {
-        encoding: "utf8",
-        timeout: 5000,
-        windowsHide: true,
-      });
+      const observed = spawnSync(
+        process.execPath,
+        [driver, cli, ...args, config, "", root, "5.0.0"],
+        {
+          encoding: "utf8",
+          timeout: 5000,
+          windowsHide: true,
+        },
+      );
       assert.equal(observed.stdout, "", observed.stderr);
       assert.equal(observed.status, 1, observed.stderr);
       assert.match(observed.stderr, expected);
@@ -164,49 +114,9 @@ test("corpus driver rejects a different installed SDK before imports or validati
     [root, "{}"],
     ["--validate-result", input],
   ]) {
-    const observed = spawnSync(process.execPath, [driver, cli, ...args], {
-      encoding: "utf8",
-      timeout: 5000,
-      windowsHide: true,
-    });
-    assert.equal(observed.stdout, "", observed.stderr);
-    assert.equal(observed.status, 1, observed.stderr);
-    assert.match(observed.stderr, /No package manifest owns/u);
-  }
-});
-
-test("paired driver rejects a retired nested SDK before operations and validators", (t) => {
-  const root = consumer(t);
-  const name = "@hadden-industries/markdown-quality";
-  const install = join(root, "node_modules", name);
-  const driver = fileURLToPath(
-    new URL("../scripts/paired-performance-driver.mjs", import.meta.url),
-  );
-  const spec = join(root, "spec.json");
-  const artifact = join(root, "output.json");
-  mkdirSync(install, { recursive: true });
-  writeFileSync(
-    join(root, "package.json"),
-    JSON.stringify({ name, version: "4.1.0" }),
-  );
-  writeFileSync(
-    join(install, "package.json"),
-    JSON.stringify({ name, version: "4.0.1", exports: "./index.mjs" }),
-  );
-  writeFileSync(
-    join(install, "index.mjs"),
-    "process.stdout.write('wrong paired SDK reached');",
-  );
-  writeFileSync(spec, "{}");
-  writeFileSync(artifact, "{}");
-  for (const action of [
-    "sdk",
-    "validate-result",
-    "validate-reviewed-corpus-result",
-  ]) {
     const observed = spawnSync(
       process.execPath,
-      [driver, action, root, "wasm", spec, artifact],
+      [driver, cli, ...args, config, "", root, "5.0.0"],
       {
         encoding: "utf8",
         timeout: 5000,
@@ -215,21 +125,16 @@ test("paired driver rejects a retired nested SDK before operations and validator
     );
     assert.equal(observed.stdout, "", observed.stderr);
     assert.equal(observed.status, 1, observed.stderr);
-    assert.match(observed.stderr, /4\.0\.1.*retired/u);
+    assert.match(observed.stderr, /No package manifest owns/u);
   }
 });
 
-test("paired driver selects the admitted SDK and rejects a different direct source owner", (t) => {
+test("generated driver selects the admitted SDK and rejects a different linked CLI owner", (t) => {
   const root = consumer(t);
   const name = "@hadden-industries/markdown-quality";
-  const driver = fileURLToPath(
-    new URL("../scripts/paired-performance-driver.mjs", import.meta.url),
-  );
-  const spec = join(root, "spec.json");
-  const output = join(root, "workers.json");
   const metadata = {
     name,
-    version: "4.1.0",
+    version: "5.0.0",
     type: "module",
     exports: "./sdk.mjs",
   };
@@ -238,38 +143,9 @@ test("paired driver selects the admitted SDK and rejects a different direct sour
     join(root, "sdk.mjs"),
     "export const runQuality=()=>({exitCode:0,result:'same-package SDK'});",
   );
-  writeFileSync(join(root, "document.md"), "Source.\n");
-  writeFileSync(
-    spec,
-    JSON.stringify({ root, files: ["document.md"], mode: "check" }),
-  );
-  const run = (action) =>
-    spawnSync(
-      process.execPath,
-      [driver, action, root, "native", spec, output, "", metadata.version],
-      {
-        encoding: "utf8",
-        timeout: 5000,
-        windowsHide: true,
-      },
-    );
-  const sdk = run("sdk");
-  assert.equal(sdk.status, 0, sdk.stderr);
-  assert.equal(JSON.parse(sdk.stdout).result, "same-package SDK");
   mkdirSync(join(root, "src"));
   writeFileSync(join(root, "src", "package.json"), JSON.stringify(metadata));
-  writeFileSync(
-    join(root, "src", "native-tool.js"),
-    "process.stdout.write('wrong direct source reached'); export const resolveTool=()=>null; export const runNative=()=>[];",
-  );
-  const direct = run("direct");
-  assert.equal(direct.stdout, "", direct.stderr);
-  assert.equal(direct.status, 1, direct.stderr);
-  assert.match(direct.stderr, /Resolved package source does not belong/u);
-
-  const corpusDriver = fileURLToPath(
-    new URL("../scripts/performance-check.mjs", import.meta.url),
-  );
+  writeFileSync(join(root, "src", "cli.js"), "export {};");
   const nested = join(root, "src");
   writeFileSync(
     join(nested, "sdk.mjs"),
@@ -280,31 +156,19 @@ test("paired driver selects the admitted SDK and rejects a different direct sour
   const corpus = (cli) =>
     spawnSync(
       process.execPath,
-      [
-        corpusDriver,
-        cli,
-        root,
-        "{}",
-        "unused",
-        "",
-        "wasm",
-        "",
-        root,
-        metadata.version,
-      ],
+      [driver, cli, root, "{}", config, "", root, metadata.version],
       { encoding: "utf8", timeout: 5000, windowsHide: true },
     );
   const legitimate = corpus(join(root, "sdk.mjs"));
   assert.equal(legitimate.status, 0, legitimate.stderr);
   assert.equal(JSON.parse(legitimate.stdout).result, "same-package SDK");
-  const linked = corpus(join(link, "native-tool.js"));
+  const linked = corpus(join(link, "cli.js"));
   assert.equal(linked.stdout, "", linked.stderr);
   assert.equal(linked.status, 1, linked.stderr);
   assert.match(linked.stderr, /Resolved CLI does not belong/u);
 });
 
 test("generated check keeps the ordinary refusal separate from the canonical override", (t) => {
-  const config = ".markdown-quality-trusted-inputs/policy.json";
   // A temporary data root may be inside a checkout. Any Git probe here fails.
   const parent = consumer(t, {
     ".git": "invalid gitfile\n",
@@ -316,19 +180,9 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
     }),
   });
   const root = join(parent, "data");
-  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
   const ordinary = spawnSync(
     process.execPath,
-    [
-      fileURLToPath(
-        new URL("../scripts/performance-check.mjs", import.meta.url),
-      ),
-      cli,
-      root,
-      "{}",
-      "",
-      config,
-    ],
+    [driver, cliPath, root, "{}", config, "", join(owner, ".."), version],
     { encoding: "utf8", timeout: 30000, windowsHide: true },
   );
   assert.equal(ordinary.status, 2, ordinary.stderr);
@@ -339,7 +193,6 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
     1000,
   );
   const prefix = join(consumer(t), "check");
-  const owner = fileURLToPath(new URL("../package.json", import.meta.url));
   const observed = spawnSync(
     "python",
     [
@@ -349,12 +202,12 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
       ),
       "--observe-correctness",
       process.execPath,
-      cli,
+      cliPath,
       root,
       prefix,
       config,
       join(owner, ".."),
-      JSON.parse(readFileSync(owner)).version,
+      version,
       "large-document",
     ],
     {
@@ -420,18 +273,14 @@ test("generated check keeps the ordinary refusal separate from the canonical ove
     const validation = spawnSync(
       process.execPath,
       [
-        fileURLToPath(
-          new URL("../scripts/performance-check.mjs", import.meta.url),
-        ),
-        cli,
+        driver,
+        cliPath,
         "--validate-result",
         changed,
-        "",
         config,
-        "first-party",
         "",
         join(owner, ".."),
-        result.package.version,
+        version,
       ],
       { encoding: "utf8", timeout: 30000, windowsHide: true },
     );
@@ -445,12 +294,15 @@ test("maintainer observer measures owned processes and retains genuine findings 
     "a.md": ("x".repeat(121) + "\n\n").repeat(1001).trimEnd() + "\n",
     "b.md": "#   Heading\n\nBeta.\n",
   });
-  // Frozen hosted corpora are Git checkouts. Inventory still needs host Git
-  // when the observer removes PATH before launching the installed analyzer.
-  execFileSync("git", ["-C", root, "init"], { windowsHide: true });
-  execFileSync("git", ["-C", root, "add", "--", "a.md", "b.md"], {
-    windowsHide: true,
-  });
+  mkdirSync(join(root, ".markdown-quality-trusted-inputs"));
+  writeFileSync(
+    join(root, config),
+    JSON.stringify({
+      schemaVersion: 4,
+      preset: "authored-gfm@2",
+      include: ["*.md"],
+    }),
+  );
   const output = mkdtempSync(join(tmpdir(), "markdown-quality-observer-test-"));
   t.after(() => rmSync(output, { recursive: true, force: true }));
   const prefix = join(output, "sample");
@@ -462,9 +314,13 @@ test("maintainer observer measures owned processes and retains genuine findings 
       ),
       "--observe",
       process.execPath,
-      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      cliPath,
       root,
       prefix,
+      config,
+      join(owner, ".."),
+      version,
+      "large-document",
     ],
     {
       timeout: 30000,
@@ -498,7 +354,24 @@ test("maintainer observer measures owned processes and retains genuine findings 
   assert.ok(report.userCpuMsIncludingDriver > 0);
   assert.ok(report.workerCount > 0);
   assert.deepEqual(report.errors, []);
-  const quality = JSON.parse(readFileSync(prefix + ".stdout.json", "utf8"));
+  const resultBytes = readFileSync(prefix + ".stdout.json");
+  const workers = readFileSync(prefix + ".workers.json");
+  const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  assert.equal(report.resultSha256, sha256(resultBytes));
+  assert.equal(report.resultBytes, resultBytes.length);
+  assert.equal(report.workerCountSha256, sha256(workers));
+  assert.deepEqual(JSON.parse(workers), { workers: report.workerCount });
+  assert.equal(result.stdout, resourceBytes.toString("utf8"));
+  assert.equal(resultBytes.at(-1), 10);
+  assert.ok(!resultBytes.includes(13));
+  const quality = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(resultBytes),
+  );
+  assert.equal(report.diagnosticCount, quality.diagnostics.length);
+  assert.deepEqual(report.diagnosticsByRule, {
+    "quality/long-prose-line": 1001,
+    layout: 1,
+  });
   assert.equal(
     quality.configuration.analyzerLimits.maxDocumentDiagnostics,
     null,
@@ -509,11 +382,11 @@ test("maintainer observer measures owned processes and retains genuine findings 
   );
   assert.equal(quality.configuration.analyzerLimits.maxTotalDiagnostics, 10000);
   assert.equal(
-    report.diagnostics.filter((d) => d.severity === "info").length,
+    quality.diagnostics.filter((d) => d.severity === "info").length,
     1001,
   );
   assert.deepEqual(
-    report.diagnostics
+    quality.diagnostics
       .filter((d) => d.severity !== "info")
       .map(({ path, rule }) => [path, rule]),
     [["b.md", "layout"]],
@@ -529,7 +402,10 @@ test("maintainer observer measures owned processes and retains genuine findings 
   assert.match(quality.engine.sourceSha256, /^[a-f0-9]{64}$/u);
   assert.deepEqual(report.engine, quality.engine);
   assert.equal(report.resultSchemaVersion, quality.schemaVersion);
-  assert.deepEqual(report.analyzerLimits, quality.configuration.analyzerLimits);
+  assert.equal(
+    report.effectiveConfigurationSha256,
+    quality.effectiveConfigurationSha256,
+  );
 
   const invalid = join(output, "invalid.json");
   delete quality.engine;
@@ -537,12 +413,14 @@ test("maintainer observer measures owned processes and retains genuine findings 
   const validation = spawnSync(
     process.execPath,
     [
-      fileURLToPath(
-        new URL("../scripts/performance-check.mjs", import.meta.url),
-      ),
-      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      driver,
+      cliPath,
       "--validate-result",
       invalid,
+      config,
+      "",
+      join(owner, ".."),
+      version,
     ],
     { encoding: "utf8", windowsHide: true },
   );
@@ -588,6 +466,10 @@ test(
         cli,
         root,
         join(root, "interrupted"),
+        config,
+        root,
+        "5.0.0",
+        "large-document",
       ],
       { detached: true, stdio: "ignore" },
     );

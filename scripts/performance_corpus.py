@@ -118,40 +118,6 @@ def snapshot_manifest(root, revision, git_source):
     return _verified_manifest(revision, tree, object_format, expected, observed)
 
 
-def checkout_manifest(root, revision):
-    """Match the actual checkout root, index and tracked bytes to the committed tree."""
-    root = Path(root)
-    if not root.is_dir() or root.is_symlink() or root.is_junction():
-        raise ValueError("Corpus checkout root must be a real directory.")
-    top = Path(_git(root, "rev-parse", "--show-toplevel").decode("utf-8").strip())
-    if top.resolve(strict=True) != root.resolve(strict=True):
-        raise ValueError("Corpus working directory is not its checkout root.")
-    if _git(root, "rev-parse", "HEAD").decode("ascii").strip() != revision:
-        raise ValueError("Corpus checkout HEAD differs from the accepted revision.")
-    tree, object_format, expected = _tree(root, revision)
-    index = {}
-    for entry in _git(root, "ls-files", "--stage", "-z").split(b"\0"):
-        if not entry:
-            continue
-        attributes, name_bytes = entry.split(b"\t", 1)
-        mode, object_id, stage = attributes.decode("ascii").split()
-        name = name_bytes.decode("utf-8")
-        if stage != "0" or name in index:
-            raise ValueError(f"Corpus index has an unresolved or duplicate entry: {name}")
-        index[name] = (mode, object_id)
-    if index != expected:
-        raise ValueError("Corpus index differs from the accepted Git tree.")
-    observed = {}
-    for name in expected:
-        path = root
-        for part in name.split("/")[:-1]:
-            path /= part
-            if not path.is_dir() or path.is_symlink() or path.is_junction():
-                raise ValueError(f"Linked or missing checkout directory: {name}")
-        observed[name] = root / name
-    return _verified_manifest(revision, tree, object_format, expected, observed)
-
-
 def _verified_manifest(revision, tree, object_format, expected, observed):
     records = []
     for name in sorted(expected):

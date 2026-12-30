@@ -42,16 +42,14 @@ test("a completed empty native inventory still needs verified authority and ever
   });
   native("git", ["init", "--quiet"], { cwd: root });
 
-  // Rehearse the shared checker before the collector retires the gzip reports.
-  async function check(
-    authorities,
-    requiredOutputs = [],
-    minimumDocuments = 0,
-  ) {
-    config.nativeSources[0].minimumDocuments = minimumDocuments;
+  assert.equal(config.nativeSources[0].minimumDocuments, 0);
+  async function check(authorities, requiredOutputs = [], minimumDocuments) {
+    const selected = structuredClone(config);
+    if (minimumDocuments !== undefined)
+      selected.nativeSources[0].minimumDocuments = minimumDocuments;
     writeFileSync(
       join(root, ".json-quality.json"),
-      JSON.stringify(config, null, 2) + "\n",
+      JSON.stringify(selected, null, 2) + "\n",
     );
     const session = await openJsonRepositorySession({
       root,
@@ -99,8 +97,14 @@ test("a completed empty native inventory still needs verified authority and ever
   await assert.rejects(check([pin], [], 1), {
     code: "census-provider-minimum",
   });
-  for (const file of ["release-manifest.json", "source-sbom.cdx.json"]) {
-    const path = `${packed}/${file}`;
+  const outputs = ["release-manifest.json", "source-sbom.cdx.json"].map(
+    (file) => packed + "/" + file,
+  );
+  await assert.rejects(
+    check([pin], outputs),
+    /Missing required generated JSON/u,
+  );
+  for (const path of outputs) {
     await assert.rejects(check([pin], [path]), {
       message: `Missing required generated JSON: ${path}`,
     });

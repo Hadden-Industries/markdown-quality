@@ -120,8 +120,8 @@ function packedObligations(root) {
   return { authorities, members };
 }
 
-/** Reconcile only the packed namespace. Earlier native sources and historical
- * reports retain their existing admission contracts.
+/** Reconcile only the packed namespace. Historical native source archives
+ * retain their existing admission contract.
  */
 function checkPacked(remaining, entry, type) {
   if (

@@ -80,9 +80,9 @@
     {
       "id": "repository-evidence",
       "provider": "repositoryEvidence",
-      "owner": "Performance evidence owners",
-      "reason": "Admit the two original compressed correctness reports before shared analysis.",
-      "minimumDocuments": 2
+      "owner": "Package archive owners",
+      "reason": "Verify every eligible archive member when packages exist. A source-only checkout has no packed members.",
+      "minimumDocuments": 0
     }
   ]
 }

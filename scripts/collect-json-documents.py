@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Stream original JSON bytes after the existing native owners admit them.
 
-Archive and historical-oracle admission retain their existing finite domain
-bounds. This transport adds no growing document/result collection or base64 copy;
+Archive admission retains its existing finite domain bounds.
+This transport adds no growing document/result collection or base64 copy;
 the shared engine owns JSON quality and cumulative source/census accounting.
 """
 
@@ -87,9 +87,6 @@ def authority_paths():
     yield "package.json"
     if schema < 3:
         yield "assets/tool-manifest.json"
-    yield "test/fixtures/performance-oracles.json"
-    for name in ("owlapi", "webvowl"):
-        yield f"test/fixtures/performance-incumbents/{name}.json.gz"
     for platform, _ in platforms:
         yield f"packages/{platform}/MPL-SOURCE.tar.xz"
     release = release_inventory(package, schema, platforms)
@@ -102,16 +99,7 @@ def authority_paths():
 
 def admitted_documents():
     archive_owner = load("json_package_archive", "package-archive.py")
-    performance_owner = load("json_performance_evidence", "qualify-performance.py")
     package, schema, platforms = source_family()
-    for name in ("owlapi", "webvowl"):
-        path = f"test/fixtures/performance-incumbents/{name}.json.gz"
-        source = read_owned(path)
-        body = performance_owner.load_incumbent_bytes(name)
-        if read_owned(path) != source:
-            raise ValueError("Incumbent changed during admission")
-        yield path, name + ".json", body, identity(path, source)
-        del body, source
     for platform, spec in platforms:
         path = f"packages/{platform}/MPL-SOURCE.tar.xz"
         source = read_owned(path)

@@ -81,7 +81,7 @@ class PairedGateTests(unittest.TestCase):
 
     def test_memory_metric_is_bound_to_the_host(self):
         verify = FIRST_PARTY["verify_memory_metric"]
-        metrics = FIRST_PARTY["observer"]["MEMORY_METRICS"]
+        metrics = FIRST_PARTY["history"].MEMORY_METRICS
         for system, other in (("win32", "linux"), ("linux", "win32")):
             run = {"host": {"system": system}, "memoryMetric": metrics[system]}
             verify(run)
@@ -150,65 +150,21 @@ class PairedGateTests(unittest.TestCase):
 
 
 class FirstPartyPairedGateTests(unittest.TestCase):
-    def test_retired_first_party_observer_never_builds_a_legacy_cli_command(self):
-        observe = FIRST_PARTY["observe"]
-        spec = {"method": "cli", "root": "fixture", "inputSha256": {}, "mode": "check", "files": []}
-        with patch.dict(observe.__globals__, read=lambda _: spec), \
-                patch.dict(observe.__globals__["legacy"], cli_path=Mock(side_effect=AssertionError("CLI lookup"))):
-            for instrument in (False, True):
-                with self.subTest(instrument=instrument), self.assertRaisesRegex(ValueError, "retired"):
-                    observe("node", Path("package"), "first-party", {"version": "5.0.0"},
-                            Path("spec.json"), Path("output"), instrument)
-
-    def test_paired_corpus_uses_sdk_validation_after_the_versioned_oracle(self):
-        observe = FIRST_PARTY["observe"]
-        state = observe.__globals__
-        observer = state["observer"]
-        spec_path = Path("owlapi/spec.json")
-        output = Path("arm")
-        identity = {"version": "4.0.1"}
-        result = {"package": {"version": "4.0.1"}, "engine": {"backend": "wasm"}}
-        spec = {"method": "corpus", "root": "corpus", "oracle": "incumbent.json", "config": "config.json", "exitCode": 1}
-        originals = {spec_path: spec, output / "worker-count.json": {"workers": 1}}
-        verify_identity = Mock()
-        verify_corpus = Mock(return_value="c" * 64)
-        validator = Mock()
-        stdout_sha256 = "a" * 64
-        with patch.dict(state, read=originals.__getitem__, write=Mock(), verify_inputs=Mock(),
-                        file_digest=Mock(return_value=Mock(hexdigest=Mock(return_value=stdout_sha256))),
-                        pinned_bytes=Mock(return_value=json.dumps(result).encode()), verify_report_identity=verify_identity,
-                        corpus_additions=verify_corpus, outcome_digest=Mock()), \
-             patch.dict(observer, isolated_environment=Mock(return_value={}), performance_command=Mock(),
-                        observe_process=Mock(return_value=(1, 1, {"timedOut": False, "activeDescendants": 0})),
-                        result_telemetry=Mock(return_value={})), \
-             patch.dict(state["legacy"], cli_path=Mock(), verify_public_workload=Mock()), \
-             patch.object(state["subprocess"], "run", validator):
-            observe("node", Path("package"), "wasm", identity, spec_path, output)
-        verify_identity.assert_called_once_with(result, "wasm", identity)
-        verify_corpus.assert_called_once_with("owlapi", Path("incumbent.json"), spec, result)
-        self.assertEqual(validator.call_args.args[0][2], "validate-reviewed-corpus-result")
-        self.assertEqual(validator.call_args.args[0][-2:], [str(output / "stdout.json"), stdout_sha256])
-
     def test_retired_entrypoints_refuse_before_reading_or_launching(self):
         main = FIRST_PARTY["main"]
         state = main.__globals__
-        operation = Mock()
-        owned = Mock()
         read = Mock()
         for action in ("--observe", "--observe-workers", "--prepare-only", "--admit-release"):
             with self.subTest(action=action), \
                  patch.object(sys, "argv", ["pairs", action, "node", "package", "wasm", "run", "spec", "output"]), \
-                 patch.dict(state, observe=operation, read=read), \
-                 patch.dict(state["observer"], observe_in_owned_scope=owned), \
+                 patch.dict(state, read=read), \
                  self.assertRaises(SystemExit) as refused:
                 main()
             self.assertEqual(refused.exception.code, 2)
-        operation.assert_not_called()
-        owned.assert_not_called()
         read.assert_not_called()
 
     def test_corpus_review_preserves_order_and_raw_source_names(self):
-        verify = FIRST_PARTY["observer"]["verify_corpus_diagnostics"]
+        verify = FIRST_PARTY["history"].verify_corpus_diagnostics
         kept = {"source": "quality", "rule": "one", "line": 2}
         added = {"source": "snapper", "rule": "fused", "line": 7}
         current = {**added, "source": "sentence", "line": 8}

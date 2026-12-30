@@ -40,7 +40,7 @@ import { bindStagingReconciliation } from "../scripts/release-staging-evidence.j
 import { consumer, measuredCorpusOriginal } from "./helpers.js";
 import { fixtureJobLabels } from "./node-matrix-fixture.js";
 import { repositoryPython } from "../scripts/python-target.js";
-import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import corpusOracles from "../scripts/performance-oracles.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const json = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n");

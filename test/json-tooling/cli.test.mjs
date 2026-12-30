@@ -40,7 +40,7 @@ function runRepositoryCli(args) {
   return { requestId, events, terminal: events.at(-1) };
 }
 
-test("the repository CLI checks its own root and includes required one-core and retained performance evidence", () => {
+test("the repository CLI checks its own root and includes all required one-core evidence", () => {
   const { requestId, events, terminal } = runRepositoryCli(["check"]);
   assert.equal(terminal.type, "execution-terminal");
   assert.equal(terminal.schemaVersion, 7);
@@ -78,7 +78,7 @@ test("the repository CLI checks its own root and includes required one-core and 
     .map(({ path }) => `${packed}/${core.filename}!/package/${path}`);
   assert.equal(new Set(expectedMembers).size, expectedMembers.length);
   assert.deepEqual(
-    paths.filter((path) => path.includes(".tgz!/")).sort(),
+    paths.filter((path) => path.includes("!/")).sort(),
     expectedMembers.sort(),
   );
   for (const path of [
@@ -88,8 +88,6 @@ test("the repository CLI checks its own root and includes required one-core and 
 
     `${packed}/${core.filename}!/package/package.json`,
     `${packed}/${core.filename}!/package/assets/source-identity.json`,
-    "test/fixtures/performance-incumbents/owlapi.json.gz!/owlapi.json",
-    "test/fixtures/performance-incumbents/webvowl.json.gz!/webvowl.json",
   ])
     assert.ok(paths.includes(path), path);
   assert.ok(paths.every((path) => !path.includes("MPL-SOURCE.tar.xz!/")));

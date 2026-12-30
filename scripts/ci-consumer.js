@@ -24,7 +24,7 @@ import {
 } from "./runner-policy.js";
 import { repository } from "./release-identity.js";
 import { verifyGeneratedCorpusEvidence } from "./generated-corpus-evidence.js";
-import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
+import corpusOracles from "./performance-oracles.json" with { type: "json" };
 
 function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
   assert.equal(

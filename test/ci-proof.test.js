@@ -75,7 +75,7 @@ import {
   releaseContract,
   requiresCorpusMeasurements,
 } from "../scripts/release-coordinates.js";
-import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import corpusOracles from "../scripts/performance-oracles.json" with { type: "json" };
 import { artifactLimits } from "../scripts/artifact-policy.js";
 import {
   example,

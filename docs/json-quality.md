@@ -90,7 +90,6 @@ The Windows reports contain no corresponding non-NFC strings, so they receive no
 
 A new non-NFC value fails checking; native documents cannot be changed by the generic writers.
 Native npm locks retain their own writer and the required root-package empty key.
-Historical compressed correctness reports receive ordinary JSON presentation; their native reader verifies the pre-existing full-result hashes without regenerating correctness or performance claims.
 
 ## Producers and mandatory gates
 
@@ -105,21 +104,25 @@ The archive reader reconciles complete tar membership, member sizes and hashes a
 It rejects traversal, links, case aliases, duplicates and excessive compressed or expanded input.
 
 The supplier has separate authority, inventory and document streams, with one child process active at a time.
-Each phase has a 60-second deadline; metadata/payload frames are at most 64 KiB, pending framing bytes at most 256 KiB and stderr at most 64 KiB.
+Each phase has a 60-second deadline.
+Metadata frames and payload fragments are each limited to 65,536 bytes, pending framing bytes to 256 KiB and stderr to 64 KiB.
 
 Explicit phase/document completion, successful child exit and native census closure are required; EOF alone cannot pass.
 No base64 envelope or growing complete-document array crosses this boundary.
-Existing native owners retain their finite archive/oracle admission bounds; their domain allocations are distinct from the shared managed ledger.
+Existing native owners retain their finite archive admission bounds.
+Their domain allocations are distinct from the shared managed ledger.
 
 Per-source limits do not promise that every maximum-sized combination fits the shared aggregate budget; exceeding a boundary fails the complete check.
 For historical native families, the nested MPL source must equal the original source archive admitted for that generation.
-The package phase requires the complete core archive, its bound file identities and closed provider census.
 
-The explicit frozen-report presentation command retains only its two selected inputs under the shared 2 MiB finite writer capability, then closes native admission before formatting.
-Its measured largest input has 87,991 indexed values and requires 408,759,816 accounted formatter bytes; that owning command explicitly selects a 512 MiB managed workspace.
+In a fresh v5 checkout without a release manifest, `check:json` admits `package.json` as an authority and allows zero native documents.
+The inventory and document streams must still complete explicitly.
+The ordinary filesystem checks still run.
 
-It verifies the original full-result oracles before and after guarded replacement, without regenerating answers or performance observations.
-This explicit writer allowance does not change ordinary checker defaults or permit generic writes to archived evidence.
+When a release manifest is present, the provider verifies the package names and versions and derives the approved set of eligible JSON members from the manifest inventory independently of the Python supplier.
+It checks archive identities and requires both the inventory and the document stream to cover that exact set, even if the supplier omits the same member from both streams.
+The package qualifier requires both `release-manifest.json` and the source SBOM (`source-sbom.cdx.json`).
+Missing outputs fail qualification.
 
 `check:full` requires the actual package check and a final complete-root result after product generators.
 Hosted CI and release qualification run serialization identity lint during source admission.

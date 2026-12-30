@@ -15,36 +15,29 @@ function packageIdentity(directory) {
   return { directory, name, version };
 }
 
-function requireIdentity(identity, expectedVersion = identity.version) {
+export function performancePackage(root, expectedVersion) {
+  const identity = packageIdentity(realpathSync.native(root));
   if (
     identity.name !== packageName ||
     typeof identity.version !== "string" ||
-    identity.version.length === 0 ||
+    !identity.version.startsWith("5.") ||
     identity.version !== expectedVersion
   )
     throw new Error("Unexpected performance package identity.");
   return identity;
 }
 
-export function performancePackage(root, expectedVersion) {
-  return requireIdentity(
-    packageIdentity(realpathSync.native(root)),
-    expectedVersion,
-  );
-}
-
 export function performanceEntry(path, admitted, description) {
   const entry = realpathSync.native(path);
   for (let directory = dirname(entry); ; directory = dirname(directory)) {
     if (basename(directory).toLowerCase() === "node_modules") break;
-    if (directory === admitted?.directory) return { entry, owner: admitted };
+    if (directory === admitted.directory) return { entry, owner: admitted };
     if (existsSync(join(directory, "package.json"))) {
-      const owner = packageIdentity(directory);
-      if (admitted)
-        throw new Error(
-          description + " does not belong to the intended CLI package.",
-        );
-      return { entry, owner: requireIdentity(owner) };
+      // Preserve the explicit retirement refusal for nested 4.0.1 installations.
+      packageIdentity(directory);
+      throw new Error(
+        description + " does not belong to the intended CLI package.",
+      );
     }
     if (directory === dirname(directory)) break;
   }

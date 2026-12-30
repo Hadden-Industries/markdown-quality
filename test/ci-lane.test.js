@@ -19,7 +19,7 @@ import {
   nodeSupport,
   resolveQualificationMatrix,
 } from "../scripts/node-matrix.js";
-import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import corpusOracles from "../scripts/performance-oracles.json" with { type: "json" };
 import { measuredCorpusOriginal } from "./helpers.js";
 
 const repository = "Hadden-Industries/markdown-quality";

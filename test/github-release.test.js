@@ -238,7 +238,6 @@ test(
       ".python-version",
       "assets/node-support.json",
       "assets/tool-manifest.json",
-      "test/fixtures/performance-oracles.json",
       "test/fixtures/performance-workloads.json",
       "schemas/execution.schema.json",
       "schemas/configuration.schema.json",

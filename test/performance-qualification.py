@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the qualifier's oracle admission, correctness and measurement."""
-import gzip
 from io import BytesIO
 import importlib.util
-import inspect
 import json
 import os
 from pathlib import Path
@@ -18,6 +16,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import performance_history as history
 import performance_workloads as workloads
 spec = importlib.util.spec_from_file_location("qualifier", ROOT / "scripts/qualify-performance.py")
 qualifier = importlib.util.module_from_spec(spec)
@@ -80,8 +79,7 @@ class GeneratedTests(unittest.TestCase):
                 return case
 
             fresh = qualifier._fresh_observer
-            def launch(command, prefix, *, generated):
-                self.assertTrue(generated)
+            def launch(command, prefix):
                 name = command[-1]
                 case = staged[name]
                 self.assertEqual(command[-4:], [POLICY_PATH, str(package), "5.0.0", name])
@@ -108,10 +106,10 @@ time.sleep(10)
 '''
 observer.observe_process([sys.executable, "-B", "-c", child, str(os.getpid()), str(os.getppid())],
                          prefix.parent, os.environ, prefix.with_suffix(".stdout.json"),
-                         prefix.with_suffix(".stderr.txt"), generated=True)
+                         prefix.with_suffix(".stderr.txt"))
 """
                     return fresh([sys.executable, "-B", "-c", script, str(root / "ready"),
-                                  qualifier.__file__, str(prefix)], prefix, generated=True)
+                                  qualifier.__file__, str(prefix)], prefix)
                 if change == "term":
                     handler = signal.getsignal(signal.SIGTERM)
                     self.assertTrue(callable(handler))
@@ -363,7 +361,7 @@ while Path(sys.argv[1]).read_bytes() != b'ready\\n':
             stderr = root / "child.stderr.txt"
             command = [sys.executable, "-B", "-c", script, str(stderr)]
             code, _, _ = qualifier.observe_process(command, root, os.environ, root / "child.stdout.json",
-                                                   stderr, generated=True)
+                                                   stderr)
             self.assertEqual(code, 0)
 
     def test_short_writes_preserve_the_bounded_prefix(self):
@@ -382,7 +380,7 @@ while Path(sys.argv[1]).read_bytes() != b'ready\\n':
               patch.object(qualifier, "scope_members", return_value=members),
               patch.object(Path, "read_text", side_effect=["VmRSS: 4 kB", FileNotFoundError(),
                                                          "VmRSS: 0 kB", "VmRSS: 8 kB"])):
-            self.assertEqual(qualifier.linux_tree(contributors_only=True), ({os.getpid(): 1, 23: 4}, 12288))
+            self.assertEqual(qualifier.linux_tree(), ({os.getpid(): 1, 23: 4}, 12288))
 
     def test_generated_linux_poll_requires_driver_and_whole_pages_per_contributor(self):
         members = {os.getpid(): 1, 23: 4}
@@ -392,7 +390,7 @@ while Path(sys.argv[1]).read_bytes() != b'ready\\n':
                   patch.object(qualifier, "scope_members", return_value=members),
                   patch.object(Path, "read_text", side_effect=[driver, f"VmRSS: {child} kB"]),
                   self.assertRaises(ValueError)):
-                qualifier.linux_tree(contributors_only=True)
+                qualifier.linux_tree()
 
     def test_generated_linux_process_page_capacity_and_poll_duration(self):
         process = dict(exitCode=1, activeDescendants=0, timedOut=False, resultSha256="a" * 64,
@@ -474,12 +472,10 @@ observer.observe_owned('node', prefix, prefix.parent, prefix, 'policy', False, (
             prefix = Path(temporary) / "validator"
             command = [sys.executable, "-B", "-c", script, qualifier.__file__, str(prefix)]
             with self.assertRaisesRegex(ValueError, "exceeded"):
-                qualifier._fresh_observer(command, prefix, generated=True)
+                qualifier._fresh_observer(command, prefix)
             self.assertEqual(prefix.with_suffix(".driver.stderr.txt").read_bytes(), b"x" * qualifier.OUTPUT_LIMIT)
             process = json.loads(prefix.with_suffix(".process.json").read_bytes())
             self.assertEqual(process["resultSha256"], qualifier.digest(prefix.with_suffix(".stdout.json").read_bytes()))
-            self.assertEqual(qualifier._fresh_observer(command, prefix)["exitCode"], 0)
-            self.assertEqual(prefix.with_suffix(".driver.stderr.txt").stat().st_size, qualifier.OUTPUT_LIMIT + 1)
 
     def test_rejects_deep_errors_before_formatting_resources(self):
         errors = [0] * 20000
@@ -504,11 +500,11 @@ observer.observe_owned('node', prefix, prefix.parent, prefix, 'policy', False, (
     def test_interrupted_driver_is_reaped_without_losing_partial_output(self):
         processes = []
         class ShortDeadline(subprocess.Popen):
-            def communicate(self, *args, **kwargs):
+            def wait(self, *args, **kwargs):
                 if not processes:
                     processes.append(self)
                     kwargs["timeout"] = 1
-                return super().communicate(*args, **kwargs)
+                return super().wait(*args, **kwargs)
 
         with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "Popen", ShortDeadline):
             prefix = Path(temporary) / "aborted"
@@ -540,7 +536,7 @@ observer.observe_owned('node', prefix, prefix.parent, prefix, 'policy', False, (
                        "import pathlib, sys, time; print('started', flush=True); pathlib.Path(sys.argv[1]).touch(); time.sleep(60)",
                        str(marker)]
             with self.assertRaises(KeyboardInterrupt):
-                qualifier._fresh_observer(command, prefix, generated=True)
+                qualifier._fresh_observer(command, prefix)
             self.assertTrue(marker.exists())
             self.assertIsNotNone(processes[0].returncode)
             self.assertEqual(prefix.with_suffix(".driver.stdout.txt").read_bytes().strip(), b"started")
@@ -561,6 +557,14 @@ observer.observe_owned('node', prefix, prefix.parent, prefix, 'policy', False, (
 
 
 class QualificationTests(unittest.TestCase):
+    def test_observer_import_needs_no_fixture_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "scripts" / "qualify-performance.py"
+            script.parent.mkdir()
+            script.write_bytes(Path(qualifier.__file__).read_bytes())
+            spec = importlib.util.spec_from_file_location("standalone", script)
+            spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
     def test_outer_observer_rejects_changed_or_incomplete_admission(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -572,7 +576,7 @@ class QualificationTests(unittest.TestCase):
             refused = [
                 ((str(admitted), "5.0.0"), "differs from the admitted package"),
                 ((str(selected), "5.0.1"), "differs from the admitted package"),
-                ((str(selected),), "requires both package root and version"),
+                ((str(selected), ""), "requires both package root and version"),
             ]
             if sys.platform == "win32":
                 distinct = root / "\N{KELVIN SIGN}elvin"
@@ -585,7 +589,7 @@ class QualificationTests(unittest.TestCase):
                     with self.subTest(action=action, identity=identity):
                         result = subprocess.run(
                             [sys.executable, "-B", qualifier.__file__, action, "unused-node", str(selected / "cli.js"),
-                             str(root), str(output), "", *identity],
+                             str(root), str(output), POLICY_PATH, *identity, "large-document"],
                             capture_output=True, text=True, timeout=10,
                         )
                         self.assertNotEqual(result.returncode, 0)
@@ -593,41 +597,18 @@ class QualificationTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
             self.assertFalse(any(root.glob("output-*")))
 
-    def test_retired_candidate_stops_before_reading_or_launching_comparison(self):
+    def test_retired_candidate_stops_before_launch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "4.0.1"}))
-            cli = root / "src/cli.js"
-            cli.parent.mkdir()
-            cli.write_text("export {};\n")
-            output = root / "observations"
-            with (patch.object(qualifier.sys, "platform", "linux"),
-                  patch.object(qualifier, "observe_in_owned_scope") as own,
-                  patch.object(qualifier, "load_incumbent") as load,
-                  patch.object(qualifier.subprocess, "Popen") as launch,
-                  patch.object(qualifier, "observe_process") as observe):
-                with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
-                    qualifier.qualify("node", str(cli), root / "corpora", output)
+            cli = root / "cli.js"
+            cli.write_text("export {};")
+            with patch.object(qualifier, "observe_in_owned_scope") as own:
                 for measure in (True, False):
-                    with self.subTest(measure=measure):
-                        with self.assertRaisesRegex(ValueError, "4.0.1 corpus measurements are retired"):
-                            qualifier.observe("node", str(cli), root / "corpora", output, measure=measure)
-                load.assert_not_called()
-                launch.assert_not_called()
-                observe.assert_not_called()
+                    with self.subTest(measure=measure), self.assertRaisesRegex(ValueError, "4.0.1.*retired"):
+                        qualifier.observe("node", str(cli), root, root / "output", POLICY_PATH,
+                                          str(root), "4.0.1", "large-document", measure=measure)
                 own.assert_not_called()
-                self.assertFalse(output.exists())
-
-            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
-            with patch.object(qualifier, "observe_in_owned_scope", return_value="owned") as own:
-                self.assertEqual(qualifier.observe("node", str(cli), root, output), "owned")
-                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, True,
-                                            (root, "5.0.0"))
-                own.reset_mock()
-                self.assertEqual(qualifier.observe("node", str(cli), root, output, None, str(root), "5.0.0",
-                                                   measure=False), "owned")
-                own.assert_called_once_with(qualifier.observe_owned, "node", str(cli), root, output, None, False,
-                                            (root, "5.0.0"))
 
     def test_validator_keeps_the_timed_corpus_package_admission(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -637,209 +618,52 @@ class QualificationTests(unittest.TestCase):
             (package / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": "5.0.0"}))
             entry, admitted = qualifier.measurement_cli(cli)
             measured = []
-            def observe(command, _cwd, _environment, stdout, stderr, *, measure, generated):
+            def observe(command, _cwd, _environment, stdout, stderr, *, measure):
                 self.assertTrue(measure)
-                self.assertFalse(generated)
                 measured.append(command)
                 stdout.write_text(json.dumps({
                     "schemaVersion": 7, "package": {"version": "5.0.0"}, "tools": {},
-                    "configuration": None, "outcome": "clean", "exitCode": 0,
+                    "engine": {}, "effectiveConfigurationSha256": "",
+                    "operationStatus": "completed", "qualityStatus": "clean", "exitCode": 0,
                     "selection": {"files": []}, "diagnostics": [], "errors": [],
                 }))
                 stderr.write_bytes(b"")
-                Path(command[8]).write_text('{"workers":0}')
+                Path(command[6]).write_text('{"workers":1}')
                 return 0, 1, {"timedOut": False, "activeDescendants": 0}
-            with (patch.object(qualifier, "trusted_host_git", return_value="host-git"),
+            with (patch.object(qualifier.sys, "stdout", SimpleNamespace(buffer=BytesIO())),
                   patch.object(qualifier, "observe_process", side_effect=observe),
                   patch.object(qualifier.subprocess, "run") as validate):
-                qualifier.observe_owned("node", entry, package, package / "output", None, True, admitted)
+                qualifier.observe_owned("node", entry, package, package / "output", POLICY_PATH, True,
+                                        admitted, "large-document")
             self.assertEqual(len(measured), 1)
             self.assertEqual(validate.call_count, 1)
             validator = validate.call_args.args[0]
             self.assertEqual(validator[:3], measured[0][:3])
             self.assertEqual(validator[3:5], ["--validate-result", str(package / "output.stdout.json")])
-            self.assertEqual(validator[9:11], measured[0][9:11])
-            self.assertEqual(validator[9:11], [str(package), "5.0.0"])
+            self.assertEqual(validator[7:], measured[0][7:])
+            self.assertEqual(validator[7:], [str(package), "5.0.0"])
 
-    def test_complete_reports_match_preexisting_oracles(self):
-        for name in qualifier.CORPORA:
-            result = qualifier.load_incumbent(name)
-            expected = qualifier.ORACLES["corpora"][name]
-            self.assertEqual(len(result["diagnostics"]), expected["diagnosticCount"])
-            self.assertEqual(len(result["selection"]["files"]), expected["selected"])
-            self.assertEqual(result["errors"], [])
+    def test_historical_result_normalizes_only_version(self):
+        original = b'{"diagnostics":[{"line":1}],"package":{"version":"<candidate>"}}'
+        pin = {"resultSha256WithoutVersion": qualifier.digest(original)}
+        result = original.replace(b"<candidate>", b"3.0.0")
+        history.verify_incumbent_result("example", result, pin)
+        with self.assertRaisesRegex(ValueError, "retained full oracle"):
+            history.verify_incumbent_result("example", result.replace(b"1", b"2"), pin)
 
-    def test_missing_corrupt_and_changed_reports_are_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixtures = Path(directory)
-            with patch.object(qualifier, "INCUMBENTS", fixtures):
-                with self.assertRaises(FileNotFoundError):
-                    qualifier.load_incumbent("owlapi")
-                fixture = fixtures / "owlapi.json.gz"
-                fixture.write_bytes(b"invalid gzip")
-                with self.assertRaises(gzip.BadGzipFile):
-                    qualifier.load_incumbent("owlapi")
-                original = json.loads(gzip.decompress((ROOT / "test/fixtures/performance-incumbents/owlapi.json.gz").read_bytes()))
-                original["diagnostics"][0]["message"] += " changed"
-                fixture.write_bytes(gzip.compress(json.dumps(original).encode()))
-                with self.assertRaisesRegex(ValueError, "retained full oracle"):
-                    qualifier.load_incumbent("owlapi")
-
-    def exercise(self, *, elapsed=29999, peak=536870912, mutate=None, change_stage=None, correctness_only=False,
-                 version="1.0.3"):
-        with tempfile.TemporaryDirectory() as directory:
-            # The qualifier resolves the package. A Windows runner can have a short temporary path.
-            root = Path(directory).resolve()
-            (root / "package.json").write_text(json.dumps({"name": PACKAGE_NAME, "version": version}))
-            cli = root / "src/cli.js"
-            cli.parent.mkdir()
-            cli.write_text("export {};\n")
-            corpora = root / "corpora"
-            manifests, pins = {}, {}
-            for name, revision in qualifier.CORPORA.items():
-                corpus = corpora / name
-                corpus.mkdir(parents=True)
-                content = f"# {name}\n".encode("utf-8")
-                (corpus / "README.md").write_bytes(content)
-                records = [{"path": "README.md", "bytes": len(content), "sha256": qualifier.digest(content)}]
-                inventory_hash = qualifier.digest(json.dumps(records, sort_keys=True).encode("utf-8"))
-                pins[name] = {**qualifier.ORACLES["corpora"][name], "fileCount": len(records),
-                              "manifestSha256": inventory_hash}
-                manifests[name] = {"revision": revision, "tree": pins[name]["tree"], "objectFormat": "sha1",
-                                   "storage": "verified-git-tree", "files": records, "sha256": inventory_hash}
-            calls = []
-
-            class Observation:
-                returncode = 0
-                pid = 99999999
-
-                def __init__(self, command, **options):
-                    calls.append(command)
-                    name = Path(command[5]).name.removesuffix("-data")
-                    result = json.loads(gzip.decompress((ROOT / f"test/fixtures/performance-incumbents/{name}.json.gz").read_bytes()))
-                    result["package"]["version"] = version
-                    if mutate:
-                        mutate(result)
-                    result_bytes = json.dumps(result).encode("utf-8")
-                    Path(command[6] + ".stdout.json").write_bytes(result_bytes)
-                    self.report = {"version": version, "selected": len(result["selection"]["files"]),
-                                   "diagnostics": result["diagnostics"], "resultSha256": qualifier.digest(result_bytes),
-                                   "activeDescendants": 0, "timedOut": False}
-                    if command[2] == "--observe":
-                        self.report.update(elapsedMs=elapsed, peakTreeBytes=peak)
-                    if change_stage:
-                        change_stage(Path(command[5]))
-
-                def communicate(self, **options):
-                    return json.dumps(self.report).encode(), b""
-
-                def poll(self):
-                    return 0
-
-            # Replay the observed pre-candidate Windows baseline failure. The
-            # historical producer must never be launched by the repaired path.
-            historical_failure = subprocess.CompletedProcess([], 2, b"", b'ANALYSIS_FAILURE: Document analysis is unavailable.')
-            with patch.object(qualifier, "manifest", side_effect=lambda corpus, *_: manifests[corpus.name]), \
-                    patch.dict(qualifier.ORACLES["corpora"], pins), \
-                    patch.object(qualifier.subprocess, "check_output", return_value=b"v24.21.0\n"), \
-                    patch.object(qualifier.subprocess, "run", return_value=historical_failure) as historical, \
-                    patch.object(qualifier.subprocess, "Popen", Observation), \
-                    patch.object(qualifier.os, "killpg", create=True):
-                arguments = ["node", str(cli), corpora, root / "observations"]
-                # Also permits replay against the defective pre-repair signature.
-                if "incumbent_cli" in inspect.signature(qualifier.qualify).parameters:
-                    arguments.append(root / "historical/src/cli.js")
-                options = {"correctness_only": True} if correctness_only else {}
-                try:
-                    qualifier.qualify(*arguments, **options)
-                except ValueError:
-                    self.assertFalse((root / "observations/qualification.json").exists())
-                    raise
-                historical.assert_not_called()
-            count = 1 if correctness_only else 6
-            self.assertEqual(len(calls), count * len(qualifier.CORPORA))
-            for command in calls:
-                self.assertEqual(command[2], "--observe-correctness" if correctness_only else "--observe")
-                self.assertEqual(command[4], str(cli))
-                self.assertEqual(command[7:], [POLICY_PATH, str(root.resolve()), version])
-            report = json.loads((root / "observations/qualification.json").read_text())
-            for corpus in report["corpora"].values():
-                self.assertTrue(corpus["retainedIncumbentFullResultOracleVerified"])
-                self.assertNotIn("incumbentFullResultOracleReproduced", corpus)
-                self.assertEqual(len(corpus["observations"]), count)
-                if correctness_only:
-                    self.assertEqual(report["mode"], "correctness")
-                    self.assertNotIn("observedP95Ms", corpus)
-                    self.assertNotIn("peakTreeBytes", corpus)
-                    self.assertNotIn("elapsedMs", corpus["observations"][0])
-                    self.assertNotIn("peakTreeBytes", corpus["observations"][0])
-
-    def test_frozen_oracle_survives_historical_worker_failure_and_measures_all_candidates(self):
-        self.exercise()
-
-    def test_correctness_checks_each_full_corpus_once_without_measurements(self):
-        self.exercise(correctness_only=True)
-
-    def test_first_party_rejects_external_corpus_qualification(self):
-        for correctness_only in (True, False):
-            with self.subTest(correctness_only=correctness_only), self.assertRaisesRegex(ValueError, "generated workloads"):
-                self.exercise(version="5.0.0", correctness_only=correctness_only)
-
-    def test_candidate_time_and_memory_gates_still_reject(self):
-        for options, reason in [({"elapsed": 30001}, "observed p95"), ({"peak": 536870913}, "peak memory")]:
-            with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
-                self.exercise(**options)
-
-    def test_same_counts_with_changed_finding_reject_and_identify_the_first_difference(self):
-        def change_finding(result):
-            result["diagnostics"][1]["message"] += "\n" + "changed " * 1000
-
-        changed = qualifier.load_incumbent("owlapi")["diagnostics"][1]
-        for correctness_only in (False, True):
-            with self.subTest(correctness_only=correctness_only):
-                with self.assertRaisesRegex(ValueError, "owlapi diagnostics differ at item 2") as failure:
-                    self.exercise(mutate=change_finding, correctness_only=correctness_only)
-                message = str(failure.exception)
-                self.assertIn(changed["path"], message)
-                self.assertIn(changed["rule"], message)
-                self.assertIn("Expected", message)
-                self.assertIn("Observed", message)
-                self.assertNotIn("\n", message)
-                self.assertLess(len(message), 600)
-
-    def test_correctness_refuses_a_changed_selected_path_or_exit_outcome(self):
-        def change_path(result):
-            result["selection"]["files"][0] += ".different"
-
-        def change_exit_code(result):
-            result["exitCode"] = 0
-
-        def change_outcome(result):
-            result["outcome"] = "clean"
-
-        for mutate, reason in [(change_path, "owlapi selected paths differ at item 1.*[.]different"),
-                               (change_exit_code, "exit code or outcome differs"),
-                               (change_outcome, "exit code or outcome differs")]:
-            with self.subTest(mutate=mutate.__name__), self.assertRaisesRegex(ValueError, reason):
-                self.exercise(mutate=mutate, correctness_only=True)
-
-    def test_correctness_requires_diagnostic_and_selected_path_arrays(self):
-        def object_diagnostics(result):
-            result["diagnostics"] = {"message": "Expected an array"}
-
-        def object_selection(result):
-            result["selection"]["files"] = {"README.md": None}
-
-        for mutate, label in [(object_diagnostics, "diagnostics"), (object_selection, "selected paths")]:
-            with self.subTest(label=label), self.assertRaisesRegex(ValueError, f"owlapi {label} must be JSON arrays"):
-                self.exercise(mutate=mutate, correctness_only=True)
+    def test_historical_sequences_require_arrays_and_exact_paths(self):
+        for label in ("diagnostics", "selected paths"):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "must be JSON arrays"):
+                history.verify_corpus_sequence("example", label, [], {})
+        with self.assertRaisesRegex(ValueError, r"selected paths differ at item 1.*[.]different"):
+            history.verify_corpus_sequence("example", "selected paths", ["a.md"], ["a.md.different"])
 
     def test_bounded_preview_centers_on_the_first_change_after_a_long_prefix(self):
         prefix = "same context " * 100 + "\n"
         wanted = {"path": "docs/example.md", "line": 12, "rule": "layout", "message": prefix + "expected ending"}
         actual = {**wanted, "message": prefix + "observed ending"}
         with self.assertRaisesRegex(ValueError, r'Field "message"\.') as failure:
-            qualifier.verify_corpus_sequence("owlapi", "diagnostics", [wanted], [actual])
+            history.verify_corpus_sequence("example", "diagnostics", [wanted], [actual])
         message = str(failure.exception)
         self.assertIn("docs/example.md", message)
         self.assertIn("expected ending", message)
@@ -849,13 +673,12 @@ class QualificationTests(unittest.TestCase):
         self.assertLess(len(message), 600)
 
     def test_long_diagnostic_path_retains_the_filename_rule_and_line(self):
-        filename = "CommonJS to ESM_ an implementation playbook grounded in WebVOWL.md"
-        wanted = next(diagnostic for diagnostic in qualifier.load_incumbent("webvowl")["diagnostics"]
-                      if diagnostic["path"].endswith("/" + filename))
-        self.assertGreater(len(qualifier.mismatch_text(wanted["path"])), 96)
+        filename = "A guide to migrating projects with a long descriptive title.md"
+        wanted = {"path": "docs/" * 24 + filename, "line": 12, "rule": "layout", "message": "Expected report"}
+        self.assertGreater(len(history.mismatch_text(wanted["path"])), 96)
         actual = {**wanted, "message": "Changed report"}
         with self.assertRaisesRegex(ValueError, 'Field "message"') as failure:
-            qualifier.verify_corpus_sequence("webvowl", "diagnostics", [wanted], [actual])
+            history.verify_corpus_sequence("example", "diagnostics", [wanted], [actual])
         message = str(failure.exception)
         self.assertIn(filename, message)
         self.assertIn(wanted["rule"], message)
@@ -865,52 +688,13 @@ class QualificationTests(unittest.TestCase):
     def test_basename_fits_when_the_directory_marker_does_not(self):
         filename = "a" * 89 + ".md"
         wanted = {"path": "docs/subdir/" + filename, "line": 12, "rule": "layout", "message": "Expected report"}
-        self.assertEqual(len(qualifier.mismatch_text(filename)), 94)
+        self.assertEqual(len(history.mismatch_text(filename)), 94)
         actual = {**wanted, "message": "Observed report"}
         with self.assertRaisesRegex(ValueError, 'Field "message"') as failure:
-            qualifier.verify_corpus_sequence("webvowl", "diagnostics", [wanted], [actual])
+            history.verify_corpus_sequence("example", "diagnostics", [wanted], [actual])
         message = str(failure.exception)
         self.assertIn(f'path "{filename}", rule "layout", line 12', message)
         self.assertLess(len(message), 600)
-
-    def test_untimed_qualifier_rejects_changes_to_the_staged_inputs(self):
-        def edit_document(staged):
-            path = staged / "README.md"
-            path.write_bytes(path.read_bytes().replace(b"#", b"!", 1))
-
-        def edit_policy(staged):
-            (staged / POLICY_PATH).write_bytes(b"{}\n")
-
-        def add_document(staged):
-            (staged / "added.md").write_bytes(b"# Added during the check\n")
-
-        def remove_document(staged):
-            (staged / "README.md").unlink()
-
-        for change, reason in [(edit_document, "file differs.*README.md"),
-                               (edit_policy, "policy differs"),
-                               (add_document, "membership differs.*added.md"),
-                               (remove_document, "membership differs.*README.md")]:
-            with self.subTest(change=change.__name__), self.assertRaisesRegex(ValueError, reason):
-                self.exercise(change_stage=change, correctness_only=True)
-
-    def test_measured_qualifier_checks_staging_before_starting_the_next_observation(self):
-        attempts = 0
-
-        def change_then_restore(staged):
-            nonlocal attempts
-            if staged.name != "owlapi-data":
-                return
-            attempts += 1
-            document = staged / "README.md"
-            if attempts == 1:
-                document.write_bytes(b"! owlapi\n")
-            elif attempts == 2:
-                document.write_bytes(b"# owlapi\n")
-
-        with self.assertRaisesRegex(ValueError, "Staged corpus file differs.*README.md"):
-            self.exercise(change_stage=change_then_restore)
-        self.assertEqual(attempts, 1)
 
 
 if __name__ == "__main__":

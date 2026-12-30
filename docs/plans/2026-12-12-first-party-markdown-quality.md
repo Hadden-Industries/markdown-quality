@@ -523,12 +523,12 @@ Run the new file and `test/formatting.test.js`, `test/normalization.test.js`, `t
 A baseline discrepancy triggers investigation before the affected replacement.
 The fixture is development-only and can be reverted independently.
 
-The [frozen corpus](../../test/fixtures/performance-oracles.json) covers 63 OwlAPI documents at `073beefb7805130bc0452472d1a9c801471fbaf1` and 67 WebVOWL documents at `b0fe00404eedf12a59084871863500869474bd3a`.
-[Retained reports](../../test/fixtures/performance-incumbents/README.md) represent an older policy and independently bind 5,829 and 3,625 findings.
+The [frozen corpus](https://github.com/Hadden-Industries/markdown-quality/blob/413ee5bb9b4a29398f02decbad6eed2753064272/test/fixtures/performance-oracles.json) covers 63 OwlAPI documents at `073beefb7805130bc0452472d1a9c801471fbaf1` and 67 WebVOWL documents at `b0fe00404eedf12a59084871863500869474bd3a`.
+[Retained reports](https://github.com/Hadden-Industries/markdown-quality/blob/413ee5bb9b4a29398f02decbad6eed2753064272/test/fixtures/performance-incumbents/README.md) represent an older policy and independently bind 5,829 and 3,625 findings.
 Preserve the original manifests and hashes.
 Use [the corpus verifier](../../scripts/performance_corpus.py) to check complete inventories.
 Capture the 4.0.1 results separately before changing providers when comparing changed policy or formatter bytes.
-Extend the observation method of [the paired driver](../../scripts/paired-parity-driver.mjs) without reinterpreting its historical native and WASM results.
+Extend the observation method of [the paired driver](https://github.com/Hadden-Industries/markdown-quality/blob/413ee5bb9b4a29398f02decbad6eed2753064272/scripts/paired-parity-driver.mjs) without reinterpreting its historical native and WASM results.
 If exact originals are unavailable, continue fixture-based work and leave the corresponding corpus claim open.
 
 ### SLICE-002. Select documents and allocate anchors without external helpers

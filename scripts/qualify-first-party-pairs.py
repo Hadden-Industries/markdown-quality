@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Capture and replay the v4.0.1 to v5 first-party paired qualification."""
+"""Read historical evidence for the v4.0.1 to v5 first-party paired qualification."""
 
 import argparse
 import base64
@@ -7,33 +7,30 @@ import json
 from pathlib import Path
 import re
 import runpy
-import subprocess
 import sys
 
-from performance_host import LANES, REFERENCE_NODE, UBUNTU, WINDOWS, actual_host_facts, lane_for, pinned_bytes, ubuntu_provenance
+import performance_history as history
+from performance_host import LANES, REFERENCE_NODE, UBUNTU, lane_for, pinned_bytes, ubuntu_provenance
 
 ROOT = Path(__file__).resolve().parent
 legacy = runpy.run_path(str(ROOT / "qualify-performance-pairs.py"))
 archive_reader = runpy.run_path(str(ROOT / "package-archive.py"))["read_archive_members"]
-observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
 canonical_digest = legacy["canonical_digest"]
 ensure = legacy["ensure"]
 read = legacy["read"]
-write = legacy["write"]
 sha256 = legacy["sha256"]
 file_digest = legacy["file_digest"]
-verify_inputs = legacy["verify_inputs"]
 verify_workload_preimages = legacy["verify_workload_preimages"]
 CONSUMER_NPM = read(ROOT.parent / "assets/node-support.json")["consumerNpm"]
 
 
 from paired_performance_gate import (
-    EXTENDED_PAIRS, FIRST_PAIRS, POLICY, WORKLOAD_LIMITS, evaluate_completed, pair_order,
+    EXTENDED_PAIRS, POLICY, WORKLOAD_LIMITS, evaluate_completed, pair_order,
 )
 
 BASELINE, CANDIDATE = "wasm", "first-party"
 BACKENDS = (BASELINE, CANDIDATE)
-RETIRED_BASELINE = "The 4.0.1 performance comparison is retired; successor qualification is pending."
+RETIRED_BASELINE = "The 4.0.1 performance comparison is retired."
 _ROLE = {"native": BASELINE, "wasm": CANDIDATE}
 _INVERSE_ROLE = {value: key for key, value in _ROLE.items()}
 
@@ -136,9 +133,9 @@ def corpus_additions(name, original, spec, result):
     incumbent = json.loads(pinned_bytes(original, spec["oracleSha256"]))
     ensure(result["selection"]["files"] == incumbent["selection"]["files"]
            and result["exitCode"] == incumbent["exitCode"]
-           and observer["outcome"](result) == incumbent["outcome"],
+           and history.outcome(result) == incumbent["outcome"],
            "Corpus report differs from the accepted selection or outcome.")
-    return observer["verify_corpus_diagnostics"](name, incumbent, result)
+    return history.verify_corpus_diagnostics(name, incumbent, result)
 
 
 CORE_NAME = "@hadden-industries/markdown-quality"
@@ -180,7 +177,7 @@ def approved_core(directory, manifest_sha, backend, source):
         ensure(tool == manifest["wasm"] and tool["engine"]["backend"] == "wasm"
                and sha256(original_tool) == manifest["toolManifestSha256"],
                "WASM baseline manifest does not describe the actual core.")
-        published = observer["ORACLES"]["reviewedDiagnosticAdditions"]["4.0.1"]
+        published = history.ORACLES["reviewedDiagnosticAdditions"]["4.0.1"]
         ensure(tool["engine"]["wasm"]["sha256"] == published["wasmSha256"],
                "Paired baseline requires the published 4.0.1 WASM engine.")
         for path, key in [("assets/wasm/snapper_bg.wasm", "wasm"), ("assets/wasm/snapper.js", "glue")]:
@@ -227,148 +224,6 @@ def approved_lock(path, digest, core, backend):
             ("dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies")),
             "First-party lock includes unexpected runtime dependencies.")
     return installed_graph_sha256, graph
-
-
-def verify_installed_arm(consumer, manifest_path, manifest_sha, lock_sha, backend, source):
-    core, identity = approved_core(manifest_path.parent, manifest_sha, backend, source)
-    lock_path = consumer / "package-lock.json"
-    _, graph = approved_lock(lock_path, lock_sha, core, backend)
-    ensure(read(consumer / "package.json")["dependencies"] == read(lock_path)["packages"][""]["dependencies"],
-           "Consumer package differs from the admitted lock root.")
-    legacy["archive_preimage"](consumer / "archives" / core["filename"], core)
-    package = consumer / CORE_LOCATION
-    legacy["installed_wrapper"](package, core)
-    if backend == CANDIDATE:
-        ensure(not (package / "node_modules").exists() and not (package / "node_modules").is_symlink(),
-               "First-party installed core has nested dependencies.")
-        ensure({path.name for path in (consumer / "node_modules").iterdir()} <= {".bin", ".package-lock.json", "@hadden-industries"}
-               and {path.name for path in package.parent.iterdir()} == {"markdown-quality"},
-               "First-party installed graph contains an extra dependency.")
-    return package, graph, core, {**identity, "lockSha256": lock_sha}
-
-
-def observe(node, package, backend, identity, spec_path, output, instrument_cli=False):
-    """Measure one package operation; validate identity and effects outside the clock."""
-    spec = read(spec_path)
-    ensure(spec["method"] != "cli" and not instrument_cli, RETIRED_BASELINE)
-    root = Path(spec["root"])
-    verify_inputs(spec)
-    method = spec["method"]
-    env = observer["isolated_environment"]()
-    stdout = output / "stdout.json"
-    stderr = output / "stderr.txt"
-    worker_path = output / "worker-count.json"
-    if method == "corpus":
-        command = observer["performance_command"](node, legacy["cli_path"](package), root,
-                                                  spec["config"], backend, str(worker_path))
-    else:
-        command = [node, str(legacy["DRIVER"]), method, str(package), backend,
-                   str(spec_path), str(worker_path)]
-    code, wall, resources = observer["observe_process"](command, root, env, stdout, stderr)
-    process = {**resources, "processWallMs": wall, "exitCode": code,
-               "stdoutSha256": file_digest(stdout).hexdigest(),
-               "stderrSha256": file_digest(stderr).hexdigest()}
-    write(output / "process-observation.json", process)
-    ensure(not resources["timedOut"] and resources["activeDescendants"] == 0,
-           "Paired observation exceeded its deadline or left descendants.")
-    ensure(code == (0 if method == "direct" else spec["exitCode"]),
-           "Observed exit differs from the frozen workload.")
-    verify_inputs(spec)
-    result = (json.loads(pinned_bytes(stdout, process["stdoutSha256"]))
-              if method == "corpus" else read(stdout))
-    additions_sha256 = None
-    if method != "direct":
-        verify_report_identity(result, backend, identity)
-        legacy["verify_public_workload"](result, spec, code)
-        validation = "validate-result"
-        validation_inputs = []
-        if method == "corpus":
-            additions_sha256 = corpus_additions(spec_path.parent.name, Path(spec["oracle"]), spec, result)
-            ensure(additions_sha256 is not None, "Paired corpus requires the reviewed diagnostic additions.")
-            validation = "validate-reviewed-corpus-result"
-            validation_inputs.append(process["stdoutSha256"])
-        subprocess.run(
-            [node, str(legacy["DRIVER"]), validation, str(package),
-             backend, str(spec_path), str(stdout), *validation_inputs],
-            cwd=root, env=env, timeout=30, check=True, capture_output=True,
-        )
-    worker_data = read(worker_path) if method in ("sdk", "corpus") else None
-    measured = (
-        result["elapsedMs"] if method == "direct"
-        else worker_data["sdkCallMs"] if spec.get("metric") == "initialized-sdk-call"
-        else wall
-    )
-    arm = {
-        **process, "backend": backend, "wallMs": measured,
-        "outcomeSha256": outcome_digest(result, method, backend),
-        "processObservationSha256": file_digest(output / "process-observation.json").hexdigest(),
-    }
-    if additions_sha256 is not None:
-        arm["reviewedDiagnosticAdditionsSha256"] = additions_sha256
-    if method == "direct":
-        arm["workerCount"] = result["workers"]
-    else:
-        arm.update(observer["result_telemetry"](result))
-        arm["resultFields"] = sorted(result)
-    if worker_data is not None:
-        arm["workerCount"] = worker_data["workers"]
-        arm["workerCountSha256"] = file_digest(worker_path).hexdigest()
-        if "sdkCallMs" in worker_data:
-            arm["sdkCallMs"] = worker_data["sdkCallMs"]
-    write(output / "observation.json", arm)
-
-
-def observe_subprocess(observation, run_path, spec, backend, node, package, instrument_cli=False):
-    observation.mkdir(parents=True)
-    command = [sys.executable, "-B", str(Path(__file__).resolve()), "--observe-workers" if instrument_cli else "--observe",
-               node, str(package), backend, str(run_path), str(spec), str(observation)]
-    with (observation / "observer-stdout.txt").open("xb") as stdout, (observation / "observer-stderr.txt").open("xb") as stderr:
-        code = legacy["observer_process"](command, stdout, stderr, observer)
-    ensure(code == 0, f"Paired observer failed; see {observation}")
-    return read(observation / "observation.json")
-
-
-def run_pairs(output, run, specs, packages, node):
-    run_path = output / "run.json"
-    ledger_sha256 = {}
-    decisions = {}
-    probes = {}
-    for name, spec in specs.items():
-        workload = output / name
-        workload.mkdir()
-        spec_path = workload / "spec.json"
-        write(spec_path, spec)
-        ledger = workload / "pairs.ndjson"
-        pairs = []
-        with ledger.open("x", encoding="utf-8", newline="\n") as out:
-            def observe_pair(index):
-                arms = [
-                    observe_subprocess(workload / f"{index:02d}-{backend}", run_path,
-                                       spec_path, backend, node, packages[backend])
-                    for backend in first_party_order(index)
-                ]
-                pair = {"index": index, "arms": arms}
-                out.write(json.dumps(pair, separators=(",", ":")) + "\n")
-                out.flush()
-                pairs.append(pair)
-
-            for index in range(1, FIRST_PAIRS + 1):
-                observe_pair(index)
-            initial = first_party_gate(name, pairs)
-            write(workload / "first-decision.json", initial)
-            if initial["status"] == "extend":
-                for index in range(FIRST_PAIRS + 1, EXTENDED_PAIRS + 1):
-                    observe_pair(index)
-        decisions[name] = first_party_gate(name, pairs)
-        write(workload / "decision.json", decisions[name])
-        ledger_sha256[name] = file_digest(ledger).hexdigest()
-        if spec["method"] == "cli":
-            probes[name] = {}
-            for backend in BACKENDS:
-                dest = output / "cli-workers" / name / backend
-                observe_subprocess(dest, run_path, spec_path, backend, node, packages[backend], instrument_cli=True)
-                probes[name][backend] = file_digest(dest / "observation.json").hexdigest()
-    return decisions, ledger_sha256, probes
 
 
 def verify_write_pass(raw, spec, name, sizes):
@@ -455,25 +310,6 @@ def verify_parity(directory, run):
     return {"reports": report_hashes, "outcomes": outcomes}
 
 
-def observe_parity(output, run, node, packages):
-    directory = output / "parity"
-    directory.mkdir()
-    spec = directory / "spec.json"
-    write(spec, legacy["parity_spec"]())
-    for backend in BACKENDS:
-        destination = directory / backend
-        destination.mkdir()
-        with (destination / "driver.stdout.txt").open("xb") as stdout, (destination / "driver.stderr.txt").open("xb") as stderr:
-            done = subprocess.run(
-                [node, str(legacy["PARITY_DRIVER"]), str(packages[backend]), backend, str(spec), str(destination)],
-                stdout=stdout, stderr=stderr, env=observer["isolated_environment"](), timeout=180,
-            )
-        ensure(done.returncode == 0, f"Untimed parity or fault probe failed: {destination}.")
-    verified = directory / "verification.json"
-    write(verified, verify_parity(directory, run))
-    return file_digest(verified).hexdigest()
-
-
 def verify_cli_probes(directory, seal, run, expected_outcomes):
     probes = seal["cliWorkerObservations"]
     expected = {name for name, spec in run["workloadPreimages"].items() if spec["method"] == "cli"}
@@ -494,44 +330,6 @@ def verify_cli_probes(directory, seal, run, expected_outcomes):
         ensure(outcomes == {expected_outcomes[name]}, "Instrumented worker observations drift from measured public outcomes.")
         verified[name] = next(iter(outcomes))
     return verified
-
-
-def retain_with_identity(path, data, expected, message):
-    ensure(sha256(data) == expected, message)
-    with path.open("xb") as file:
-        file.write(data)
-
-
-def retain_arm(destination, manifest_path, consumer, core, identity):
-    destination.mkdir()
-    retain_with_identity(
-        destination / "release-manifest.json",
-        pinned_bytes(manifest_path, identity["manifestSha256"]),
-        identity["manifestSha256"], "Copied release manifest changed.",
-    )
-    retain_with_identity(
-        destination / "package-lock.json",
-        pinned_bytes(consumer / "package-lock.json", identity["lockSha256"]),
-        identity["lockSha256"], "Copied lock changed.",
-    )
-    retain_with_identity(
-        destination / core["filename"],
-        pinned_bytes(manifest_path.parent / core["filename"], core["sha256"], 20_000_000),
-        core["sha256"], "Copied core changed.",
-    )
-
-
-def baseline_dependencies(output, node, npm, cache, consumer, graph):
-    projection = output / "baseline-lock-records.json"
-    write(projection, graph)
-    result = subprocess.check_output([
-        node, str(ROOT / "verify-paired-dependencies.mjs"), "--baseline-only",
-        str(npm), str(cache), str(projection), str(consumer), json.dumps([CORE_LOCATION]),
-    ], env=observer["isolated_environment"](), timeout=300)
-    path = output / "baseline-npm-readback.json"
-    retain_with_identity(path, result, sha256(result), "Copied npm evidence changed.")
-    validate_dependencies_original(path, graph, sha256(result))
-    return sha256(result)
 
 
 def validate_dependencies_original(path, baseline_lock_graph, approved_sha):
@@ -564,7 +362,7 @@ def verify_arm(root, record, spec, run, corpus=None):
             additions_sha256 = corpus_additions(name, original, spec, raw)
             ensure(additions_sha256 is not None, "Paired corpus requires the reviewed diagnostic additions.")
         ensure(record["resultFields"] == sorted(raw.keys())
-               and all(record[key] == value for key, value in observer["result_telemetry"](raw).items()),
+               and all(record[key] == value for key, value in history.result_telemetry(raw).items()),
                "Public result schema or field inventory differs.")
         if method in ("sdk", "corpus"):
             workers = json.loads(pinned_bytes(root / "worker-count.json", record["workerCountSha256"]))
@@ -588,7 +386,7 @@ def verify_measured_spec(directory, spec):
 
 
 def verify_memory_metric(run):
-    ensure(run["memoryMetric"] == observer["MEMORY_METRICS"][run["host"]["system"]],
+    ensure(run["memoryMetric"] == history.MEMORY_METRICS[run["host"]["system"]],
            "Memory metric differs from the declared reference platform.")
 
 
@@ -619,7 +417,7 @@ def replay_lane(root, evidence_sha256, baseline_source, baseline_manifest, candi
         if backend == BASELINE:
             validate_dependencies_original(root / "baseline-npm-readback.json", graph, run["baselineDependenciesSha256"])
             dependency_graph_sha256 = installed_graph_sha256
-    verify_workload_preimages(root, run, observer)
+    verify_workload_preimages(root, run)
     verified_parity = json.loads(pinned_bytes(root / "parity/verification.json", seal["paritySha256"]))
     ensure(verified_parity == verify_parity(root / "parity", run), "Prototype, fault or convergence originals changed.")
     outcomes = {}

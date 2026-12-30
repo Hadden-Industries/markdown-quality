@@ -81,7 +81,7 @@ It also requires the entire original sequence and the updated counts by rule.
 
 The revision-5 oracle in `test/fixtures/performance-oracles.json` replaces the earlier strict-whitespace report-schema-1 oracle.
 It was frozen from source `763984e94f2122a949d2ad6f9bce5da9791015e8` with the explicit maintainer override, before the literal-protection optimization.
-The complete historical reports are retained as compressed [correctness fixtures](../test/fixtures/performance-incumbents/README.md), with their hosted acquisition provenance.
+The complete historical reports are retained as compressed [correctness fixtures](https://github.com/Hadden-Industries/markdown-quality/blob/413ee5bb9b4a29398f02decbad6eed2753064272/test/fixtures/performance-incumbents/README.md), with their hosted acquisition provenance.
 Before measuring a candidate, the qualifier verifies both complete canonical reports against those pre-existing oracle hashes, normalizing only package version.
 Missing, corrupt or changed reports abort qualification.
 CI uses this retained correctness evidence instead of installing and executing the unoptimized historical producer on each runner; no historical timing or memory measurement is reused as current candidate evidence.

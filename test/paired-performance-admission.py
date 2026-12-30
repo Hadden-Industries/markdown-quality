@@ -2,10 +2,8 @@
 """Windows-runnable tests of qualification receipts as data."""
 
 import base64
-from contextlib import chdir
 import copy
 from datetime import datetime
-import gzip
 import hashlib
 import io
 import json
@@ -14,7 +12,6 @@ import runpy
 import sys
 import tarfile
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import UUID
@@ -24,8 +21,9 @@ sys.path.insert(0, str(SCRIPTS))
 from performance_host import GITHUB, UBUNTU, VIRTUALBOX, WINDOWS, lane_for, ubuntu_provenance  # noqa: E402
 from wasm_report_identity import BUILD_FIELDS  # noqa: E402
 
+import performance_history as history  # noqa: E402
+
 PAIRS = runpy.run_path(str(SCRIPTS / "qualify-performance-pairs.py"))
-OBSERVER = runpy.run_path(str(SCRIPTS / "qualify-performance.py"))
 VM_UUID = "a0000000-b000-c000-d000-e00000000000"
 RUN_URL = "https://api.github.com/repos/example/markdown-quality/actions/runs/50"
 
@@ -226,7 +224,7 @@ class QualificationAdmissionTests(unittest.TestCase):
         run = dict(schemaVersion=2, lane=WINDOWS, host=dict(system="win32", architecture="AMD64"),
                    ubuntuProvenance=None, workloadLimits=limits, workloadPreimages=limits,
                    firstPairs=PAIRS["FIRST_PAIRS"], extendedPairs=PAIRS["EXTENDED_PAIRS"],
-                   memoryMetric=OBSERVER["MEMORY_METRICS"]["win32"],
+                   memoryMetric=history.MEMORY_METRICS["win32"],
                    native=dict(source=dict(head=PAIRS["NATIVE_COMMIT"], clean=True),
                                tool=dict(platforms={key: dict(sha256=executable)})))
         rows = {"evidence.json": seal, "run.json": run, "gate.json": {}}
@@ -257,20 +255,18 @@ class QualificationAdmissionTests(unittest.TestCase):
             check(changed, current, accepted=True)
             check(changed, "v26.16.0")
 
-    def test_producer_checks_pinned_manifest_before_host_or_install(self):
-        run = PAIRS["run_series"]
-        manifest = self.root / "manifest.json"
-        data = encoded({"version": "4.0.1"})
-        manifest.write_bytes(data)
-        args = SimpleNamespace(wasm_manifest=manifest, wasm_manifest_sha256=digest(data))
-        with patch.dict(run.__globals__, {
-            "actual_host_facts": lambda: self.fail("Producer reached the host before authenticating its manifest"),
-        }):
-            with self.assertRaisesRegex(ValueError, "4\\.0\\.1 performance comparison is retired"):
-                run(args)
-            args.wasm_manifest_sha256 = "0" * 64
-            with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
-                run(args)
+    def test_paired_capture_commands_are_retired(self):
+        (self.root / "package.json").write_bytes(encoded({
+            "name": "@hadden-industries/markdown-quality", "version": "4.0.0",
+        }))
+        for action in ("--observe", "--observe-workers", "--prepare-only"):
+            argv = ["pairs", action, "node", str(self.root), "wasm", "4.0.0", "spec", "output"]
+            with self.subTest(action=action), patch.object(sys, "argv", argv), \
+                    patch.object(runpy, "run_path") as load:
+                with self.assertRaises(SystemExit) as refused:
+                    PAIRS["main"]()
+                self.assertEqual(refused.exception.code, 2)
+                load.assert_not_called()
 
     def test_public_ledger_accounts_for_the_engine_field_only(self):
         compare = PAIRS["result_field_differences"]
@@ -289,27 +285,27 @@ class QualificationAdmissionTests(unittest.TestCase):
         (pairs / "qualification.json").write_bytes(raw)
         run = {"host": {"system": "win32"}, "corpora": {}}
         with self.assertRaisesRegex(ValueError, "Both six-run"):
-            PAIRS["verify_six_corpora"](pairs, digest(raw), run, OBSERVER)
+            PAIRS["verify_six_corpora"](pairs, digest(raw), run, incumbents={})
         with self.assertRaisesRegex(ValueError, "Both frozen corpora"):
-            PAIRS["verify_workload_preimages"](self.root, run, OBSERVER)
+            PAIRS["verify_workload_preimages"](self.root, run)
         with self.assertRaisesRegex(ValueError, "substituted immutable corpus"):
             PAIRS["verify_corpus_identity"]("owlapi", {"files": [], "revision": "1" * 40},
-                                             OBSERVER["ORACLES"]["corpora"]["owlapi"])
+                                             history.ORACLES["corpora"]["owlapi"])
 
     def historical_preimages(self):
         """Stage small independent originals with the same two historical identities."""
         basic = self.root / "fixture"
         specifications, inputs = PAIRS["basic_workloads"](basic)
         for name, body in inputs.items():
-            PAIRS["fixture"](basic, name, body)
-        observer = {**OBSERVER, "ORACLES": copy.deepcopy(OBSERVER["ORACLES"]),
-                    "load_incumbent_bytes": lambda _: self.fail("Replay opened the live gzip"),
-                    "load_incumbent": lambda _: self.fail("Replay loaded a live incumbent")}
+            path = basic / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body.encode())
+        self.enterContext(patch.object(history, "ORACLES", copy.deepcopy(history.ORACLES)))
         corpora = {}
         canonical = (b'{"exitCode":1,"outcome":"findings","package":{"version":"<candidate>"},'
                      b'"selection":{"files":["a.md"]}}')
         original = canonical.replace(b"<candidate>", b"3.0.4") + b"\n"
-        for name, pin in observer["ORACLES"]["corpora"].items():
+        for name, pin in history.ORACLES["corpora"].items():
             staged = self.root / (name + "-data")
             policy = ".markdown-quality-trusted-inputs/policy.json"
             (staged / policy).parent.mkdir(parents=True)
@@ -321,8 +317,8 @@ class QualificationAdmissionTests(unittest.TestCase):
                        resultSha256WithoutVersion=digest(canonical))
             corpora[name] = dict(revision=pin["revision"], tree=pin["tree"], files=files,
                                  sha256=inventory, storage="verified-git-tree", objectFormat="sha1")
-            translated = observer["translate_policy"](observer["POLICIES"][name])
-            policy_bytes = (json.dumps(translated, indent=2, ensure_ascii=False) + "\n").encode()
+            policy_bytes = encoded({"historicalPolicy": name})
+            pin.update(policyBytes=len(policy_bytes), policySha256=digest(policy_bytes))
             (staged / policy).write_bytes(policy_bytes)
             (self.root / (name + "-incumbent.json")).write_bytes(original)
             specifications[name] = dict(method="corpus", mode="check", files=["a.md"], exitCode=1,
@@ -331,49 +327,17 @@ class QualificationAdmissionTests(unittest.TestCase):
                                         inputSha256={"a.md": digest(body)}, invocationLimits={"documentDiagnostics": None})
         run = {"corpora": corpora, "workloadPreimages": specifications,
                "workloadPreimageSha256": PAIRS["workload_preimage"](specifications, corpora)}
-        return observer, run
-
-    def test_paired_capture_requires_original_incumbent_bytes_before_staging(self):
-        observer, run = self.historical_preimages()
-        loader = OBSERVER["load_incumbent_bytes"]
-        observer["load_incumbent_bytes"] = loader
-        observer["manifest"] = lambda root, revision, source: run["corpora"][root.name]
-        for name in run["corpora"]:
-            (self.root / name).mkdir()
-            (self.root / name / "a.md").write_bytes(name.encode())
-            original = (self.root / (name + "-incumbent.json")).read_bytes()
-            (self.root / (name + ".json.gz")).write_bytes(gzip.compress(original))
-        with patch.dict(loader.__globals__, INCUMBENTS=self.root, ORACLES=observer["ORACLES"]), \
-                patch.object(runpy, "run_path", return_value=observer):
-            output = self.root / "accepted"
-            specs, corpora = PAIRS["materialize"](output, self.root, {})
-            captured = dict(corpora=corpora, workloadPreimages=specs,
-                            workloadPreimageSha256=PAIRS["workload_preimage"](specs, corpora))
-            PAIRS["verify_workload_preimages"](output, captured, observer)
-            for name in corpora:
-                with self.subTest(name=name):
-                    path = self.root / (name + ".json.gz")
-                    compressed = path.read_bytes()
-                    changed = gzip.decompress(compressed) + b" "
-                    path.write_bytes(gzip.compress(changed))
-                    self.assertEqual(loader(name), changed)
-                    rejected = self.root / ("rejected-" + name)
-                    try:
-                        with self.assertRaisesRegex(ValueError, f"{name} incumbent bytes"):
-                            PAIRS["materialize"](rejected, self.root, {})
-                    finally:
-                        path.write_bytes(compressed)
-                    self.assertFalse(rejected.exists())
+        return run
 
     def test_six_runs_use_the_same_archived_incumbents_and_runtime(self):
-        observer, run = self.historical_preimages()
-        incumbents = PAIRS["verify_workload_preimages"](self.root, run, observer)
+        run = self.historical_preimages()
+        incumbents = PAIRS["verify_workload_preimages"](self.root, run)
         for name in run["corpora"]:
             path = self.root / (name + "-incumbent.json")
             self.assertEqual(incumbents[name], json.loads(path.read_bytes()))
             path.write_bytes(path.read_bytes()[:-1] + b" ")
             with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
-                PAIRS["verify_workload_preimages"](self.root, run, observer)
+                PAIRS["verify_workload_preimages"](self.root, run)
             path.write_bytes(path.read_bytes()[:-1] + b"\n")
         run["host"] = {"system": "win32"}
         summary = dict(platform="win32", corpora={name: dict(observations=[]) for name in run["corpora"]})
@@ -383,17 +347,17 @@ class QualificationAdmissionTests(unittest.TestCase):
             (self.root / "qualification.json").write_bytes(raw)
             other = PAIRS["REFERENCE_NODE"] if node == "v26.14.0" else "v26.14.0"
             with self.assertRaisesRegex(ValueError, "Both six-run"):
-                verify(self.root, digest(raw), run, observer, expected_node=other, incumbents=incumbents)
+                verify(self.root, digest(raw), run, expected_node=other, incumbents=incumbents)
             with self.assertRaisesRegex(KeyError, "policySource"):
-                verify(self.root, digest(raw), run, observer, expected_node=node, incumbents=incumbents)
+                verify(self.root, digest(raw), run, expected_node=node, incumbents=incumbents)
             if node == "v26.14.0":
                 with self.assertRaisesRegex(ValueError, "Both six-run"):
-                    verify(self.root, digest(raw), run, observer)
+                    verify(self.root, digest(raw), run, incumbents=incumbents)
 
     def test_historical_replay_requires_original_bytes_and_canonical_identity(self):
-        observer, run = self.historical_preimages()
+        run = self.historical_preimages()
         verify = PAIRS["verify_workload_preimages"]
-        verify(self.root, run, observer)
+        verify(self.root, run)
         path = self.root / "owlapi-incumbent.json"
         raw = path.read_bytes()
         changed = raw.rstrip()
@@ -404,44 +368,58 @@ class QualificationAdmissionTests(unittest.TestCase):
         with patch.dict(specs["owlapi"], {"oracleSha256": digest(changed)}):
             forged = {**run, "workloadPreimageSha256": PAIRS["workload_preimage"](specs, run["corpora"])}
             with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
-                verify(self.root, forged, observer)
+                verify(self.root, forged)
         path.write_bytes(raw)
-        with patch.dict(observer, {"INCUMBENT_BYTE_LIMIT": len(raw) - 1}), self.assertRaisesRegex(
+        with patch.object(history, "INCUMBENT_BYTE_LIMIT", len(raw) - 1), self.assertRaisesRegex(
                 ValueError, "Evidence digest differs"):
-            verify(self.root, run, observer)
-        pin = observer["ORACLES"]["corpora"]["owlapi"]
+            verify(self.root, run)
+        pin = history.ORACLES["corpora"]["owlapi"]
         with patch.dict(pin, {"resultSha256WithoutVersion": "0" * 64}), self.assertRaisesRegex(ValueError, "full oracle"):
-            verify(self.root, run, observer)
+            verify(self.root, run)
         path.unlink()
         with self.assertRaisesRegex(ValueError, "regular evidence file"):
-            verify(self.root, run, observer)
+            verify(self.root, run)
         path.hardlink_to(self.root / "webvowl-incumbent.json")
         with self.assertRaisesRegex(ValueError, "without links"):
-            verify(self.root, run, observer)
+            verify(self.root, run)
 
     def test_historical_replay_requires_original_revision_and_staged_policy(self):
-        observer, run = self.historical_preimages()
+        run = self.historical_preimages()
         verify = PAIRS["verify_workload_preimages"]
         with patch.dict(run["corpora"]["owlapi"], {"revision": "0" * 40}), self.assertRaisesRegex(
                 ValueError, "substituted immutable corpus"):
-            verify(self.root, run, observer)
-        (self.root / "webvowl-data" / PAIRS["CORPUS_POLICY"]).write_bytes(b"{}")
-        with self.assertRaisesRegex(ValueError, "Staged corpus policy differs"):
-            verify(self.root, run, observer)
+            verify(self.root, run)
+        incumbents = verify(self.root, run)
+        path = self.root / "webvowl-data" / PAIRS["CORPUS_POLICY"]
+        changed = path.read_bytes().replace(b"webvowl", b"WebVOWL")
+        self.assertNotEqual(path.read_bytes(), changed)
+        path.write_bytes(changed)
+        specs = run["workloadPreimages"]
+        specs["webvowl"]["configSha256"] = digest(changed)
+        run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specs, run["corpora"])
+        with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
+            verify(self.root, run)
+        run["host"] = {"system": "win32"}
+        summary = encoded(dict(platform="win32", node=PAIRS["REFERENCE_NODE"],
+                               corpora={"webvowl": dict(observations=[], trustedFixturePolicySha256=digest(changed)),
+                                        "owlapi": {}}))
+        (self.root / "qualification.json").write_bytes(summary)
+        with self.assertRaisesRegex(ValueError, "Evidence digest differs"):
+            PAIRS["verify_six_corpora"](self.root, digest(summary), run, incumbents=incumbents)
 
     def test_self_consistent_workload_still_requires_predeclared_inputs(self):
-        observer, run = self.historical_preimages()
+        run = self.historical_preimages()
         specifications, corpora = run["workloadPreimages"], run["corpora"]
         verify = PAIRS["verify_workload_preimages"]
-        verify(self.root, run, observer)
+        verify(self.root, run)
         control = specifications["cold-cli-check-one"]
         with patch.dict(control, {"exitCode": 1}), self.assertRaisesRegex(ValueError, "predeclared originals"):
             run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
-            verify(self.root, run, observer)
+            verify(self.root, run)
         run["workloadPreimageSha256"] = PAIRS["workload_preimage"](specifications, corpora)
         (self.root / "fixture/stable.md").write_bytes(b"Substituted markdown.")
         with self.assertRaisesRegex(ValueError, "fixture changed"):
-            verify(self.root, run, observer)
+            verify(self.root, run)
 
     def test_nested_public_policy_drift_changes_the_outcome(self):
         digest_result = PAIRS["outcome_digest"]
@@ -521,13 +499,14 @@ class QualificationAdmissionTests(unittest.TestCase):
             validate(read_original({**report(check), "writtenPaths": [check["files"][0]]}), check, 0)
 
     def test_corpus_pair_rejects_reordered_original_findings_even_when_both_arms_agree(self):
-        incumbent = OBSERVER["load_incumbent"]("owlapi")
+        incumbent = {"selection": {"files": ["a.md"]}, "exitCode": 1, "outcome": "findings",
+                     "diagnostics": [{"rule": "one", "line": 2}, {"rule": "two", "line": 7}]}
         actual = {"selection": {"files": incumbent["selection"]["files"]}, "operationStatus": "completed",
                   "diagnostics": incumbent["diagnostics"], "exitCode": incumbent["exitCode"]}
-        PAIRS["verify_corpus_outcome"](actual, incumbent, OBSERVER)
+        PAIRS["verify_corpus_outcome"](actual, incumbent)
         reversed_output = {**actual, "diagnostics": list(reversed(actual["diagnostics"]))}
         with self.assertRaisesRegex(ValueError, "ordered result oracle"):
-            PAIRS["verify_corpus_outcome"](reversed_output, incumbent, OBSERVER)
+            PAIRS["verify_corpus_outcome"](reversed_output, incumbent)
 
     def test_native_physical_evidence_cannot_represent_a_wasm_arm(self):
         record = {"schemaVersion": 5, "package": {"name": "@hadden-industries/markdown-quality", "version": "3.0.4"},
@@ -628,85 +607,8 @@ class QualificationAdmissionTests(unittest.TestCase):
         with patch.dict(events[3], {"pid": 7}), self.assertRaisesRegex(ValueError, "outside its supervised"):
             counts(lines(events))
 
-    def test_public_observer_rejects_a_result_from_the_changed_installation_version(self):
-        name = "@hadden-industries/markdown-quality"
-        package = self.root / "package"
-        (package / "assets").mkdir(parents=True)
-        engine = {"backend": "wasm", "target": "wasm32-unknown-unknown", "wasmSha256": "a" * 64,
-                  "glueSha256": "b" * 64, "sourceCommit": "c" * 40, "patchSha256": "d" * 64,
-                  "build": dict.fromkeys(BUILD_FIELDS, "build fixture")}
-        tool = {"snapperVersion": "0.11.9", "source": {"commit": engine["sourceCommit"]}, "engine": {
-            "backend": engine["backend"], "target": engine["target"], "patchSha256": engine["patchSha256"],
-            "build": engine["build"], "wasm": {"sha256": engine["wasmSha256"]},
-            "glue": {"sha256": engine["glueSha256"]},
-        }}
-        (package / "assets/tool-manifest.json").write_bytes(encoded(tool))
-        (package / "cli.js").write_text("export {};\n", encoding="utf-8")
-        spec = self.root / "spec.json"
-        workload = self.root / "workload"
-        workload.mkdir()
-        document = b"# Clean\n\nOne sentence.\n"
-        (workload / "README.md").write_bytes(document)
-        spec.write_bytes(encoded({"root": str(workload), "method": "cli", "mode": "check", "dryRun": False,
-                                  "exitCode": 0, "qualityStatus": "clean", "files": ["README.md"],
-                                  "inputSha256": {"README.md": digest(document)}}))
-
-        def run(command, root, _env, stdout, stderr):
-            self.assertEqual(root, workload)
-            self.assertEqual(Path(command[1]), package.resolve() / "cli.js")
-            stdout.write_bytes(encoded(raw))
-            stderr.write_bytes(b"")
-            return 0, 5, {"timedOut": False, "activeDescendants": 0}
-
-        # Substitute process boundaries so the actual acceptance decision runs without a benchmark.
-        observer = {"observe_in_owned_scope": lambda operation, *args: operation(*args), "observe_process": run,
-                    "isolated_environment": dict, "result_telemetry": OBSERVER["result_telemetry"]}
-        main = PAIRS["main"]
-        cases = [
-            (name, "4.1.0", "4.1.0", None),
-            (name, "4.1.0", "4.0.0", "Captured result differs from the admitted package"),
-            (name, "4.0.0", "4.0.0", "Installed core package version differs"),
-            (name, "4.0.1", "4.0.1", "4.0.1 performance comparison is retired"),
-            ("wrong-package", "4.1.0", "4.1.0", "Unexpected installed core package name"),
-        ]
-        for index, (installed_name, installed_version, observed_version, failure) in enumerate(cases):
-            package_data = {"name": name, "version": observed_version}
-            (package / "package.json").write_bytes(encoded({
-                "name": installed_name, "version": installed_version, "bin": {"markdown-quality": "cli.js"},
-            }))
-            raw = {"schemaVersion": 6, "package": package_data, "engine": engine, "tools": {"snapper": "0.11.9"},
-                   "operation": "check", "dryRun": False, "updateLinks": False, "exitCode": 0,
-                   "operationStatus": "completed", "qualityStatus": "clean", "qualityBasis": "input",
-                   "document": None, "configuration": None, "selection": {"mode": "explicit", "files": ["README.md"]},
-                   "writtenPaths": [], "refusals": [], "errors": [], "documentResults": [{
-                       "path": "README.md", "analysisStatus": "completed", "writeStatus": "not-requested",
-                       "candidate": None,
-                   }]}
-            output = self.root / str(index)
-            output.mkdir()
-            argv = ["qualify-performance-pairs.py", "--observe", "node", package.name, "wasm", "4.1.0",
-                    str(spec), str(output)]
-            with self.subTest(installed_name=installed_name, installed_version=installed_version,
-                              observed_version=observed_version), chdir(self.root), patch.object(sys, "argv", argv), \
-                    patch.object(runpy, "run_path", return_value=observer), patch("subprocess.run") as validate_schema:
-                if failure is None:
-                    self.assertEqual(main(), 0)
-                    self.assertEqual(PAIRS["read"](output / "observation.json")["version"], "4.1.0")
-                    validate_schema.assert_called_once()
-                else:
-                    with self.assertRaisesRegex(ValueError, failure):
-                        main()
-                    self.assertFalse((output / "observation.json").exists())
-                    validate_schema.assert_not_called()
-                dispatched = installed_name == name and installed_version == "4.1.0"
-                self.assertEqual((output / "stdout.json").is_file(), dispatched)
-                self.assertEqual((output / "process-observation.json").is_file(), dispatched)
-
-    def test_historical_observation_binds_the_package_family_before_loading_the_observer(self):
-        package = self.root / "package"
-        package.mkdir()
-        spec = self.root / "spec.json"
-        spec.write_bytes(encoded({"root": str(self.root), "method": "cli", "inputSha256": {}}))
+    def test_historical_manifest_binds_the_package_family(self):
+        verify = PAIRS["manifest_version"]
         for backend, version, reason in [
             ("native", "3.0.4", None),
             ("wasm", "4.0.0", None),
@@ -714,91 +616,18 @@ class QualificationAdmissionTests(unittest.TestCase):
             ("native", "3.0.5", "frozen native"),
             ("native", "4.0.0", "frozen native"),
             ("wasm", "3.0.4", "canonical core-only"),
-            ("wasm", "4.0.1", "retired"),
             ("wasm", "4.00.0", "canonical core-only"),
             ("wasm", "4.1.0-01", "canonical core-only"),
             ("wasm", "5.0.0", "canonical core-only"),
             ("first-party", "5.0.0", "backend"),
             ("other", "4.0.0", "backend"),
         ]:
-            (package / "package.json").write_bytes(encoded({
-                "name": "@hadden-industries/markdown-quality", "version": version,
-            }))
-            for action in ("--observe", "--observe-workers"):
-                argv = ["pairs", action, "node", str(package), backend, version, str(spec), str(self.root)]
-                with self.subTest(action=action, backend=backend, version=version), patch.object(sys, "argv", argv), \
-                        patch.object(runpy, "run_path") as load:
-                    if reason is None:
-                        self.assertEqual(PAIRS["main"](), 0)
-                        load.return_value["observe_in_owned_scope"].assert_called_once()
-                    else:
-                        with self.assertRaisesRegex(ValueError, reason):
-                            PAIRS["main"]()
-                        load.assert_not_called()
-                        with self.assertRaisesRegex(ValueError, reason):
-                            PAIRS["observe"]("node", package, backend, version, spec, self.root, {})
-
-    def test_paired_cli_and_corpus_refuse_entries_owned_by_a_nested_package(self):
-        package = self.root / "package"
-        nested = package / "plugins" / "other"
-        nested.mkdir(parents=True)
-        name = "@hadden-industries/markdown-quality"
-        metadata = {"name": name, "version": "4.1.0"}
-        (package / "package.json").write_bytes(encoded({
-            **metadata, "bin": {"markdown-quality": "plugins/other/cli.js"},
-        }))
-        (nested / "package.json").write_bytes(encoded(metadata))
-        (nested / "cli.js").write_text("process.stdout.write('wrong CLI reached');", encoding="utf-8")
-        spec = self.root / "spec.json"
-        output = self.root / "output"
-        output.mkdir()
-
-        def unexpected(*_args):
-            self.fail("Nested CLI reached operational dispatch")
-
-        observer = {"observe_in_owned_scope": lambda operation, *args: operation(*args),
-                    "observe_process": unexpected, "performance_command": unexpected, "isolated_environment": dict}
-        for action, method in (("--observe", "cli"), ("--observe-workers", "cli"), ("--observe", "corpus")):
-            spec.write_bytes(encoded({"root": str(self.root), "method": method, "mode": "check",
-                                      "files": [], "config": "", "inputSha256": {}}))
-            argv = ["pairs", action, "node", str(package), "wasm", "4.1.0", str(spec), str(output)]
-            with self.subTest(action=action, method=method), patch.object(sys, "argv", argv), \
-                    patch.object(runpy, "run_path", return_value=observer), \
-                    self.assertRaisesRegex(ValueError, "CLI entry does not belong to the admitted package"):
-                PAIRS["main"]()
-        self.assertEqual(list(output.iterdir()), [])
-
-    def test_unexpected_exit_and_timeout_preserve_process_resources(self):
-        observe = PAIRS["observe"]
-        (self.root / "package.json").write_bytes(encoded({
-            "name": "@hadden-industries/markdown-quality", "version": "4.1.0",
-        }))
-        spec = self.root / "spec.json"
-        spec.write_bytes(encoded({"root": str(self.root), "method": "direct", "exitCode": 0,
-                                  "inputSha256": {}}))
-
-        for status, timed_out in [(2, False), (None, True)]:
-            resource = {"peakTreeBytes": 1234, "activeDescendants": int(timed_out),
-                        "userCpuMsIncludingDriver": 2, "kernelCpuMsIncludingDriver": 1,
-                        "timedOut": timed_out}
-            output = self.root / str(status)
-            output.mkdir()
-
-            def run(command, _root, _env, stdout, stderr):
-                self.assertEqual(Path(command[3]), self.root.resolve())
-                stdout.write_bytes(b"partial output")
-                stderr.write_bytes(b"observed error")
-                return status, 5, resource
-
-            observer = {"observe_process": run, "isolated_environment": lambda: {}}
-            with self.subTest(status=status), chdir(self.root.parent), \
-                    self.assertRaisesRegex(ValueError, "Unexpected benchmark exit|deadline"):
-                observe("node", self.root.name, "wasm", "4.1.0", spec, output, observer)
-            self.assertEqual(PAIRS["read"](output / "process-observation.json"), {
-                **resource, "processWallMs": 5, "exitCode": status,
-                "stdoutSha256": digest(b"partial output"), "stderrSha256": digest(b"observed error"),
-            })
-            self.assertFalse((output / "observation.json").exists())
+            with self.subTest(backend=backend, version=version):
+                if reason is None:
+                    self.assertEqual(verify({"version": version}, backend), version)
+                else:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        verify({"version": version}, backend)
 
     def test_owned_process_scope_admits_detached_child_and_excludes_peer(self):
         # Linux process statistics as data. This never launches or emulates Linux.
@@ -809,7 +638,8 @@ class QualificationAdmissionTests(unittest.TestCase):
             30: ("R", 9, 30, 320), 31: ("S", 30, 30, 321),
         }
         self.assertEqual(lane_for("win32", "AMD64"), WINDOWS)
-        self.assertEqual(OBSERVER["scope_members"](active, 10), {10: 301, 20: 315, 21: 316, 22: 317, 25: 319})
+        observer = runpy.run_path(str(SCRIPTS / "qualify-performance.py"))
+        self.assertEqual(observer["scope_members"](active, 10), {10: 301, 20: 315, 21: 316, 22: 317, 25: 319})
 
 
 if __name__ == "__main__":
