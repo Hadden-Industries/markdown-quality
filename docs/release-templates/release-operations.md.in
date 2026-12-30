@@ -150,7 +150,7 @@ The retained 3.0.1 waiver and earlier schema-1 acceptances remain historical rec
 
 ### Reuse performance evidence
 
-For 5.0.0 require the [revision 1 workloads](performance-qualification.md#packed-and-hosted-qualification) on both Windows x64 and Ubuntu x64 reference lanes.
+Version 5.0.0 sets the first-party performance baseline for the [two generated revision 1 workloads](performance-qualification.md#packed-and-hosted-qualification) on both Windows x64 and Ubuntu x64 reference lanes.
 Run `large-document` and `linked-tree` six times each per lane.
 Every run must match its complete expected answer and stay within 30 seconds and 512 MiB.
 Use the authenticated measurements for the exact archive or qualify it fresh.
