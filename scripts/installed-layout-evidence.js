@@ -11,15 +11,28 @@ import { releaseContract } from "./release-coordinates.js";
 
 /** Authenticate the exposed package/archive and prepared consumer lock before reading any observations. */
 export function installedLayoutContext(archives, consumer, directory) {
-  const { release, core, receipt } = readFrozenCoreInputs(archives, consumer);
+  return installedLayoutContextBuilder(
+    readFrozenCoreInputs(archives, consumer),
+    directory,
+    process.version,
+    process.platform + "-" + process.arch,
+  );
+}
+
+export function installedLayoutContextBuilder(
+  { release, core, receipt },
+  directory,
+  node,
+  platform,
+) {
   const contract = releaseContract(release.version);
   return {
     directory,
     release,
     core,
     receipt,
-    node: process.version,
-    platform: process.platform + "-" + process.arch,
+    node,
+    platform,
     engine:
       contract.backend === "first-party"
         ? release.engine

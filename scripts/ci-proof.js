@@ -17,7 +17,11 @@ import { artifactLimits } from "./artifact-policy.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
 import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
-import { downloadEvidence, readEvidenceBytes } from "./download-evidence.js";
+import { downloadEvidence } from "./download-evidence.js";
+import {
+  installedLayoutContextBuilder,
+  readInstalledLayoutEvidence,
+} from "./installed-layout-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import {
@@ -27,7 +31,7 @@ import {
 } from "./release-coordinates.js";
 import { retainedArchivePerformance } from "./performance-reuse.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 
 export { repository };
@@ -321,7 +325,12 @@ async function readOriginalRelease(records, ctx, read) {
     }
     const consumer = join(scratch, "consumer");
     await unpack(input.consumerTransport, consumer);
-    const { receipt } = readFrozenCoreInputs(archives, consumer);
+    const {
+      release: manifestInput,
+      core,
+      receipt,
+    } = readFrozenCoreInputs(archives, consumer);
+    const frozen = { release: manifestInput, core, receipt };
     const missingPerformance =
       releaseContract(release.version).backend === "wasm" &&
       requiresReleasePerformance(release.version) &&
@@ -333,10 +342,48 @@ async function readOriginalRelease(records, ctx, read) {
     const retainedPerformance = missingPerformance
       ? retainedArchivePerformance(archives, release.core).comparison
       : undefined;
-    return { release, lockSha256: receipt.lockSha256, retainedPerformance };
+    return {
+      release,
+      lockSha256: receipt.lockSha256,
+      retainedPerformance,
+      readInstalled: (transport, lane) =>
+        readOriginalInstallation(transport, lane, frozen),
+    };
   } finally {
     if (realpathSync(scratch) === scratch)
       rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function readOriginalInstallation(transport, { os, node }, frozen) {
+  const directory = mkdtempSync(
+    join(realpathSync(tmpdir()), "markdown-quality-ci-installed-"),
+  );
+  try {
+    await downloadEvidence({ ...transport, destination: directory });
+    const context = installedLayoutContextBuilder(
+      frozen,
+      directory,
+      `v${node}`,
+      os.startsWith("windows") ? "win32-x64" : "linux-x64",
+    );
+    const observations = new Map(
+      ["root", "isolated"].map((layout) => [
+        layout,
+        readInstalledLayoutEvidence(layout, context),
+      ]),
+    );
+    return (layout) => observations.get(layout);
+  } catch (error) {
+    if (error.code === "ENOENT" && error.path)
+      throw new Error(
+        "Missing installed original: " +
+          relative(directory, error.path).replaceAll("\\", "/"),
+      );
+    throw error;
+  } finally {
+    if (realpathSync(directory) === directory)
+      rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -346,7 +393,7 @@ async function verifyOriginalTransports(
   run,
   read,
   acknowledged,
-  { release, lockSha256, retainedPerformance },
+  { release, lockSha256, retainedPerformance, readInstalled },
 ) {
   const match = async (job, role, transport) => {
     const execution = executions.find((value) => value.job.name === job);
@@ -387,11 +434,19 @@ async function verifyOriginalTransports(
       headRepositoryId: run.head_repository.id,
       headSha: run.head_sha,
     };
-    await readEvidenceBytes({
-      ...origin,
-      id: artifact.id,
-      expectedArtifact: artifact,
-    });
+    const readInstallation = await readInstalled(
+      {
+        ...origin,
+        id: artifact.id,
+        expectedArtifact: artifact,
+      },
+      record.lane,
+    );
+    assert.equal(
+      typeof readInstallation,
+      "function",
+      "Missing installed original reader",
+    );
     // The full measurement stays in the original job's ZIP, outside the compact proof.
     const validation = {
       source: record.snapshot.commit,
@@ -399,6 +454,7 @@ async function verifyOriginalTransports(
       release,
       lockSha256,
       requireInstalled: true,
+      readInstallation,
       host: record.host,
       readRetainedPerformance: () => retainedPerformance,
     };

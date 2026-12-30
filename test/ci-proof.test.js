@@ -4,6 +4,7 @@ import {
   acknowledgement,
   nativeCheck,
   qualificationArtifactProvider,
+  qualificationDirectoryZip,
   qualificationZip,
 } from "./native-upload-fixture.js";
 import test from "node:test";
@@ -85,7 +86,12 @@ import {
   sampleReader,
   resolverFiles,
 } from "./generated-corpus-fixture.js";
-import { measuredCorpusOriginal } from "./helpers.js";
+import {
+  consumer as temporaryDirectory,
+  measuredCorpusOriginal,
+} from "./helpers.js";
+import { installedFixture } from "./release-payload-fixture.js";
+import { readEvidenceBytes } from "../scripts/download-evidence.js";
 
 // Disposable provider fixtures supply independently authored core metadata.
 // Archive transport is exercised separately against actual ZIPs below.
@@ -113,6 +119,11 @@ const firstPartyEngine = (version) => ({
   sourceSha256: "1".repeat(64),
 });
 const readRelease = async (_records, ctx) => ({
+  async readInstalled(transport) {
+    const { bytes } = await readEvidenceBytes(transport);
+    const layouts = JSON.parse(bytes);
+    return (layout) => layouts[layout];
+  },
   release: {
     version,
     source: ctx.sha,
@@ -191,9 +202,11 @@ const buildSource = {
 const generatedRelease = async (records, ctx, version = "5.0.0") => {
   const {
     release: { toolManifestSha256: _legacy, ...common },
+    readInstalled,
     lockSha256,
   } = await readRelease(records, ctx);
   return {
+    readInstalled,
     release: {
       ...common,
       version,
@@ -781,15 +794,6 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     record.consumerTransport = consumerTransport;
     const id = 520 + index;
     const name = `installed-${record.lane.os}-${record.lane.node}-${record.runAttempt}.zip`;
-    const bytes = Buffer.from("independent retained receipt: " + name);
-    installedOriginals.set(id, bytes);
-    record.installedTransport = {
-      ...transport,
-      id,
-      name,
-      size_in_bytes: bytes.length,
-      digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
-    };
     if (
       contract.backend === "first-party" &&
       record.lane.node === nodeSupport.reference
@@ -854,6 +858,24 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
         )
         .digest("hex");
     }
+    const bytes = Buffer.from(
+      canonicalJson(
+        Object.fromEntries(
+          record.consumer.records.map(({ layout, installedQualification }) => [
+            layout,
+            installedQualification,
+          ]),
+        ),
+      ),
+    );
+    installedOriginals.set(id, bytes);
+    record.installedTransport = {
+      ...transport,
+      id,
+      name,
+      size_in_bytes: bytes.length,
+      digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
+    };
   }
   const needs = Object.fromEntries(
     ["policy", "product", "dependencies", "codeql", "distribution"].map(
@@ -1219,6 +1241,7 @@ async function redirectedCoreQualification(
   {
     candidateVersion = version,
     measurementFault,
+    installationFault,
     changeCandidate = (report) => report,
   } = {},
 ) {
@@ -1333,9 +1356,6 @@ async function redirectedCoreQualification(
     "seed/package.json": pkg,
     "seed/package-lock.json": lock,
   });
-  const installedZip = qualificationZip(t, {
-    "installed.txt": "retained package and Git originals",
-  });
   const predecessorZip = qualificationZip(t, {
     "proof.txt": "redirected exact predecessor bytes",
   });
@@ -1408,6 +1428,7 @@ async function redirectedCoreQualification(
     const { os, node } = record.lane;
     record.transport = packed;
     record.consumerTransport = seed;
+    const directory = temporaryDirectory(t);
     record.consumer.archiveSha256 = record.consumer.manifestSha256 =
       digest(manifestBytes);
     record.consumer.archives = [expectedArchive];
@@ -1423,11 +1444,14 @@ async function redirectedCoreQualification(
       layout.lockSha256 = consumer.lockSha256;
       layout.sha256 = core.sha256;
       layout.integrity = core.integrity;
-      Object.assign(layout.installedQualification, {
-        manifestSha256: digest(manifestBytes),
-        coreSha256: core.sha256,
-        coreIntegrity: core.integrity,
-        lockSha256: consumer.lockSha256,
+      layout.installedQualification = installedFixture(layout.layout, {
+        directory,
+        release: manifest,
+        core,
+        receipt: consumer,
+        engine: layout.engine,
+        node: `v${node}`,
+        platform: layout.platform,
       });
       const { evidence, ...result } = layout;
       layout.evidence.sha256 = digest(
@@ -1440,6 +1464,25 @@ async function redirectedCoreQualification(
     }
     const job = `Product / Qualify ${os} / Node ${node}`;
     const installedRole = `installed-${os}-${node}`;
+    const fault = index === 0 ? installationFault : undefined;
+    const isolated = join(
+      directory,
+      record.consumer.platform,
+      node,
+      "isolated",
+    );
+    if (fault === "missing sample")
+      await rm(join(isolated, "git-qualification/cli/sample-6/receipt.json"));
+    if (fault === "changed observation")
+      await writeFile(join(isolated, "package/installed.json"), "\n", {
+        flag: "a",
+      });
+    const installedZip =
+      fault === "placeholder"
+        ? qualificationZip(t, {
+            "installed.txt": "retained package and Git originals",
+          })
+        : qualificationDirectoryZip(t, directory, artifactLimits.payloadBytes);
     record.installedTransport = transport(
       artifact(
         job,
@@ -2106,6 +2149,44 @@ test("release reuse binds correctness-only candidates to their original CI repor
       );
     });
   }
+});
+
+test("fresh acceptance and reuse require matching installed originals", async (t) => {
+  for (const [installationFault, reason] of [
+    ["placeholder", /installed\.json/u],
+    ["missing sample", /sample-6[/\\]receipt\.json/u],
+    ["changed observation", /Installed observations differ/u],
+  ])
+    await t.test(installationFault, async (t) => {
+      const q = await redirectedCoreQualification(t, 1, {
+        candidateVersion: "5.0.0",
+        installationFault,
+      });
+      const { f, provider, dimensions } = q;
+      const target = join(temporaryDirectory(t), "promoted");
+      const result = await reuseRedirectedQualification(q, target);
+      assert.equal(result.reused, "false");
+      assert.match(result.reason, reason);
+      await assert.rejects(access(target), { code: "ENOENT" });
+      const read = createQualificationEvidenceReader(
+        "fixture-token",
+        "record",
+        dimensions,
+        { fetchImpl: provider.fetchImpl },
+      );
+      await assert.rejects(
+        create({
+          ctx: f.ctx,
+          matrix: f.matrix,
+          records: f.records,
+          needs: f.needs,
+          read,
+          now: f.now,
+          sleep: noWait,
+        }),
+        reason,
+      );
+    });
 });
 
 test("CI recording rechecks registration before opening the acknowledged 2×4 proofs", async (t) => {
