@@ -2,7 +2,7 @@
 // Repository-local link targets: containment, existence, exact path spelling and
 // fragment references. Nothing is fetched; site routes, directory index files and
 // extensionless targets are never inferred.
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import {
   posix,
   basename,
@@ -13,6 +13,7 @@ import {
   sep,
 } from "node:path";
 import { directoryIdentity } from "./private-directory.js";
+import { visitDirectoryEntries } from "./directory-entries.js";
 import { fileIdentity } from "./regular-file.js";
 import { contained } from "./path-containment.js";
 import {
@@ -79,30 +80,32 @@ export function createSpellingObserver(
   budgets,
   admitDirectory,
   stagedPath,
+  checkpoint,
 ) {
   const entries = new Map();
   let observed = 0;
   function list(directory) {
     if (!entries.has(directory)) {
-      const names = readdirSync(directory);
       // Match repository discovery's exclusion of our own pending replacement.
-      if (stagedPath && dirname(stagedPath) === directory) {
-        const index = names.indexOf(basename(stagedPath));
-        if (index >= 0) names.splice(index, 1);
-      }
-      observed += names.length;
-      if (exceeds(observed, budgets.maxEnumeratedEntries))
-        fail(
-          "LINK_LIMIT",
-          "Link target spelling observation exceeds the entry limit.",
-        );
+      const stagedName =
+        stagedPath && dirname(stagedPath) === directory
+          ? basename(stagedPath)
+          : undefined;
+      const exact = new Set();
       const folded = new Map();
-      for (const name of names) {
+      visitDirectoryEntries(directory, checkpoint, ({ name }) => {
+        if (name === stagedName) return;
+        if (exceeds(++observed, budgets.maxEnumeratedEntries))
+          fail(
+            "LINK_LIMIT",
+            "Link target spelling observation exceeds the entry limit.",
+          );
+        exact.add(name);
         const key = name.toLowerCase();
         // A folded collision is ambiguous; exact spelling still takes precedence.
         folded.set(key, folded.has(key) ? null : name);
-      }
-      entries.set(directory, { exact: new Set(names), folded });
+      });
+      entries.set(directory, { exact, folded });
     }
     return entries.get(directory);
   }
@@ -184,6 +187,7 @@ export function createLinkTargetGuard(
         budgets,
         admitDirectory,
         stagedPath,
+        checkpoint,
       );
       for (const [path, target] of targets) {
         checkpoint();
