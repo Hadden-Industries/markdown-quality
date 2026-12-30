@@ -13,7 +13,7 @@ const priority = new Map([
   ["test/performance-observer.test.js", 1],
   ["test/sentence-layout.test.js", 2],
 ]);
-// Node 22.13 lacks import.meta.main. Compare the resolved paths even when
+// The minimum Node release lacks import.meta.main. Compare the resolved paths even when
 // the invoking checkout is reached through a junction or symbolic link.
 if (
   import.meta.main ??

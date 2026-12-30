@@ -144,8 +144,14 @@ function receive(root, args, expected, input) {
   });
 }
 test("a write commits ordered originals, candidates, and only confirmed effects", (t) => {
-  // U+1F642 reverses UTF-16 order against U+E000 without the Windows Node 22.13 U+10000 abort.
-  const paths = ["docs/guide.md", "docs2.md", "\ue000.md", "\u{1f642}.md"];
+  // Both supplementary characters sort before U+E000 in UTF-16 but after it in UTF-8.
+  const paths = [
+    "docs/guide.md",
+    "docs2.md",
+    "\ue000.md",
+    "\u{10000}.md",
+    "\u{1f642}.md",
+  ];
   const root = consumer(
     t,
     Object.fromEntries(paths.map((path) => [path, "_test_\n"])),
@@ -178,10 +184,10 @@ test("a write commits ordered originals, candidates, and only confirmed effects"
       paths.map((path) => [path, sha("_test_\n"), "7", ""].join("\0")).join(""),
     ),
   );
-  assert.equal(last.writtenPathCount, "4");
+  assert.equal(last.writtenPathCount, "5");
   rejectEvidence(records, 0, (stream) => {
     stream[0].limits.find((item) => item.name === "maximumWritePaths").value =
-      "3";
+      "4";
   });
   for (const mutate of [
     (r) => r.splice(-2, 1),

@@ -2,7 +2,7 @@
 
 **Running Markdown Quality in your project?**
 Use a security-patched release in one of the tested LTS families listed under [consumer bounds](#consumer-bounds).
-The compatibility floor is the oldest runtime qualified with installed consumers.
+The compatibility floor is the oldest runtime required to pass installed consumer qualification.
 
 **Building or releasing Markdown Quality?**
 Use the pinned development/release reference.
@@ -12,7 +12,7 @@ See [CI and tooling](#ci-and-tooling) to update the pin or reproduce the test ma
 
 <!-- node-support:start -->
 
-Compatibility floor: Node >=22.13.0.
+Compatibility floor: Node >=22.17.0.
 Tested LTS families: 22, 24, 26.
 Other engine-compatible releases receive best-effort compatibility.
 Producer npm: 12.2.3; consumer npm: 11.21.3.
@@ -21,13 +21,17 @@ Development/release reference: 26.15.0.
 
 <!-- node-support:end -->
 
+On Windows, Node 22.13.0 could abort while opening a file whose name contains U+10000, before Markdown Quality could report an error.
+[Node 22.17.0](https://nodejs.org/en/blog/release/v22.17.0) includes libuv 1.51.0 with the [Windows path conversion fix](https://github.com/libuv/libuv/pull/4609).
+Markdown Quality uses one minimum across both platforms.
+
 ### Operating systems for the v5 core
 
 The same v5 archive runs the first-party JavaScript engine on the Windows x64 and Linux x64 qualification hosts.
 Node provides the runtime and sets its own operating-system requirements.
 Both the minimum and reference Node releases list x64 Windows 10 or Server 2016 and later, and x64 GNU/Linux with kernel 4.18 and glibc 2.28 or later, in their Tier 1 platform tables.
 Markdown Quality qualification uses its own supported hosts and pinned Node matrix.
-[Node 22.13.0 platforms](https://github.com/nodejs/node/blob/v22.13.0/BUILDING.md#supported-platforms) · [Node 26.15.0 platforms](https://github.com/nodejs/node/blob/v26.15.0/BUILDING.md#supported-platforms)
+[Node 22.17.0 platforms](https://github.com/nodejs/node/blob/v22.17.0/BUILDING.md#supported-platforms) · [Node 26.15.0 platforms](https://github.com/nodejs/node/blob/v26.15.0/BUILDING.md#supported-platforms)
 
 ### Historical native and WebAssembly packages
 
@@ -52,7 +56,8 @@ The older invocation also inherited npm-wrapper configuration warnings, so it do
 On 11 November 2026, the packed working checkout passed clean Windows x64 consumer checks with npm 11.21.2 and Node 26.13.0.
 Both root and isolated installations passed installed-file hash verification, 81 public CLI cases in total, and offline `npm ci` replay with unchanged lockfiles; lifecycle scripts were disabled.
 This was local transported-archive verification of an uncommitted checkout, not public-registry acquisition or hosted platform qualification.
-It did not test Node 22.13.0 in that run, so the minimum-Node/npm pair still needs its own qualification for the candidate being accepted.
+That run did not test the then-current minimum of Node 22.13.0.
+Each candidate must qualify its own minimum Node and consumer npm pair.
 
 The packer removes contributor-only `devEngines` and `packageManager` declarations.
 Keep the consumer npm separate unless real installed-package failures justify changing consumer support.

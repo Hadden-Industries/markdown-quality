@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "minimum": "22.13.0",
+  "minimum": "22.17.0",
   "testedLtsMajors": [
     22,
     24,

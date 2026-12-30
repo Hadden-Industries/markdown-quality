@@ -18,7 +18,7 @@ The owner may place an RC under npm `latest`; that default does not replace the 
 Consumers should pin exact versions and qualify upgrades.
 Older releases remaining downloadable does not imply maintenance or backport support.
 
-Version 5.0.0 declares Node `>=22.13.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
+Version 5.0.0 declares Node `>=22.17.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
 The [support policy](docs/support-and-release.md) describes the exact minimum, compatibility pins and producer reference used for qualification.
 Use current security patches within a supported family for ordinary operation.
 The historical 1.0.3 qualification covered Node 24.21.0 on Windows x64 and Ubuntu 24.04 x64 with glibc 2.39.

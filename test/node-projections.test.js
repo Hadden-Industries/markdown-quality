@@ -75,5 +75,9 @@ test("all current runtime declarations and publisher npm follow their policy", (
     source,
     "Run npm run sync:node after editing assets/node-support.json",
   );
+  assert.equal(
+    JSON.parse(source["package-lock.json"]).packages[""].engines.node,
+    `>=${nodeSupport.minimum}`,
+  );
   assert.equal(hostedNpmVersion, nodeSupport.producerNpm.version);
 });

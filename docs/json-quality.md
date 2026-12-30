@@ -13,7 +13,7 @@ Repository Python owners supply original admitted compressed/archive bytes and p
 
 Use the producer Node and npm versions in [node-support.json](../assets/node-support.json) to reproduce the repository's JSON checks.
 The locked JSON Quality package declares Node.js `>=22.13.0`.
-Markdown Quality 5.0.0 declares Node.js `>=22.13.0`.
+Markdown Quality 5.0.0 declares Node.js `>=22.17.0`.
 
 The [runtime compatibility record](node-runtime-compatibility.md) separates consumer minima from development tooling.
 After installation, `node scripts/runRepositoryJsonQuality.mjs --version` prints the version used by the repository's JSON commands.
