@@ -3,6 +3,7 @@
 // is checked against B's proposed output when B is in the batch and against captured
 // original content otherwise. Targets are read as dependencies only: they are never
 // linted, formatted or recursively traversed, and graph cycles cannot cause a crawl.
+import { createOperationalObserver } from "./operational-boundaries.js";
 import { lstatSync } from "node:fs";
 import { safePath } from "./consumer-root.js";
 import { fileIdentity } from "./regular-file.js";
@@ -24,6 +25,7 @@ export function createLinkGraph(
 ) {
   const { root, config } = context;
   const budgets = config.analyzerLimits;
+  const operationalObserver = createOperationalObserver(budgets, checkpoint);
   const bounded = (value) =>
     diagnosticExcerpt(value, budgets.maxLinkDiagnosticCodePoints);
   const batch = new Map();
@@ -44,7 +46,12 @@ export function createLinkGraph(
       context.virtualIdentity &&
       fileIdentity(
         lstatSync(
-          safePath(root, path, { document: true, file: true, admitDirectory }),
+          safePath(root, path, {
+            document: true,
+            file: true,
+            admitDirectory,
+            operationalObserver,
+          }),
           { bigint: true },
         ),
       ) === context.virtualIdentity
@@ -53,6 +60,7 @@ export function createLinkGraph(
     const { bytes, observation } = readDocument(root, path, budgets, {
       allowHardLinks,
       admitDirectory,
+      operationalObserver,
       checkpoint,
     });
     admitBytes(bytes.length, observation);
@@ -74,6 +82,7 @@ export function createLinkGraph(
     },
     /** Resolve every pending reference once the whole batch is known. */
     resolve(report) {
+      operationalObserver.clearEvidence();
       const severity =
         config.lint["quality/unresolved-local-fragment"] ??
         qualityRuleDefaults["quality/unresolved-local-fragment"];

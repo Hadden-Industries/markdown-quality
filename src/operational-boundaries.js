@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { hasUnsupportedDialect } from "./canonical-path.js";
+import { defaultAnalyzerLimits } from "./analyzer-limits.js";
+import { exceeds, fail } from "./contracts.js";
+import { visitDirectoryEntries } from "./directory-entries.js";
 /** Hard operational boundaries: never enumerated, selected, read as link targets or
  * staged as candidate data. They are not ordinary exclusions, so `exclude: []`
  * cannot erase them. Tracked members remain visible as operational omissions.
@@ -47,13 +50,73 @@ function filesystemName(name, platform = process.platform) {
   return name.slice(0, end);
 }
 
-/** Resolve an ambiguous folded reserved spelling without inspecting the protected entry. */
-export function isOperationalEntry(directory, spelling, entries) {
+// Only a mixed spelling of a reserved name needs native sibling evidence.
+function knownBoundary(spelling) {
   const name = filesystemName(spelling);
   const folded = name.toLowerCase();
   if (!discoveryBoundaries.has(folded)) return false;
   if (name === folded) return true;
-  const names = entries ?? new Set(readdirSync(directory));
+}
+
+/** Share one allowance and sibling inventory across a physical admission pass. */
+export function createOperationalObserver(
+  budgets = defaultAnalyzerLimits,
+  checkpoint,
+  stagedPath,
+) {
+  let visited = 0;
+  const inventories = new Map();
+  function visit(directory, accept, check = checkpoint) {
+    const names = new Set();
+    const pending = [];
+    visitDirectoryEntries(directory, check, (entry) => {
+      if (stagedPath && join(directory, entry.name) === stagedPath) return;
+      if (exceeds(++visited, budgets.maxEnumeratedEntries))
+        fail("SELECTION_LIMIT", "Directory entry limit exceeded.");
+      names.add(entry.name);
+      if (!accept) return;
+      const boundary = knownBoundary(entry.name);
+      if (boundary === false) accept(entry);
+      else if (boundary === undefined) pending.push(entry);
+    });
+    // Stream ordinary entries. Only mixed spellings need completed sibling
+    // evidence, both before descent and during tracked and final admission.
+    if (accept && !pending.length) names.clear();
+    inventories.set(directory, names);
+    for (const entry of pending) {
+      check?.();
+      if (!isOperationalEntry(directory, entry.name, names)) accept(entry);
+    }
+    return names;
+  }
+  function operational(directory, spelling, check) {
+    return (
+      knownBoundary(spelling) ??
+      ambiguousAlias(
+        directory,
+        spelling,
+        inventories.get(directory) ?? visit(directory, undefined, check),
+      )
+    );
+  }
+  return { visit, operational, clearEvidence: () => inventories.clear() };
+}
+
+/** Resolve an ambiguous folded reserved spelling without inspecting the protected entry. */
+export function isOperationalEntry(directory, spelling, entries) {
+  return (
+    knownBoundary(spelling) ??
+    ambiguousAlias(
+      directory,
+      spelling,
+      entries ?? createOperationalObserver().visit(directory),
+    )
+  );
+}
+
+function ambiguousAlias(directory, spelling, names) {
+  const name = filesystemName(spelling);
+  const folded = name.toLowerCase();
   if (!names.has(name)) return true;
   if (names.has(folded)) return false;
   // A known ordinary sibling lets us test the containing directory's case rules

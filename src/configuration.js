@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createOperationalObserver } from "./operational-boundaries.js";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -351,7 +352,12 @@ export function loadConfiguration(options = {}, internal = {}, admittedPolicy) {
  * exact admitted bytes and unlinked regular identity. This is a cooperative
  * observation window, not protection against arbitrary same-user races.
  */
-export function recheckObservations(observations, admitDirectory, checkpoint) {
+export function recheckObservations(
+  observations,
+  admitDirectory,
+  checkpoint,
+  operationalObserver = createOperationalObserver(),
+) {
   // Only filesystem failures become changed-input errors. Keep the caller's
   // original failure if its synchronous checkpoint interrupts a digest read.
   let inCheckpoint = false;
@@ -390,13 +396,19 @@ export function recheckObservations(observations, admitDirectory, checkpoint) {
         {
           allowHardLinks: observation.allowHardLinks,
           document: observation.document,
+          operationalObserver,
           expected: observation,
           admitDirectory: observation.document ? admitDirectory : undefined,
           checkpoint: checkpoint && checkRead,
         },
       );
     } catch (error) {
-      if (inCheckpoint || error.code === code) throw error;
+      if (
+        inCheckpoint ||
+        error.code === "SELECTION_LIMIT" ||
+        error.code === code
+      )
+        throw error;
       fail(code, "A policy or dependency input became unreadable.");
     }
   }

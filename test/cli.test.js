@@ -845,6 +845,24 @@ test("CLI scope refuses operational roots before reading profiles", (t) => {
     );
 });
 
+test("CLI bounds mixed operational roots before profiles and named paths during selection", (t) => {
+  const root = consumer(t, {
+    ".Hi/.markdown-quality-execution.json": "invalid",
+    ".Hi/a.md": "Plain.\n",
+    "outside.md": "Plain.\n",
+  });
+  const limit = ["--max-enumerated-entries", "2"];
+  assert.match(
+    scopeCommand(join(root, ".Hi"), ["inspect-profile", ...limit], 2),
+    /SELECTION_LIMIT/u,
+  );
+  assert.match(
+    scopeCommand(root, ["check", ...limit, ".Hi/a.md"], 2),
+    /SELECTION_LIMIT/u,
+  );
+  scopeCommand(root, ["check", ...limit, "outside.md"], 0);
+});
+
 test("CLI scope rejects operational roots and protected ancestors", (t) => {
   const root = consumer(t, {
     "node_modules/dependency/a.md": "_a_\n",

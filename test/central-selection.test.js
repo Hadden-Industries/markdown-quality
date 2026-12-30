@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import fs, { writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { bindCliScope, cliAuthority } from "../src/cli-scope.js";
+import { assertCliRoot, bindCliScope, cliAuthority } from "../src/cli-scope.js";
+import { isOperationalEntry } from "../src/operational-boundaries.js";
 import { loadConfiguration } from "../src/configuration.js";
 import { selectDocuments } from "../src/documents.js";
 import { fixtureGit } from "./fixture-git.js";
@@ -156,6 +158,98 @@ test("full Git checkout requests automatically account for tracked operational-b
       [["docs/venv/hidden.md", "operational-boundary"]],
     );
   }
+});
+
+test("operational aliases consume the discovery, named and root entry allowance", (t) => {
+  const inside = ".Hi/inside.md";
+  const root = consumer(t, {
+    [inside]: "Inside.",
+    ".Hi/second.md": "Second.",
+    "outside.md": "Outside.",
+    "p.txt": "",
+    "q.txt": "",
+  });
+  const folded = fs.existsSync(join(root, ".hi"));
+  const { config } = loadConfiguration({ root });
+  const select = (
+    maxEnumeratedEntries,
+    files,
+    checkpoint,
+    reconciliationInventory,
+  ) =>
+    selectDocuments(
+      {
+        root,
+        config: {
+          ...config,
+          analyzerLimits: { ...config.analyzerLimits, maxEnumeratedEntries },
+        },
+      },
+      files,
+      { gitLimits: { checkpoint }, reconciliationInventory },
+    ).files;
+  const streams = [];
+  const open = fs.opendirSync;
+  const eager = t.mock.method(fs, "readdirSync");
+  t.mock.method(fs, "opendirSync", (...args) => {
+    const handle = open(...args);
+    const stream = { reads: 0, closes: 0 };
+    streams.push(stream);
+    const read = handle.readSync.bind(handle);
+    const close = handle.closeSync.bind(handle);
+    handle.readSync = () => {
+      stream.reads++;
+      return read();
+    };
+    handle.closeSync = () => {
+      stream.closes++;
+      return close();
+    };
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  assert.deepEqual(select(1, ["outside.md"]), ["outside.md"]);
+  assert.equal(streams.length, 0);
+  for (const attempt of [
+    () => select(2),
+    () => select(2, [inside]),
+    () => assertCliRoot(join(root, ".Hi"), { maxEnumeratedEntries: 2 }),
+  ]) {
+    streams.length = 0;
+    assert.throws(attempt, { code: "SELECTION_LIMIT" });
+    assert.equal(eager.mock.callCount(), 0);
+    assert.deepEqual(streams, [{ reads: 3, closes: 1 }]);
+  }
+  streams.length = 0;
+  const expired = new Error("deadline");
+  assert.throws(
+    () =>
+      select(null, [inside], () => {
+        if (streams[0]?.reads) throw expired;
+      }),
+    (error) => error === expired,
+  );
+  assert.deepEqual(streams, [{ reads: 1, closes: 1 }]);
+  streams.length = 0;
+  const named = [inside, ".Hi/second.md"];
+  if (folded) {
+    assert.throws(() => select(5, named), { code: "UNSAFE_SELECTION" });
+  } else {
+    assert.deepEqual(select(5, named), named);
+  }
+  assert.deepEqual(streams, [{ reads: 6, closes: 1 }]);
+  streams.length = 0;
+  assert.deepEqual(
+    select(folded ? 5 : 7, undefined, undefined, folded ? [] : named),
+    folded ? ["outside.md"] : [...named, "outside.md"],
+  );
+  assert.equal(streams.length, folded ? 1 : 2);
+  assert.equal(eager.mock.callCount(), 0);
+  assert.equal(isOperationalEntry(root, ".Hi", new Set([".hi", ".Hi"])), false);
 });
 
 test("full CLI discovery keeps native operational boundaries in both policies", (t) => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { opendirSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, relative, sep, dirname } from "node:path";
 import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
@@ -13,7 +13,7 @@ import { defaultExecutionLimits } from "./resource-controls.js";
 import { packageConfigurationDefaults } from "./preset.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
 import {
-  isOperationalEntry,
+  createOperationalObserver,
   operationalBoundary,
 } from "./operational-boundaries.js";
 export { bindGitExecutable } from "./host-git.js";
@@ -32,9 +32,14 @@ export function defaultReconciliationInventory(root, files, inventory) {
   }
 }
 
-function selectedPath(root, file, admitDirectory) {
+function selectedPath(root, file, admitDirectory, operationalObserver) {
   try {
-    return safePath(root, file, { file: true, document: true, admitDirectory });
+    return safePath(root, file, {
+      file: true,
+      document: true,
+      admitDirectory,
+      operationalObserver,
+    });
   } catch (error) {
     if (error.code === "ENOENT")
       fail("MISSING_DOCUMENT", "Selected document is missing: " + file);
@@ -209,6 +214,7 @@ export function selectDocuments(
     discovery,
     stagedPath,
     trackedStages,
+    operationalObserver,
   } = {},
 ) {
   const { root, config } = context;
@@ -239,7 +245,11 @@ export function selectDocuments(
   const decide =
     discovery ??
     createPathDecision(explicitRead ? { ...config, exclude: [] } : config);
-  let visited = 0;
+  operationalObserver ??= createOperationalObserver(
+    budgets,
+    checkpoint,
+    stagedPath,
+  );
   const candidates = [];
   let candidateBytes = 0;
   function addCandidate(path) {
@@ -249,34 +259,20 @@ export function selectDocuments(
     candidates.push(path);
   }
   function walk(dir) {
-    checkpoint?.();
-    const directory = opendirSync(dir);
-    try {
-      while (true) {
-        checkpoint?.();
-        const entry = directory.readSync();
-        if (!entry) break;
-        // The guarded replacement owns just this entry, even under a *.tmp opt-in.
-        if (stagedPath && join(dir, entry.name) === stagedPath) continue;
-        if (exceeds(++visited, budgets.maxEnumeratedEntries))
-          fail("SELECTION_LIMIT", "Directory entry limit exceeded.");
-        if (isOperationalEntry(dir, entry.name)) continue;
-        const path = join(dir, entry.name);
-        const markdown = () =>
-          decide.markdownPath(relative(root, path).split(sep).join("/"));
-        if (entry.isSymbolicLink()) {
-          if (markdown()) addCandidate(path);
-          continue;
-        }
-        if (entry.isDirectory()) {
-          // Enumerate names (never excluded file bytes) so omission provenance is complete.
-          admitDirectory?.(path);
-          walk(path);
-        } else if (entry.isFile() && markdown()) addCandidate(path);
+    operationalObserver.visit(dir, (entry) => {
+      const path = join(dir, entry.name);
+      const markdown = () =>
+        decide.markdownPath(relative(root, path).split(sep).join("/"));
+      if (entry.isSymbolicLink()) {
+        if (markdown()) addCandidate(path);
+        return;
       }
-    } finally {
-      directory.closeSync();
-    }
+      if (entry.isDirectory()) {
+        // Enumerate names (never excluded file bytes) so omission provenance is complete.
+        admitDirectory?.(path);
+        walk(path);
+      } else if (entry.isFile() && markdown()) addCandidate(path);
+    });
   }
   if (files === undefined) walk(root);
   else
@@ -317,7 +313,7 @@ export function selectDocuments(
     checkpoint?.();
     if (item.decision === "operational-boundary") continue;
     if (item.decision === "selected" && item.path !== context.logicalPath)
-      selectedPath(root, item.path, admitDirectory);
+      selectedPath(root, item.path, admitDirectory, operationalObserver);
     addCandidate(join(root, item.path));
   }
   const selected = [],
@@ -330,7 +326,8 @@ export function selectDocuments(
       const { decision: reason, ...details } = decision;
       omissions.push({ ...details, reason });
     } else {
-      if (rel !== context.logicalPath) selectedPath(root, rel, admitDirectory);
+      if (rel !== context.logicalPath)
+        selectedPath(root, rel, admitDirectory, operationalObserver);
       selected.push(rel);
     }
   }
@@ -367,6 +364,7 @@ export function readDocument(
     admitDirectory,
     maximumSourceBytes = null,
     checkpoint,
+    operationalObserver = createOperationalObserver(budgets, checkpoint),
   } = {},
 ) {
   assertSupportedDialect(file);
@@ -383,7 +381,13 @@ export function readDocument(
       transformBound
         ? "Transform exceeds maximumSourceBytes."
         : "Document exceeds the size limit.",
-      { allowHardLinks, document: true, admitDirectory, checkpoint },
+      {
+        allowHardLinks,
+        document: true,
+        admitDirectory,
+        checkpoint,
+        operationalObserver,
+      },
     );
     return {
       ...admitted,

@@ -8,7 +8,7 @@ import { recordControlIdentity } from "./canonical-path.js";
 import { bindGitExecutable, bindGitExclusions, readGit } from "./host-git.js";
 import { fileIdentity } from "./regular-file.js";
 import { directoryIdentity } from "./private-directory.js";
-import { isOperationalEntry } from "./operational-boundaries.js";
+import { createOperationalObserver } from "./operational-boundaries.js";
 import { createPathDecision, selectDocuments } from "./documents.js";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
 
@@ -46,20 +46,21 @@ function boundary(directory) {
 
 // Check from the volume or share down. A nested Git marker cannot reset a
 // protected ancestor, and the volume or share itself is not a document entry.
-function assertOperationalBoundaries(path) {
+function assertOperationalBoundaries(path, observer) {
   let directory = parse(path).root;
   for (const name of path.slice(directory.length).split(sep)) {
-    if (isOperationalEntry(directory, name))
+    if (observer.operational(directory, name))
       refuse("The chosen root is inside operational filesystem state.");
     directory = join(directory, name);
   }
 }
 
 /** Guard profile reads and later scope observations, including native aliases. */
-export function assertCliRoot(root) {
-  assertOperationalBoundaries(root);
+export function assertCliRoot(root, budgets, checkpoint) {
+  const observer = createOperationalObserver(budgets, checkpoint);
+  assertOperationalBoundaries(root, observer);
   const actual = realpathSync.native(root);
-  if (actual !== root) assertOperationalBoundaries(actual);
+  if (actual !== root) assertOperationalBoundaries(actual, observer);
   return actual;
 }
 
@@ -71,12 +72,14 @@ export function bindCliScope(
   mode,
   files,
   { preflight = false, exclusions, virtual } = {},
+  budgets,
+  checkpoint,
 ) {
   const full = files === undefined || preflight,
     repair = ["format", "normalize"].includes(mode);
   if (preflight && (!files?.length || !repair))
     refuse("Repository preflight requires named repair targets.");
-  const actual = assertCliRoot(root);
+  const actual = assertCliRoot(root, budgets, checkpoint);
   const identity = directoryIdentity(root);
   if (!full && !repair) {
     for (let dir = actual; ; dir = dirname(dir)) {
@@ -153,12 +156,13 @@ export function cliOutcome(result, trusted) {
   };
 }
 
-function exactPath(root, file, scope) {
+function exactPath(root, file, scope, operationalObserver) {
   const path = safePath(root, file, {
     document: true,
     file: true,
     admitDirectory: assertCliDirectory,
     missing: Boolean(scope.virtual),
+    operationalObserver,
   });
   if (scope.virtual && !lstatSync(path, { throwIfNoEntry: false })) {
     let parent = dirname(path);
@@ -308,7 +312,14 @@ export function cliAuthority(context, options, internal) {
     if (
       !isDeepStrictEqual(
         scope,
-        bindCliScope(root, options.mode, options.files, scope),
+        bindCliScope(
+          root,
+          options.mode,
+          options.files,
+          scope,
+          config.analyzerLimits,
+          checkpoint,
+        ),
       )
     )
       refuse("The selected checkout changed.");
@@ -404,7 +415,13 @@ export function cliAuthority(context, options, internal) {
     normalizationDisabled: policies.some(
       (policy) => policy.lint["quality/non-nfc-prose"] === "off",
     ),
-    admit(selection) {
+    admit(
+      selection,
+      selectionObserver = createOperationalObserver(
+        config.analyzerLimits,
+        checkpoint,
+      ),
+    ) {
       checkpoint?.();
       const { files } = selection;
       if (scope.preflight) {
@@ -421,11 +438,11 @@ export function cliAuthority(context, options, internal) {
       }
       if (git && scope.repair) rejectCompetingNames(files, checkpoint);
       const protectedPaths = new Set();
-      function inspect(paths, initial = false) {
+      function inspect(paths, operationalObserver, initial = false) {
         const identities = new Set();
         for (const path of paths) {
           checkpoint?.();
-          const target = exactPath(root, path, scope);
+          const target = exactPath(root, path, scope, operationalObserver);
           if (!target) continue;
           if (scope.virtual && initial)
             context.virtualIdentity = target.identity;
@@ -458,7 +475,7 @@ export function cliAuthority(context, options, internal) {
             )
           : new Map();
       }
-      const original = inspect(files, true);
+      const original = inspect(files, selectionObserver, true);
       if (scope.repair)
         for (const path of files) {
           checkpoint?.();
@@ -487,6 +504,11 @@ export function cliAuthority(context, options, internal) {
         // Only preparation can narrow to one target. At each rename even a
         // clean named peer must still qualify, without widening discovery.
         const preparing = target && stagedPath === undefined;
+        const operationalObserver = createOperationalObserver(
+          config.analyzerLimits,
+          checkpoint,
+          stagedPath,
+        );
         if (
           scope.full &&
           !preparing &&
@@ -494,12 +516,16 @@ export function cliAuthority(context, options, internal) {
             { ...selection, readDependencies: [] },
             selectDocuments(context, undefined, {
               ...selectionOptions,
+              operationalObserver,
               stagedPath,
             }),
           )
         )
           refuse("Repository discovery changed during analysis.");
-        for (const [path, value] of inspect(preparing ? [target] : files)) {
+        for (const [path, value] of inspect(
+          preparing ? [target] : files,
+          operationalObserver,
+        )) {
           checkpoint?.();
           if (original.get(path) !== value)
             refuse("Git membership changed: " + path);

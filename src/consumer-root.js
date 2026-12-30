@@ -12,7 +12,7 @@ import { fail } from "./contracts.js";
 import { contained } from "./path-containment.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
 import {
-  isOperationalEntry,
+  createOperationalObserver,
   operationalBoundary,
 } from "./operational-boundaries.js";
 import { fileIdentity, openRegularFile } from "./regular-file.js";
@@ -22,7 +22,14 @@ export { contained } from "./path-containment.js";
 export function safePath(
   root,
   input,
-  { missing = false, file = false, document = false, admitDirectory } = {},
+  {
+    missing = false,
+    file = false,
+    document = false,
+    admitDirectory,
+    operationalObserver,
+    checkpoint,
+  } = {},
 ) {
   if (
     typeof input !== "string" ||
@@ -41,9 +48,13 @@ export function safePath(
     );
   if (parts.length === 0 && file && !lstatSync(root).isFile())
     fail("INVALID_FILE", "Expected a regular file.");
+  if (document) operationalObserver ??= createOperationalObserver();
   let current = root;
   for (let i = 0; i < parts.length; i++) {
-    if (document && isOperationalEntry(current, parts[i]))
+    if (
+      document &&
+      operationalObserver.operational(current, parts[i], checkpoint)
+    )
       fail(
         "UNSAFE_SELECTION",
         "Documents cannot use operational filesystem state.",
@@ -214,12 +225,19 @@ export function readBoundedFile(
     allowHardLinks = false,
     document = false,
     expected,
+    operationalObserver,
     admitDirectory,
     checkpoint,
   } = {},
 ) {
   const rootIdentity = directoryIdentity(root);
-  const path = safePath(root, input, { file: true, document, admitDirectory });
+  const path = safePath(root, input, {
+    file: true,
+    document,
+    admitDirectory,
+    operationalObserver,
+    checkpoint,
+  });
   const member = relative(root, path).split(sep).join("/");
   const parentIdentity =
     dirname(path) === root ? rootIdentity : directoryIdentity(dirname(path));

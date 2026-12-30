@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createOperationalObserver } from "./operational-boundaries.js";
 import {
   openSync,
   closeSync,
@@ -18,7 +19,13 @@ import { directoryIdentity } from "./private-directory.js";
 import { fail } from "./contracts.js";
 import { fileIdentity } from "./regular-file.js";
 
-function unchanged(root, item, checkpoint, code = "PREIMAGE_CHANGED") {
+function unchanged(
+  root,
+  item,
+  checkpoint,
+  operationalObserver,
+  code = "PREIMAGE_CHANGED",
+) {
   // Only failures of the preimage check imply a changed destination.
   let inCheckpoint = false;
   function checkRead() {
@@ -35,12 +42,13 @@ function unchanged(root, item, checkpoint, code = "PREIMAGE_CHANGED") {
       "File size changed before replacement.",
       {
         document: true,
+        operationalObserver,
         expected: item.observation,
         checkpoint: checkpoint && checkRead,
       },
     );
   } catch (error) {
-    if (inCheckpoint) throw error;
+    if (inCheckpoint || error.code === "SELECTION_LIMIT") throw error;
     fail(
       code,
       "File identity, permissions, or bytes changed before replacement.",
@@ -48,8 +56,14 @@ function unchanged(root, item, checkpoint, code = "PREIMAGE_CHANGED") {
   }
 }
 /** Admit only an unchanged single-link preimage using the original observation. */
-export function assertReplacementPreimage(root, item, changeCode, checkpoint) {
-  unchanged(root, item, checkpoint, changeCode);
+export function assertReplacementPreimage(
+  root,
+  item,
+  changeCode,
+  checkpoint,
+  operationalObserver,
+) {
+  unchanged(root, item, checkpoint, operationalObserver, changeCode);
   if (
     typeof process.getuid === "function" &&
     item.stat.uid !== BigInt(process.getuid())
@@ -83,14 +97,27 @@ export async function replaceDocument(
   root,
   item,
   output,
-  { signal, checkpoint, validateCommit, onPublished, onUncertain } = {},
+  {
+    signal,
+    checkpoint,
+    budgets,
+    validateCommit,
+    onPublished,
+    onUncertain,
+  } = {},
 ) {
   function assertActive() {
     checkpoint?.();
     if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
   }
   assertActive();
-  assertReplacementPreimage(root, item, undefined, assertActive);
+  assertReplacementPreimage(
+    root,
+    item,
+    undefined,
+    assertActive,
+    createOperationalObserver(budgets, assertActive),
+  );
   const parent = dirname(item.path);
   const { parentIdentity } = item.observation;
   const temp = join(parent, `.markdown-quality-${randomUUID()}.tmp`);
@@ -130,9 +157,14 @@ export async function replaceDocument(
     // The preparation checkpoint can admit an already scheduled policy change.
     // Check observed dependencies on the same turn as the guarded rename.
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
-    validateCommit?.(temp);
+    const operationalObserver = createOperationalObserver(
+      budgets,
+      assertActive,
+      temp,
+    );
+    validateCommit?.(temp, operationalObserver);
     assertActive();
-    unchanged(root, item, assertActive);
+    unchanged(root, item, assertActive, operationalObserver);
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
     assertActive();
     try {

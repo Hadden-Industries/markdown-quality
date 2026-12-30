@@ -131,7 +131,6 @@ export async function main(args = process.argv.slice(2)) {
     const root = raw
       ? undefined
       : resolveConsumerRoot(values.root ?? process.cwd());
-    if (!raw) assertCliRoot(root);
     // The profile can change the resolved deadline, but cannot refund time
     // spent reading itself or replace an explicit invocation limit.
     const controller = new AbortController();
@@ -150,6 +149,16 @@ export async function main(args = process.argv.slice(2)) {
       cancellation.remaining();
     }
     applyDeadline(bootstrapCeiling("executionTimeoutMs", [invocation]));
+    if (!raw)
+      assertCliRoot(
+        root,
+        {
+          maxEnumeratedEntries: bootstrapCeiling("maxEnumeratedEntries", [
+            invocation,
+          ]),
+        },
+        cancellation.remaining,
+      );
     cancel = () =>
       cancellation.abort(
         new OperationError("CANCELLED", "Operation cancelled."),
@@ -242,10 +251,17 @@ export async function main(args = process.argv.slice(2)) {
     };
     checkpoint();
     const cliScope = !raw
-      ? bindCliScope(root, command, stdin ? [inputPath] : files, {
-          virtual: inputPath,
-          preflight: values.preflight === "repository",
-        })
+      ? bindCliScope(
+          root,
+          command,
+          stdin ? [inputPath] : files,
+          {
+            virtual: inputPath,
+            preflight: values.preflight === "repository",
+          },
+          inputLimits,
+          checkpoint,
+        )
       : undefined;
     trusted = {
       profileSnapshot,

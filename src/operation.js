@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
+import { createOperationalObserver } from "./operational-boundaries.js";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "./analysis.js";
@@ -287,9 +288,14 @@ export async function analyzeOperation(
     result.configuration = context.config;
     if (mode === "inspect") result.root = context.root;
     const budgets = context.config.analyzerLimits;
+    const gitLimits = {
+      ...context.resources.executionLimits,
+      checkpoint: assertActive,
+    };
     const authority = internal.cliScope
       ? cliAuthority(context, options, internal)
       : undefined;
+    const selectionObserver = createOperationalObserver(budgets, assertActive);
     if (document) {
       if (
         !Buffer.isBuffer(document.content) ||
@@ -333,17 +339,21 @@ export async function analyzeOperation(
       if (reason === "selected" && !internal.raw && !authority)
         safePath(context.root, document.path, {
           missing: true,
+          operationalObserver: selectionObserver,
           file: true,
           document: true,
         });
       context.logicalPath = document.path;
     } else
-      result.selection = await selectDocuments(
+      result.selection = selectDocuments(
         context,
         internal.cliScope?.preflight ? undefined : options.files,
-        authority?.selectionOptions ?? {
+        {
+          operationalObserver: selectionObserver,
+          gitLimits,
           reconciliationInventory: options.reconciliationInventory,
           gitExecutablePath: options.gitExecutablePath,
+          ...authority?.selectionOptions,
         },
       );
 
@@ -354,7 +364,11 @@ export async function analyzeOperation(
       if (result.selection.omissions.length)
         fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
     }
-    const recheckAuthority = authority?.admit(result.selection);
+    const recheckAuthority = authority?.admit(
+      result.selection,
+      selectionObserver,
+    );
+    selectionObserver.clearEvidence();
     if (internal.cliScope) internal.selectionComplete = true;
     const admitDirectory = authority?.selectionOptions.admitDirectory;
     peers = new Set(internal.peers?.map((item) => item.path));
@@ -647,6 +661,7 @@ export async function analyzeOperation(
       }
       await flushPrepared();
     }
+    const readObserver = createOperationalObserver(budgets, assertActive);
     const readMember = (file) => {
       assertActive();
       const item = document
@@ -654,6 +669,7 @@ export async function analyzeOperation(
         : readDocument(context.root, file, budgets, {
             allowHardLinks,
             checkpoint: assertActive,
+            operationalObserver: readObserver,
             maximumSourceBytes: peers.has(file)
               ? null
               : transform?.maximumSourceBytes,
@@ -690,7 +706,7 @@ export async function analyzeOperation(
               options,
               admitDirectory,
               members,
-              authority?.selectionOptions.gitLimits,
+              authority?.selectionOptions.gitLimits ?? gitLimits,
             );
             return reverse.files;
           },
@@ -737,8 +753,10 @@ export async function analyzeOperation(
       if (
         inputs.length >= 32 ||
         inputBytes + item.bytes.length > 4 * 1024 * 1024
-      )
+      ) {
         await flushInputs();
+        readObserver.clearEvidence();
+      }
       inputs.push({ file, item, original });
       inputBytes += item.bytes.length;
     }
@@ -760,7 +778,8 @@ export async function analyzeOperation(
     // Refuse stale success: policy and dependency inputs must still match.
     assertActive();
     recheckAuthority?.();
-    recheckObservations(observations, admitDirectory, assertActive);
+    const preimages = createOperationalObserver(budgets, assertActive);
+    recheckObservations(observations, admitDirectory, assertActive, preimages);
     linkTargets?.recheck();
     if (repair && !document)
       for (const candidate of candidates) {
@@ -770,6 +789,7 @@ export async function analyzeOperation(
           candidate.item,
           "DEPENDENCY_CHANGED",
           assertActive,
+          preimages,
         );
       }
     for (const candidate of candidates) {
@@ -879,7 +899,8 @@ export async function analyzeOperation(
           {
             signal,
             checkpoint: assertActive,
-            validateCommit: (stagedPath) => {
+            budgets,
+            validateCommit: (stagedPath, operationalObserver) => {
               recheckAuthority?.({ target: candidate.file, stagedPath });
               reverse?.recheck(stagedPath);
               linkTargets?.recheck(stagedPath);
@@ -889,8 +910,14 @@ export async function analyzeOperation(
                 targetObservations.values(),
                 admitDirectory,
                 assertActive,
+                operationalObserver,
               );
-              recheckObservations(observations, admitDirectory, assertActive);
+              recheckObservations(
+                observations,
+                admitDirectory,
+                assertActive,
+                operationalObserver,
+              );
             },
             onUncertain() {
               if (internal.cliScope) internal.uncertainPath = candidate.file;
