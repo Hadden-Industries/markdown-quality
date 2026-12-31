@@ -37,11 +37,16 @@ function dispatch(t, fixtures, entry = runner) {
   };
 }
 
-test("dispatch starts long suites ahead of lexical predecessors and preserves remaining order", (t) => {
+const candidate = "test/candidate.test.js";
+const privateDirectory = "test/private-directory.test.js";
+
+test("dispatch isolates Windows PowerShell suites before prioritized work and preserves remaining order", (t) => {
   const files = [
     "test/z.test.js",
+    privateDirectory,
     "test/a.test.js",
     "test/sentence-layout.test.js",
+    candidate,
     "test/performance-observer.test.js",
     "test/sentence-visible-text.test.js",
   ];
@@ -55,7 +60,11 @@ test("dispatch starts long suites ahead of lexical predecessors and preserves re
     ),
   );
   assert.equal(result.status, 0, result.stderr);
-  const expected = [files[4], files[3], files[2], files[0], files[1]];
+  const priority = [files[6], files[5], files[3]];
+  const expected =
+    process.platform === "win32"
+      ? [privateDirectory, candidate, ...priority, files[0], files[2]]
+      : [...priority, files[0], privateDirectory, files[2], candidate];
   assert.deepEqual(
     result.events
       .filter(
@@ -76,7 +85,7 @@ test("dispatch retains a failed suite despite a later pass and accepts a failing
   const failing =
     'import test from "node:test"; test("failure", () => { throw Error("failed"); });';
   const result = dispatch(t, {
-    "test/a.test.js": failing,
+    [candidate]: failing,
     "test/b.test.js": 'import test from "node:test"; test("pass", () => {});',
   });
   assert.equal(result.status, 1, result.stderr);
@@ -113,11 +122,17 @@ test("dispatch requires a successful aggregate and bounds Windows concurrency", 
       const os = require("node:os");
       const { Readable } = require("node:stream");
       os.availableParallelism = () => Number(process.env.CPUS);
-      test.run = ({ concurrency }) => {
-        console.error(concurrency);
+      const groups = JSON.parse(process.env.SUMMARIES);
+      let sharedSignal;
+      test.run = ({ files, concurrency, isolation, signal }) => {
+        sharedSignal ??= signal;
+        if (!signal || sharedSignal !== signal || isolation !== "process") throw Error("run options");
+        console.error(JSON.stringify([files, concurrency]));
         const events = new Readable({ objectMode: true, read() {} });
         queueMicrotask(() => {
-          for (const summary of JSON.parse(process.env.SUMMARIES))
+          const summaries = groups.shift();
+          if (summaries === "interrupt") process.emit("SIGINT");
+          else for (const summary of summaries)
             events.emit("test:summary", summary);
           events.push(null);
         });
@@ -125,12 +140,9 @@ test("dispatch requires a successful aggregate and bounds Windows concurrency", 
       };`,
   });
   const pass = { file: "a.test.js", success: true };
-  for (const [cpus, frozen, summaries, ceiling, status] of [
-    [12, "", [pass], 7, 2],
-    [12, "archives", [pass, { success: true }], 5, 0],
-    [4, "", [pass, { success: false }], 3, 1],
-    [1, "archives", [{ ...pass, success: false }, { success: true }], 1, 1],
-  ]) {
+  const complete = [pass, { success: true }];
+  const failed = [pass, { success: false }];
+  function check(files, summaries, calls, status, cpus = 12, frozen = "") {
     const env = {
       ...process.env,
       CPUS: String(cpus),
@@ -140,7 +152,7 @@ test("dispatch requires a successful aggregate and bounds Windows concurrency", 
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(
       process.execPath,
-      ["--require", "./summaries.cjs", runner, pass.file],
+      ["--require", "./summaries.cjs", runner, ...files],
       {
         cwd,
         env,
@@ -151,11 +163,54 @@ test("dispatch requires a successful aggregate and bounds Windows concurrency", 
     );
     assert.ifError(result.error);
     assert.equal(result.status, status, result.stderr);
-    assert.equal(
-      result.stderr.trim(),
-      process.platform === "win32" ? String(ceiling) : "true",
+    assert.deepEqual(
+      result.stderr
+        .trim()
+        .split(/\r?\n/u)
+        .map((line) => JSON.parse(line)),
+      calls,
     );
   }
+  const ordinary = [pass.file];
+  for (const [cpus, frozen, summaries, ceiling, status] of [
+    [12, "", [pass], 7, 2],
+    [12, "archives", complete, 5, 0],
+    [4, "", failed, 3, 1],
+    [1, "archives", [{ ...pass, success: false }, { success: true }], 1, 1],
+  ]) {
+    check(
+      ordinary,
+      [summaries],
+      [[ordinary, process.platform === "win32" ? ceiling : true]],
+      status,
+      cpus,
+      frozen,
+    );
+  }
+  const mixed = [candidate, pass.file, privateDirectory];
+  if (process.platform !== "win32") {
+    check(mixed, [complete], [[mixed, true]], 0);
+    return;
+  }
+  const serial = [[candidate, privateDirectory], 1];
+  const calls = [serial, [ordinary, 7]];
+  check([candidate], [complete], [[[candidate], 1]], 0);
+  check(
+    [pass.file, privateDirectory],
+    [complete, complete],
+    [
+      [[privateDirectory], 1],
+      [ordinary, 5],
+    ],
+    0,
+    12,
+    "archives",
+  );
+  check(mixed, [failed, complete], calls, 1);
+  check(mixed, [complete, failed], calls, 1);
+  check(mixed, [[pass], complete], calls, 2);
+  check(mixed, [complete, [pass]], calls, 2);
+  check(mixed, ["interrupt"], [serial], 2);
 });
 
 for (const signal of ["SIGTERM", "SIGINT"]) {

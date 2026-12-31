@@ -21,8 +21,21 @@ if (
     realpathSync.native(process.argv[1]) ===
       realpathSync.native(fileURLToPath(import.meta.url)))
 ) {
-  const files = process.argv.slice(2);
-  if (!files.length) throw new Error("Missing test inventory");
+  const selected = process.argv.slice(2);
+  if (!selected.length) throw new Error("Missing test inventory");
+  // PowerShell startup under concurrent Windows load can exhaust real
+  // deadlines in these suites. Drain them before starting other workers.
+  const serial = [];
+  const files = [];
+  for (const file of selected) {
+    if (
+      process.platform === "win32" &&
+      (file === "test/candidate.test.js" ||
+        file === "test/private-directory.test.js")
+    )
+      serial.push(file);
+    else files.push(file);
+  }
   files.sort(
     (a, b) =>
       (priority.get(a) ?? priority.size) - (priority.get(b) ?? priority.size),
@@ -37,22 +50,30 @@ if (
   process.on("SIGTERM", interrupt);
   process.on("SIGINT", interrupt);
   try {
-    const events = run({
-      files,
-      concurrency,
-      isolation: "process",
-      signal: controller.signal,
-    });
-    // A failing TODO can mask a later file-level error in the aggregate.
     let failed = false;
-    let complete = false;
-    events.on("test:summary", (summary) => {
-      if (summary.success !== true) failed = true;
-      if (summary.file === undefined) complete = true;
-    });
-    await pipeline(events, testOutcomes, process.stdout, { end: false });
+    let incomplete = false;
+    for (const group of [
+      { files: serial, concurrency: 1 },
+      { files, concurrency },
+    ]) {
+      if (controller.signal.aborted) break;
+      if (!group.files.length) continue;
+      const events = run({
+        ...group,
+        isolation: "process",
+        signal: controller.signal,
+      });
+      let complete = false;
+      events.on("test:summary", (summary) => {
+        // A failing TODO can mask a later file-level error in the aggregate.
+        if (summary.success !== true) failed = true;
+        if (summary.file === undefined) complete = true;
+      });
+      await pipeline(events, testOutcomes, process.stdout, { end: false });
+      if (!complete) incomplete = true;
+    }
     process.exitCode =
-      controller.signal.aborted || !complete ? 2 : failed ? 1 : 0;
+      controller.signal.aborted || incomplete ? 2 : failed ? 1 : 0;
   } finally {
     process.off("SIGTERM", interrupt);
     process.off("SIGINT", interrupt);
