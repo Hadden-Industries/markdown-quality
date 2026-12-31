@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { replaceFirst } from "./helpers.js";
 import definitions from "./fixtures/performance-workloads.json" with { type: "json" };
 import {
   example,
@@ -353,7 +354,7 @@ test("measured samples bind every raw capture to its original observation", () =
   const before = files[key].toString();
   for (const changed of [
     before.replace('"timedOut":false', '"timedOut":true'),
-    before.replace("{", '{"timedOut":true,'),
+    replaceFirst(before, "{", '{"timedOut":true,'),
     before.replace('"exitCode":1', '"exitCode":1.0'),
   ]) {
     files[key] = Buffer.from(changed);
