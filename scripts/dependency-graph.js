@@ -33,7 +33,6 @@ export const limits = Object.freeze({
   fileBytes: 8 * 1024 * 1024,
   graphBytes: 16 * 1024 * 1024,
   analysisMs: 30000,
-  testMs: 600000,
 });
 export const sha256 = (bytes) =>
   createHash("sha256").update(bytes).digest("hex");

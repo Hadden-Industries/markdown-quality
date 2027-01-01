@@ -25,6 +25,7 @@ import {
   stopPosixTree,
 } from "../scripts/affected-tests.js";
 import { captureGraph, repositoryRoot } from "../scripts/dependency-graph.js";
+import { budgets } from "../scripts/qualification-budgets.js";
 import { impactFixture } from "./dependency-impact-helpers.js";
 
 test("runner settles incomplete evidence when native cleanup fails while its harness lives", async (t) => {
@@ -743,6 +744,45 @@ test("snapshot drift invalidates execution; pre-aborted work cannot report succe
   );
 });
 
+test("only shadow execution schedules a suite deadline for each pass", async (t) => {
+  const f = impactFixture(t);
+  f.put("src/leaf.js", "export const value = 2;\n");
+  const narrow = await planAffected({ root: f.root, base: f.base });
+  const fallback = await planAffected({ root: f.root });
+  assert.deepEqual(narrow.selected, ["test/leaf.test.js"]);
+  assert.equal(fallback.mode, "full");
+  assert.deepEqual(fallback.selected, [
+    "test/leaf.test.js",
+    "test/unrelated.test.js",
+  ]);
+
+  const timer = t.mock.method(globalThis, "setTimeout");
+  for (const plan of [narrow, fallback]) {
+    const { outcome } = await runAffected(plan);
+    assert.equal(outcome.code, 1);
+    assert.equal(outcome.full, null);
+  }
+  assert.equal(timer.mock.callCount(), 0);
+  const { outcome } = await runAffected(narrow, { shadow: true });
+  assert.equal(outcome.selected.code, 1);
+  assert.deepEqual(outcome.full.paths, fallback.selected);
+  assert.equal(outcome.code, 1);
+  assert.deepEqual(
+    timer.mock.calls.map((call) => call.arguments[1]),
+    [budgets.suite, budgets.suite],
+  );
+});
+
+test("runner timeout overrides require positive integers within the suite budget", async (t) => {
+  const f = impactFixture(t);
+  const plan = await planAffected({ root: f.root });
+  for (const timeout of [null, 0, -1, 0.5, "300", budgets.suite + 1])
+    await assert.rejects(
+      runAffected(plan, { timeout }),
+      /Invalid runner timeout/u,
+    );
+});
+
 test("bounded runner timeout preserves an incomplete nonzero outcome", async (t) => {
   const f = impactFixture(t);
   f.put(
@@ -750,9 +790,12 @@ test("bounded runner timeout preserves an incomplete nonzero outcome", async (t)
     "import test from 'node:test'; test('never finishes', async () => { await new Promise(() => setInterval(() => {}, 1000)); });",
   );
   const plan = await planAffected({ root: f.root, base: f.base });
-  const result = await runAffected(plan, { timeout: 300 });
-  assert.equal(result.outcome.code, 2);
-  assert.ok(result.outcome.selected.signal);
+  for (const shadow of [false, true]) {
+    const result = await runAffected(plan, { shadow, timeout: 300 });
+    assert.equal(result.outcome.code, 2);
+    assert.equal(result.outcome.selected.signal, "timeout");
+    assert.equal(result.outcome.full, null);
+  }
 });
 
 test("data-only invalid policy and absent endpoints fall back; linked source cannot grant success", async (t) => {

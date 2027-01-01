@@ -162,7 +162,9 @@ Analysis admits at most 4,096 inventory entries, 8 MiB per source file, 64 MiB o
 Extraction uses a separate Node process with a 256 MiB old-space limit and a 30-second deadline.
 
 These bounds leave room above the current repository inventory while keeping accidental expansion finite.
-Test execution has a ten-minute limit; timeout, cancellation and excess output terminate the owned process tree and remain nonzero.
+Ordinary `check:affected` runs have no default test execution timeout, including when selection falls back to the full suite.
+With `--shadow`, the selected run and the independent full run each have a separate 30-minute deadline from `budgets.suite` in `scripts/qualification-budgets.js`.
+Timeout, cancellation and excess output terminate the owned process tree and return a nonzero status.
 Native cleanup errors return bounded incomplete evidence with the owned harness PID and birth identity where available.
 
 They do not prove child quiescence; retain the workspace for diagnosis until surviving producers are accounted for.

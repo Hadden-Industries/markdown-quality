@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
+import { budgets } from "./qualification-budgets.js";
 import {
   captureGraph,
   analyzerIdentity,
@@ -467,13 +468,19 @@ export function stopPosixTree(
   }
 }
 
-/** Execute complete test files with native Node; failed subsets remain failures in shadow. */
+/**
+ * Execute complete test files with native Node. Only shadow passes default to
+ * a suite deadline, and a failed subset remains a failure after the full pass.
+ */
 export async function runAffected(
   report,
-  { shadow = false, signal, timeout = limits.testMs } = {},
+  { shadow = false, signal, timeout = shadow ? budgets.suite : undefined } = {},
 ) {
   signal?.throwIfAborted();
-  if (!Number.isInteger(timeout) || timeout <= 0 || timeout > limits.testMs)
+  if (
+    timeout !== undefined &&
+    (!Number.isInteger(timeout) || timeout <= 0 || timeout > budgets.suite)
+  )
     throw new Error("Invalid runner timeout");
   if (!isDeepStrictEqual(report.candidate, snapshot(report.root)))
     throw new Error("Snapshot drift before execution");
@@ -588,7 +595,10 @@ export async function runAffected(
           finish(2, "cleanup-failed");
         });
       };
-      const timer = setTimeout(() => stop("timeout"), timeout);
+      const timer =
+        timeout === undefined
+          ? undefined
+          : setTimeout(() => stop("timeout"), timeout);
       const abort = () => stop("cancelled");
       signal?.addEventListener("abort", abort, { once: true });
       const collect = (key) => (chunk) => {
