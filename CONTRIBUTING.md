@@ -2,152 +2,190 @@
 
 # Contributing
 
+To report a vulnerability, follow the private reporting instructions in [SECURITY.md](SECURITY.md).
+Keep security reports out of public issues and pull requests.
+For a bug or feature request, see [what to include in a proposal](#proposals-and-release-boundaries).
+
 Markdown Quality is AGPL-3.0-only.
-Preserve the original `LICENSE` bytes, component attribution and corresponding source/build materials; do not add an "or later" grant.
-The adapted [Code of Conduct](CODE_OF_CONDUCT.md) retains its separate CC BY-SA 4.0 terms and governs community interactions.
-Vulnerabilities use the private reporting channel in [SECURITY.md](SECURITY.md), not public issues or pull requests.
+Preserve the original `LICENSE` bytes, component attribution and corresponding source and build materials.
+Do not add an "or later" grant.
+The adapted [Code of Conduct](CODE_OF_CONDUCT.md) governs community interactions and retains its separate CC BY-SA 4.0 terms.
 
 ## Development setup
 
-For your source checkout, use the Node version in `.node-version`, generated from the [checkout runtime policy](assets/node-support.json).
-Change Node selections in that policy and run `npm run sync:node`; `npm run check:node` verifies the generated declarations.
-The same policy owns the exact producer npm and the separate consumer-qualification npm.
-Contributor installs enforce the generated npm minimum in `devEngines.packageManager`; use the producer selection to reproduce CI.
-See [why contributor and consumer npm requirements differ](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) before changing either requirement.
-The [runtime policy for 5.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json) records the release's pins.
-Use an existing stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/.python-version) for source verification and qualification.
+The CLI and SDK run the package's JavaScript engine in Node.js.
+The steps below prepare a source checkout for development and qualification.
 
-The [support policy](docs/support-and-release.md) records the qualified source matrix and explains why published 1.0.3 still has different immutable runtime metadata.
-Do not assume an unreleased source qualification changes an installed npm release.
+1. Use the Node version in `.node-version` and the producer npm version in the [checkout runtime policy](assets/node-support.json) to reproduce CI.
+2. Choose a stable Python interpreter at least as new as [.python-version](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/.python-version).
+3. From the repository root, create the verification environment, install dependencies and run the initial checks.
 
 ```sh
+python -m venv .venv
 npm ci --ignore-scripts
-# Use the repository .venv interpreter, or the explicitly activated CI environment.
 npm run check:markdown
 npm test
 ```
 
-Create `.venv` with the declared stable Python version for the producer verification tools.
-On Windows its interpreter is `.venv/Scripts/python.exe`; on Linux it is `.venv/bin/python`.
-The verification driver selects that interpreter explicitly, or uses the hosted action's activated `VIRTUAL_ENV`.
+Use your selected interpreter in place of `python` if it has another name.
+Verification uses `VIRTUAL_ENV` when explicitly activated, including in hosted CI.
+Otherwise it looks for `.venv/Scripts/python.exe` on Windows or `.venv/bin/python` on Linux.
 
-The v5 CLI and SDK run the package's JavaScript engine in Node.
-Only historical Snapper artifacts use the [controlled native and WebAssembly build records](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/native-builds.md).
+### Choose or update a runtime
 
-## Release versions and documentation
+The [runtime policy for 5.0.0](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json) records the release pins.
+The [support policy](docs/support-and-release.md) lists the qualified matrix and explains the different runtime metadata in the immutable 1.0.3 package.
+Checkout changes leave published package metadata intact.
 
-Set the package family's version in `package.json`.
-Declare the previous comparison version in `docs/release-versions.json` when starting a new release's notes.
-Edit maintained guides in `docs/release-templates/*.md.in`, then run `npm run sync:version`.
-Commit the templates together with their rendered Markdown and projected package metadata.
+Contributor installs enforce the generated npm minimum in `devEngines.packageManager`.
+The policy selects separate npm versions for the producer and consumer qualification.
+Read [why contributor and consumer npm requirements differ](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) before changing either requirement.
+After editing Node selections in `assets/node-support.json`, regenerate and verify the declarations.
 
-The same command synchronizes the core lock version, documentation version text, installation pins, release links and section anchors.
-Run `npm run check:version` to detect drift.
-The source check and release packer require that check before proceeding.
-Historical notes and dated evidence retain their literal original versions in the templates.
-
-Write each release's package documentation for readers of that published version.
-Keep temporary preparation and delivery observations in the dated implementation record.
+```sh
+npm run sync:node
+npm run check:node
+```
 
 ## Changes and verification
 
-The root `package.json` selects the release version once.
-Run `npm run sync:version` after changing the core version.
-The projection checks for obsolete companion lock entries before writing and preserves all other resolved dependencies.
-`npm run check:version` detects drift before packing or full verification.
+Describe the consumer problem and scope before making a substantive change.
+Keep unrelated edits separate.
+Use JavaScript ES modules and the repository's existing parser, schema and CLI boundaries.
+Preserve independent fixtures for exact output, CLI exits, real paths, literal content and operational failures.
+Avoid local compatibility shims, weakened assertions and mocked formatter output in integration checks.
 
-For CLI changes, use exact Node test selectors and the existing installed consumer corpus's `selection: "cli"` subset before broader release qualification.
-For physical repairs, test `--dry-run` and `--write` with explicit targets.
+### Check a change while you work
+
+```sh
+npm run check:focused
+npm run check:architecture
+```
+
+For CLI changes, use exact Node test selectors and the installed consumer corpus's `selection: "cli"` subset before broader qualification.
+Test physical repairs with explicit targets and both `--dry-run` and `--write`.
 Validate CLI events separately from SDK results.
 
-Use JavaScript ES modules and repository-native parser, schema and CLI boundaries.
-Describe the consumer problem and scope before a substantive change; keep unrelated edits separate.
-Preserve meaningful independent fixtures for changed behavior, including exact output, CLI exit meanings, real paths, literal content and operational failures.
-Do not mock formatter output as proof of integration, relax failing assertions or add local compatibility shims.
+Run `npm test` for source tests in an edited checkout.
+For installed tests with an already admitted archive and consumer lock, supply both `MARKDOWN_QUALITY_FROZEN_ARCHIVES` and `MARKDOWN_QUALITY_FROZEN_CONSUMER` to the test process.
+For fresh installed qualification, run `npm run check:product` from clean source with verified producer originals.
+
+### Format files and check the final change
+
+These commands write code and Markdown across the repository.
+Review the diff before continuing.
 
 ```sh
 npm run format:code
 npm run format:markdown
-npm run check:markdown
-npm run check:focused
-npm run check:architecture
-npm run check:affected
-npm run check:full
 ```
 
-Run the focused checks while iterating and affected checks for the final change.
-Use the full profile for a consolidated source candidate; installed/transported package checks remain separate evidence where packaging is affected.
+Run the read-only checks for your final change.
 
-Record commands, results and actual gaps in the PR or task; a local pass is not hosted, release or consumer acceptance.
-The maintainer may iterate directly on `main`; these instructions do not require a PR or change branch controls.
+```sh
+npm run check:formatting-and-markdown
+npm run check:affected
+```
 
-Development-only [dependency graphs and affected JavaScript tests](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/dependency-graph-and-tests.md) support explicit baseline inspection, selected execution and shadow comparisons.
 Without an explicit baseline, `check:affected` runs the full JavaScript inventory.
-Run `npm test` for source tests during development, including in an edited checkout.
-The command explains when it selects source tests and which installed tests need frozen inputs.
-Set both `MARKDOWN_QUALITY_FROZEN_ARCHIVES` and `MARKDOWN_QUALITY_FROZEN_CONSUMER` in the test process to exercise an already admitted archive and consumer lock.
-For new v5 installed qualification, run `npm run check:product` from clean source.
-Use `npm run check:full` for the final source, installed and JSON checks.
-Full verification checks code formatting, source identity lint and Markdown before the product suite and installed-package qualification.
-CI and fresh release admission run `check:source` once, then the reusable producer runs `check:qualification` without repeating it.
-The source gate checks Markdown, tracked JSON, source formatting, identity lint, and the version, runtime, workflow and architecture contracts.
-The reusable producer validates generated JSON and the packed archive during qualification.
-Release preparation reuses eligible complete CI qualification and the exact tested archives after an authenticated normal merge; it refreshes current security checks and falls back to fresh qualification when reuse is unavailable.
-The default `check:full` command still runs both stages, and `check:product` retains its standalone product-only contract.
-Packed JSON consumers and final generated JSON checks retain their producer prerequisites.
+See [dependency graphs and affected JavaScript tests](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/dependency-graph-and-tests.md) for baseline selection and shadow comparisons.
+
+### Verify a complete candidate
+
+Run `npm run check:full` for the combined source, product, installed-package and JSON checks.
+Record commands, results and gaps in the task or pull request.
+Distinguish local results from hosted qualification, release approval and consumer acceptance.
+When packaging changes, record separate evidence for the installed and transported archives.
+
+CI and fresh release admission run `check:source` once.
+It checks Markdown, tracked JSON, source formatting and identity lint.
+It also verifies the version, runtime, workflow and architecture contracts.
+The reusable producer runs `check:qualification` without repeating the source gate.
+It validates generated JSON and the packed archive.
+Keep the producer inputs available for packed JSON consumers and final generated JSON checks.
 
 ## Markdown ownership
 
-Use one sentence per soft source line and the package's `authored-gfm@2` defaults.
-Before committing a new or changed Markdown file, check it explicitly from the repository root.
-An explicit path also covers a new draft before Git tracks it.
+Use one sentence per soft source line and the `authored-gfm@2` defaults.
+Before committing a Markdown change, check the file from the worktree root.
+Replace the example path with your file, including a new draft that Git has yet to track.
 
 ```sh
 node src/cli.js check --root . -- docs/path-to-file.md
 ```
 
-For a `sentence/fused` error, run `format` or split the sentences across soft lines.
-A `sentence/fused` finding marked `info` means the formatter left the text as written and does not block a write, even in strict mode.
-If the text contains separate sentences, add the missing space or soft line break where you intend the boundary.
-Review the diff and run the focused check again.
+For a `sentence/fused` error, run `format` with an explicit target or split the sentences across soft lines.
+A `sentence/fused` finding marked `info` leaves the text unchanged and permits a write even in strict mode.
+If you intended separate sentences, add the missing space or soft line break.
+Review the diff and rerun the file check.
 
-`format:markdown` and `check:markdown` invoke this source CLI directly with `--all` for full Git inventory reconciliation.
-Neither script requires a self-dependency.
-`format` combines `format:code` and guarded Markdown formatting; Prettier's generic invocation excludes Markdown.
+Local link targets must exist.
+Outside documented literal-code exceptions, remove trailing spaces and use a backslash for a hard break.
+Fenced and indented code retain their content.
+Sensitive inline or HTML cases may need a manual edit.
 
-The `prettier` package script declares the generic formatting scope once: the repository root with `.gitignore` and `.prettierignore` boundaries, including every supported file under `.github`.
-`format:code` and `format:code:check` reuse that script with `--write` and `--check`; the full verifier delegates to `format:code:check`.
-`check:formatting-and-markdown` combines that read-only check with `check:markdown`, matching the two owners used by `format`.
+### Check formatting scope
 
-`check:dependency-audit` runs the dependency security audit; the former `inspect:json` and `format:json:check` scripts are removed.
-New workflow files enter both formatting and verification automatically; Markdown and JSON-family exclusions keep their dedicated tools responsible for presentation and guarded writes.
-
-The repository's sparse `.markdown-quality.json` declares only its scope exceptions: `include` adds root, `docs` and `.github` Markdown, and `exclude` omits retained research and review evidence.
-Every other setting comes from the package defaults; literal test fixtures stay outside the included scope.
-Markdown checks never read `.prettierignore`, whose `**/*.md` entry separates generic Prettier ownership from the Markdown Quality layout and sentence policy.
-
-Physical local link targets must exist.
-Trailing spaces and two-space hard breaks are disallowed outside the documented literal-code exceptions; use explicit backslash breaks where needed.
-Fenced and indented code preserve their content; sensitive inline/HTML cases can require manual correction instead of an unsafe rewrite.
-Review any actual formatting diff and rerun the check for convergence.
+- `.markdown-quality.json` includes Markdown at the root and under `docs` and `.github`, with exclusions for retained plans, research and reviews.
+  Literal test fixtures stay outside that scope.
+  All other settings use package defaults.
+- `format:markdown` and `check:markdown` call the source CLI directly with `--all` to reconcile the Git inventory.
+  Neither script requires a self-dependency or reads `.prettierignore`.
+- `npm run format` combines `format:code` with guarded Markdown formatting.
+  The corresponding read-only check is `npm run check:formatting-and-markdown`.
+- The `prettier` script covers supported files from the repository root, including workflows under `.github`, subject to `.gitignore` and `.prettierignore`.
+  The `**/*.md` rule leaves Markdown to Markdown Quality.
+  Generic Prettier also excludes JSON-family files.
+  `format:code` and `format:code:check` reuse that scope with `--write` and `--check` respectively.
+  Full verification uses `format:code:check`.
 
 ## JSON ownership
 
 The manifest declares JSON Quality `>=2.0.0` as a development dependency.
-With the 5.0.0 source lockfile, `npm ci --ignore-scripts` installs the single JSON Quality 2.0.0 package (including its bundled native binaries).
-Follow [JSON development checks](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/json-quality.md) for complete discovery, protected native evidence, real package qualification and guarded formatting.
+With the 5.0.0 source lockfile, `npm ci --ignore-scripts` installs JSON Quality 2.0.0 and its bundled native binaries.
+Follow [JSON development checks](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/json-quality.md) for discovery, protected native evidence, package qualification and guarded formatting.
 
-Generic Prettier excludes JSON; `npm run check:full` composes product checks, source identity lint, consumer tests, actual packed JSON and the final complete-root JSON check.
-`check:product` retains the product suite on Node 22 and future declared product runtimes; it does not claim JSON-tool qualification there.
-Architecture inspection uses the root development dependencies installed on the reference tooling runtime.
+Use the reference tooling runtime and root development dependencies for architecture inspection and JSON qualification.
+`check:product` covers the product on Node 22 and other declared product runtimes.
+Use `check:full` to include identity lint, packed JSON and the final complete-root check.
+The former `inspect:json` and `format:json:check` scripts are retired.
+
+## Release versions and documentation
+
+1. Set the version in the root `package.json` and the previous comparison version in `docs/release-versions.json`.
+2. Edit maintained guides in `docs/release-templates/*.md.in` for readers of the published version.
+   Keep original versions in historical notes and dated evidence.
+   Put temporary preparation and delivery observations in the dated implementation record.
+3. Regenerate the documents and check for drift.
+
+```sh
+npm run sync:version
+npm run check:version
+```
+
+The projection checks for obsolete companion lock entries before writing.
+It updates the core lock version, documentation, installation pins, release links and section anchors.
+Other dependency resolutions stay unchanged.
+The source check and release packer require a current projection.
+Commit templates together with rendered Markdown and projected package metadata.
 
 ## Proposals and release boundaries
 
-For a bug, provide the exact package/source identity, OS, Node version, invocation and smallest non-sensitive input showing expected and actual behavior.
-For a feature, describe the use case, existing alternatives and compatibility implications.
-Use the repository issue forms or concise PR template; do not upload credentials or private documents.
+Use the repository issue forms or the concise pull request template.
+Keep credentials and private documents out of submissions.
 
-Dependabot proposes development dependencies and Actions updates for review.
-Treat frozen native and WebAssembly artifacts from earlier releases as historical evidence.
-Follow [release operations](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md) for coordinated immutable archives and recoverable publication.
+- For a bug, include the package version or commit, operating system, Node.js version and command.
+  Share the smallest non-sensitive input, the expected result and what happened.
+- For a feature, describe the use case, existing alternatives and compatibility implications.
+
+The maintainer may iterate directly on `main`.
+These instructions leave branch controls unchanged and do not require a pull request.
+
+Dependabot proposes development dependency and Actions updates for review.
+Run `npm run check:dependency-audit` for the dependency security audit.
+Treat frozen native and WebAssembly artifacts as historical evidence described in the [controlled build records](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/native-builds.md).
+
+Follow [release operations](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md) for immutable archives and recoverable publication.
+After a verified normal merge, release preparation can reuse eligible CI results and the exact tested archives.
+It refreshes security checks and falls back to fresh qualification when reuse is unavailable.
 Publication and tag promotion each require a separate owner decision.

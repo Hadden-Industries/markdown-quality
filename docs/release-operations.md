@@ -2,22 +2,26 @@
 
 # Deliberate release operations
 
-This runbook covers the 5.0.0 core-only release.
-The versioned contract and signed source manifest determine its archive membership.
-The [4.0.1 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md) records the historical WebAssembly core route.
-The [3.0.4 runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) records the historical three-member routes.
-Qualification and release decisions bind that exact version and source tuple.
+Use this runbook to qualify, publish and recover a Markdown Quality release.
+To install the package in your own project, follow the [consumer guide](consumer-guide.md#installation).
 For changes since 4.0.1, [read the 5.0.0 release notes](support-and-release.md#version-500).
 
-Use the current workflow sequence below for new releases.
-A v5 provider stage requires a deployed core-only controller, a qualified archive, accepted Windows and hardware-backed Ubuntu 26.04 results, and the release owner's approvals.
-Keep the candidate private while any of those gates is open.
-Before a writer dispatch, prepare [the owner decision](#exact-owner-decisions) and [signed reservation](#reserve-each-release-writer-before-dispatch).
-For an interrupted operation, use [recovery and retained proof](#interruption-partial-recovery-and-retained-proof).
-For a completed evaluation, use [pilot retirement](#retire-an-evaluated-pilot-alias).
+## Choose an operation
 
-The [artifact promotion contract](plans/2026-11-16-release-artifact-promotion.md) governs qualification reuse for new operations.
-The [previous guide at its integration baseline](https://github.com/Hadden-Industries/markdown-quality/blob/e62b95aa648679cd37b2d70a3463d96c5e17edce/docs/release-operations.md) describes historical draft decisions and schema-1 pilot acceptance.
+- **Prepare a release.** [Check admission and governance](#admission-and-governance), then [qualify the archive and choose a channel](#qualify-once-and-choose-the-channel).
+- **Stage a package.**
+  Prepare [the owner decision](#exact-owner-decisions) and [signed reservation](#reserve-each-release-writer-before-dispatch) before starting a writer.
+- **Approve a stage.** [Inspect the private tarball](#inspect-a-staged-tarball-before-approval) and [verify public delivery](#continue-the-release-sequence).
+- **Resume an interrupted operation.** [Reconcile the original attempt](#interruption-partial-recovery-and-retained-proof) before sending another request.
+- **Finish a pilot.** [Retire an evaluated alias](#retire-an-evaluated-pilot-alias) with the approved package and version.
+
+Version 5.0.0 ships one JavaScript core archive.
+The signed manifest and versioned contract identify the exact files.
+Staging requires the deployed core-only controller, a qualified archive, accepted results from Windows and hardware-backed Ubuntu 26.04, and the release owner’s approvals.
+Keep the candidate private until all requirements are met.
+
+The [artifact promotion contract](plans/2026-11-16-release-artifact-promotion.md) governs qualification reuse.
+For earlier releases, use the [4.0.1 WebAssembly runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/release-operations.md), the [3.0.4 native package family runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/release-operations.md) or the [original pilot procedure](https://github.com/Hadden-Industries/markdown-quality/blob/e62b95aa648679cd37b2d70a3463d96c5e17edce/docs/release-operations.md).
 
 ## Core-only staging and restore
 
@@ -28,7 +32,7 @@ The [previous guide at its integration baseline](https://github.com/Hadden-Indus
    See [the retained native-family rehearsal](companion-retirement-rehearsal.md#reuse-retained-restore-evidence).
 2. With the protected controller deployed, submit the schema-4 owner review to `publish.yml` on `main` with the exact `candidate-run`, `manifest-sha256`, `review-json` and `review-sha256`.
    The signed release tag, completed qualification, unused core version and owner stage inventory must agree before one core request can be issued.
-   Stage 5.0.0 on `latest`.
+   Confirm the reviewed channel before staging.
    Newly initiated releases default to `latest` when the review omits `channel`.
    An owner who wants a separate evaluation explicitly selects `pilot` before staging.
 3. [Inspect the private stage](#inspect-a-staged-tarball-before-approval), verify its exact bytes and capture the guarded `latest` preimage.

@@ -2,29 +2,37 @@
 
 # Centralized producer contracts
 
-Use the [contract versions](#contract-versions) when integrating a producer.
-For an editor or service that supplies bytes directly, start with [logical documents and bounded invocation](#logical-documents-and-bounded-invocation).
-For CI that checks an untrusted change, start with [trusted staging and observation](#trusted-staging-and-observation).
+Choose how to check your Markdown with version 5.0.0.
+
+- [Format an editor buffer](#logical-documents-and-bounded-invocation) without writing to the checkout.
+- [Set limits for a checker](#one-trusted-execution-profile) or [adjust diagnostic excerpts](#analyzer-controls).
+- [Qualify a Git commit locally](#trusted-staging-and-observation) or [run the shared workflow](#reusable-workflow-and-qualification-boundaries) on Windows and Linux.
+- [Verify a hosted artifact](#compact-hosted-artifacts) or [compare historical reports](#report-comparison).
+
+For routine file checks and repairs, see the [library API](consumer-guide.md#library-api).
+Check [contract versions](#contract-versions) before exchanging reports between tools.
 
 ## Analyzer controls
 
-Link and path diagnostic excerpts use caller-owned analyzer controls.
-Document-worker concurrency governs parallelism.
-Execution profiles and SDK `analyzerLimits` can raise a finite value or set it to `null`; unlimited mode removes these ceilings as well.
-Diagnostic byte/count and final output quotas still apply to complete expanded excerpts.
+Use the execution profile or SDK `analyzerLimits` to change how much text appears in link and path diagnostics.
+Raise a finite value or set it to `null` to keep the whole excerpt.
+Unlimited mode removes both ceilings.
+Expanded excerpts still count toward diagnostic byte and count limits and the final output quota.
+Document-worker concurrency controls parallelism.
 
 | Control                       | Default | Meaning of `null`                          |
 | ----------------------------- | ------: | ------------------------------------------ |
 | `maxLinkDiagnosticCodePoints` |     200 | Keep complete link and fragment excerpts.  |
 | `maxPathDiagnosticCodePoints` |     300 | Keep complete case-mismatch path excerpts. |
 
-Version 5.0.0 retains the producer centralization boundaries, explicit CLI effects and candidate identities introduced in 3.0.0.
+Version 5.0.0 keeps the centralized producer, explicit CLI effects and candidate identities introduced in 3.0.0.
 Published 1.x archives retain their original contracts.
-The latest producer commit can be adopted after its exact transported tuple is qualified; npm publication and a new release are not prerequisites.
+You can adopt a producer commit once you qualify the exact archives and workflow together.
+This does not require an npm release.
 
 ## Contract versions
 
-These are the contracts for the first-party v5 core.
+Match each input or report to the schema for the installed first-party JavaScript core.
 
 | Contract                | Version |
 | ----------------------- | ------- |
@@ -38,14 +46,19 @@ These are the contracts for the first-party v5 core.
 | Consumer report         | 3       |
 | Comparison              | 3       |
 
-Current configuration admission rejects schemas 1 through 3 with migration guidance; omitted markers select the installed contract.
-Every package resource ceiling is overridable and `null` disables one; configuration `analyzerLimits: false` removes only analyzer ceilings.
+If a configuration declares schema 1, 2 or 3, follow the [migration guide](migration-guide.md) before retrying.
+Omitting the version marker selects the installed contract.
+
+You can override each package limit.
+Set one limit to `null` to disable it, or use `analyzerLimits: false` in the configuration to remove only analyzer limits.
 An execution profile can set `resourceLimitMode: "unlimited"` for its policy.
 Only caller controls can raise the limit for reading the profile itself.
 
 Unlimited mode cannot remove Node/V8, operating-system or hosted-provider limits and makes no speed claim.
 Each shipped schema compiles independently without a sibling schema registry.
 Historical release evidence retains the versions and behavior actually shipped by that release.
+
+### Identify the checker in a result
 
 In result schema 7, `tools.markdownLayout`, `tools.markdownLint` and `tools.sentenceLayout` identify the package version implementing each role.
 `policy.markdownRules` retains the effective severities and fixed options, including the literal `info` setting.
@@ -56,26 +69,38 @@ Use the installed build's `validateQualityResult` for schema 7 results.
 
 ## Logical documents and bounded invocation
 
+Use `processLogicalDocument` to format a buffer at the path where you plan to save it.
+Run the example from the repository root.
+If the operation fails or reports a blocker, keep the original bytes.
+
 ```javascript
 import {
   processLogicalDocument,
-  executeQualityRequest,
   validateQualityResult,
 } from "@hadden-industries/markdown-quality";
 
+const content = Buffer.from("# Generated guide\n");
+const requestId = "generation-42";
 const result = await processLogicalDocument({
-  root: repositoryRoot,
+  root: process.cwd(),
   path: "docs/generated.md",
-  requestId: "generation-42",
-  content: Buffer.from(generatedContent),
+  requestId,
+  content,
 });
-validateQualityResult(result, { requestId: "generation-42" });
-const formatted = Buffer.from(result.document.contentBase64, "base64");
+validateQualityResult(result, { requestId, operation: "format" });
+if (result.exitCode === 0 && result.document !== null) {
+  const formatted = Buffer.from(result.document.contentBase64, "base64");
+  process.stdout.write(formatted);
+} else {
+  console.error(result.errors, result.diagnostics);
+  process.exitCode = result.exitCode;
+}
 ```
 
 `processLogicalDocument` uses the same policy, linting, formatting, preservation and link analyzer as `runQuality`.
 The supplied path is the final canonical repository-relative path.
-The file need not exist; relative links resolve from that path against the actual repository root.
+The file can be new.
+Relative links resolve from that path against the actual repository root.
 
 No checkout file is written, and `writtenPaths` stays empty.
 Excluded content is returned exactly, including invalid UTF-8 and original line endings.
@@ -83,73 +108,101 @@ Selected content must satisfy UTF-8 and the selected input limits.
 Failure retains original content and prevents the caller from treating returned bytes as admitted output.
 
 A request refused before its document is admitted, such as an unsafe path, returns `document: null` with its real code in `errors`.
-`validateQualityResult` skips the `requestId` check for that failed report only, so callers see the refusal rather than an identity error.
+For that failed report alone, `validateQualityResult` skips the `requestId` check so you can read the original error.
 
 The CLI accepts strict UTF-8 through [standard input](consumer-guide.md#editor-buffers-and-virtual-filenames).
 Use the SDK for structured requests and schema-7 results.
 Callers own correlation, domain freshness and application of admitted bytes.
 
+### Choose where the checker runs
+
 `runQuality`, `inspectSelection` and `processLogicalDocument` analyze in the current process.
-`executeQualityRequest(request, options)` invokes the installed analyzer in a fresh Node process with sanitized environment, resolved request/output/deadline/heap ceilings and optional `AbortSignal`.
+`executeQualityRequest(request, options)` starts a fresh Node.js process with a sanitized environment.
+It applies limits on requests, output, time and heap and accepts an optional `AbortSignal`.
 Its logical request replaces Buffer content with `document: { path, requestId, contentBase64 }`.
 
-Providing malformed logical content fails before dispatch; it never becomes a checkout operation.
-This bounded transport supports read-only checking/inspection, format and normalize previews, and logical supplied-content checks and repairs.
-Checkout formatting and normalization use `runQuality` and the CLI `format` and `normalize` commands in the caller process, retaining guarded actual partial-replacement reports without a killable transport guessing which writes occurred.
+Malformed logical content fails before dispatch and cannot trigger a checkout operation.
+Use this interface for checks, inspections, previews and logical documents.
+It can return repaired bytes for supplied content.
+For checkout writes, use `runQuality` or the CLI `format` and `normalize` commands.
+These perform guarded replacements in the caller process and can report partial writes.
 
-Default ceilings are 8 MiB request and output (`maxRequestBytes`, `maxOutputBytes`), 180 seconds (`executionTimeoutMs`) and 256 MiB Node old generation (`maxNodeOldGenerationMiB`); each accepts `null`.
+By default, `maxRequestBytes` and `maxOutputBytes` each allow 8 MiB.
+The checker has 180 seconds (`executionTimeoutMs`) and a 256 MiB Node old generation (`maxNodeOldGenerationMiB`).
+Each limit accepts `null`.
 No credentials, PATH, Node injection, npm configuration or GitHub/OIDC variables reach that checker.
 
 CLI checking, inspection, both previews and logical documents use this same transport.
 `--execution-profile PATH` selects its controls and analyzer limits from the same execution schema.
 The profile's Python declaration is enforced when qualification launches the observer.
-CLI SIGINT/SIGTERM cancellation aborts the checker and waits for cleanup before reporting failure on hosts delivering those signals.
+
+### Recover from an interruption
+
+On hosts that deliver SIGINT or SIGTERM, the CLI aborts the checker and waits for cleanup before reporting failure.
 On physical repairs, a handled signal prevents further replacements at the next commit boundary.
 If a write completed before cancellation, its path remains in the result.
 On a usable output stream the CLI makes a bounded delivery attempt for the actual result.
 
-Force termination of checkout formatting can interrupt writes without a final report; no empty replacement receipt is fabricated.
-Cancellation and overflow terminate the owned process tree; cleanup failures remain failures.
+Force termination can leave checkout writes without a final report.
+Check the files before retrying and follow [partial-write recovery](consumer-guide.md#partial-write-recovery).
+The CLI never fabricates an empty replacement receipt.
+Cancellation and overflow terminate the owned process tree.
+Cleanup failures remain failures.
 Each document worker runs the installed first-party JavaScript engine.
 Formatter deadlines cover a complete group and terminate its executing worker on expiry.
 Qualification uses an observer-owned process group so all descendants remain observable.
+
+### Read the result before applying changes
 
 `validateQualityResult` checks the installed schema, package, request and exit identities.
 It checks diagnostic scope, per-document accounting, selection decisions and path order.
 Reported status must agree with recorded writes, and read-only and logical operations must report no writes.
 It accepts ordinary JSON report records and arrays from another JavaScript realm and returns the supplied report object.
-`operationStatus` is `completed`, `previewed`, `refused` or `failed`; `qualityStatus` is `clean`, `findings`, `incomplete` or `not-checked`.
-`qualityBasis` names whether findings describe the `input`, a previewed `candidate` or `applied` content.
+
+- `operationStatus` is `completed`, `previewed`, `refused` or `failed`.
+- `qualityStatus` is `clean`, `findings`, `incomplete` or `not-checked`.
+- `qualityBasis` identifies the `input`, a previewed `candidate` or `applied` content when findings are available.
 
 Each `documentResults` entry records its `analysisStatus` and `writeStatus`, and `writtenPaths` lists every replaced file.
-It also contains `candidate`: null for checks, inspection or incomplete preparation, otherwise a closed `{inputSha256, inputBytes, outputSha256, outputBytes, changed}` identity over exact UTF-8 bytes.
+The `candidate` field is `null` for checks, inspection or incomplete preparation.
+Otherwise it records exactly `{inputSha256, inputBytes, outputSha256, outputBytes, changed}` over the UTF-8 bytes.
 
-Successful nonempty repairs and previews require a candidate for every member; partial writes keep candidate identities separate from confirmed effects.
+Successful nonempty repairs and previews require a candidate for every member.
+For partial writes, use `writtenPaths` to distinguish confirmed effects from prepared candidates.
 Logical ordinary repairs return output bytes, while previews and refusals return input bytes.
-`admitCheckEvidence` additionally requires a completed physical read-only `check` of the intended selection; a logical buffer cannot substitute for staged checkout evidence.
 
-Only complete checks are quality evidence; a successful repair, preview or inspection never substitutes for one.
+Only complete checks qualify as quality evidence.
+The internal `admitCheckEvidence` check requires a completed physical read-only `check` of the intended selection.
+Logical buffers, repairs, previews and inspections cannot establish staged checkout evidence.
 Provenance binds `configurationOrigin`, `configurationBytesSha256`, `defaultConfigurationSha256`, `policyResolverInputsSha256` and `effectiveConfigurationSha256`, with the resolved `resourcePolicy` and `runtime` identity.
 All three first-party tool-version keys are required and checked against the installed package identity.
 
-An unavailable installed version identity prevents a complete result; the CLI emits a named stderr failure and operational exit 2 rather than fabricated version keys.
-Non-blocking findings can coexist with successful exit.
-It does not authenticate caller-supplied reports or confer acceptance.
+If the installed version is unavailable, the CLI names the failure on stderr and exits with operational status 2.
+Verify the installed package before retrying.
+A successful exit can include non-blocking findings.
+Validation alone cannot authenticate a supplied report or confer acceptance.
 
 ## One trusted execution profile
 
 Trusted callers may pass `resourceLimitMode` and `executionLimits` to `qualifyGitMarkdown` and `stageCandidateData` before the profile is read.
-For example, `executionLimits: { maxProfileBytes: null }` disables only that bootstrap ceiling; `resourceLimitMode: "unlimited"` disables all package ceilings.
+For example, `executionLimits: { maxProfileBytes: null }` disables only the limit for reading the profile.
+Use `resourceLimitMode: "unlimited"` to disable all package ceilings.
 
-The qualification request retains the caller layer separately from the profile bytes, reapplies it during staging and checking, and binds the complete effective profile rather than its file hash alone.
+The qualifier keeps caller options separate from the profile bytes and reapplies them during staging and checking.
+It records the complete effective profile alongside its file identity.
 Both binaries expose [capacity and runtime controls](consumer-guide.md#execution-profiles-and-resource-controls), including `--max-profile-bytes`, `--max-tool-output-bytes` and `--cleanup-timeout-ms`.
 
-Early failure reporting uses admitted caller controls before imports or profile admission, then adopts the actual admitted profile policy.
-No candidate document or unread profile can change its own admission budget, and failed/partial output remains an operational failure.
+Early error reporting uses the caller’s accepted limits until the package loads and accepts the profile.
+It then uses the resolved profile policy.
+A candidate document or unread profile cannot raise its own limits.
+Failed or partial delivery is an operational failure.
+
+### Inspect the active policy
 
 `readExecutionProfile({ root, profile })` reads `.markdown-quality-execution.json` at the root by default.
 The supported `execution-schema` export describes schema 4.
-Ordinary profiles are sparse: every key is optional, and an absent default file keeps the package defaults.
+Every key in an ordinary profile is optional.
+If the default file is absent, package defaults apply.
 Resolved execution profiles include the installed first-party `engine` identity.
 An authored `engine` declaration pins that same identity and must agree with the installed engine and any `trustedProducer.engine` declaration.
 
@@ -157,10 +210,13 @@ An explicit missing profile, or a present malformed, linked or incompatible one,
 `markdown-quality inspect-profile` resolves the selected profile without running analysis.
 Both local qualification and the reusable workflow use this reader.
 
+### Create a profile for trusted qualification
+
 Generate a trusted profile from the admitted schema-3 core manifest and the exact installed consumer lock.
 The manifest carries the engine identity under `engine` and its verified source inventory under `engineSources`.
 In this example `tooling/markdown` contains the qualified core archive, its producer's release manifest and the consumer lock.
-Run the snippet in the trusted checkout.
+Run the snippet in the trusted checkout with the declared runtime files in place.
+It creates a new profile and refuses to overwrite an existing one.
 
 ```js
 import { createHash } from "node:crypto";
@@ -205,51 +261,73 @@ writeFileSync(".markdown-quality-execution.json", JSON.stringify(execution, null
 ```
 
 Qualification requires a trusted profile file with `requiredConsecutiveSamples`, `runtimes`, `toolchain` and `trustedProducer`.
-It also requires explicit `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStagedDataBytes` and `maxStagedEntries`, each a positive integer or `null`; these have no ordinary package default.
+Also specify `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStagedDataBytes` and `maxStagedEntries`.
+Each requires a positive integer or `null` because ordinary package defaults omit them.
 `requiredConsecutiveSamples` cannot exceed `maxQualificationSamples` (100 by default) unless that ceiling is `null`.
+
+### Budget for all samples
+
 Each checker has its own `executionTimeoutMs` within a staged sample governed by `sampleTimeoutMs`.
 The qualifier CLI reports the separate command deadline and its origin as `maxCheckTimeMs` in the opening event.
 Use `--max-check-time-ms` to budget for all samples and delivery together.
 The default is 180,000 ms.
 
-`resourceLimitMode` is `configured` by default; `unlimited` removes every package ceiling and is recorded in the resolved policy.
+The default `resourceLimitMode` is `configured`.
+The resolved policy records `unlimited` when you remove all package ceilings.
 Resolution precedence is package defaults, configuration `analyzerLimits`, the execution profile, then invocation flags.
 
-The profile itself is read under the bootstrap `maxProfileBytes` ceiling (64 KiB); `--max-profile-bytes N` or an unlimited caller override sets it before the profile is read.
+### Verify runtime and archive identities
+
+The bootstrap limit `maxProfileBytes` defaults to 64 KiB.
+Set `--max-profile-bytes N` or an unlimited caller override before reading the profile.
 Runtime declarations are contained regular files bounded by `maxRuntimeDeclarationBytes` (64 KiB).
-Text declares an exact version; Node requires all three version components.
+Text declares an exact version.
+Node requires all three version components.
 
 A reference can instead provide `pointer: "/runtime/node"` into bounded JSON, using JSON Pointer unescaping and own properties.
 No shell expansion or executable resolver is supported.
-The profile and each runtime declaration are hashed; installed Node/Python must match their declared versions.
+The qualifier hashes the profile and each runtime declaration.
+Installed Node and Python must match their declared versions.
 Python major/minor references accept the installed patch in that line.
 
 The qualification toolchain binds a committed lock and the retained core archive.
-The qualifier checks the core SHA-256, SHA-512 SRI and installed lock digest, and binds the first-party engine digest to the shipped source inventory.
-Historical v4 profiles retain their original WebAssembly asset identities.
+The qualifier verifies the core archive’s SHA-256, SHA-512 SRI and the installed lock digest.
+It also checks the engine digest against the shipped source inventory.
+When reading historical Markdown Quality 4.x evidence, retain its original WebAssembly asset identities.
 
 Install only that reviewed trusted graph, with lifecycle scripts disabled, before calling qualification.
-The installed core must carry a clean full source identity generated during packing and match the paired producer workflow revision.
+The installed core must contain a complete, clean source identity from packing.
+That identity must match the paired producer workflow revision.
 The manifest version cannot replace this source identity.
 
 ## Trusted staging and observation
 
+Use separate real directories for the trusted checkout and the candidate.
+Choose a fresh output path outside both trees.
+To run the entire check, [invoke the Git qualifier](#run-the-git-qualifier).
+
+### Stage candidate data
+
 `stageCandidateData({ candidateRoot, trustedRoot, outputRoot, profile, config })` requires disjoint real roots and a fresh staging destination.
-Staging, observation and evidence projection establish private access on their newly created output directories before writing any payload.
+Staging, observation and evidence projection create private output directories before writing any data.
 The same runner account reads and uploads the retained evidence.
 On Windows the fresh directory grants inheritable access to the runner SID.
 An inaccessible or changed output directory fails the operation.
-It validates the trusted qualification profile and policy first, then preflights entries, bytes, links, hard links and reserved-path collisions before copying.
+The staging function first validates the trusted profile and policy.
+Before copying, it checks entry counts, byte limits, links, hard links and reserved paths.
 Trusted absence of a configuration resolves package defaults in the trusted checkout, never in the candidate.
 
-Only Git/dependency/virtual-environment/workflow operational directories are omitted; authored `.sdlc` content remains data.
+Staging omits only Git, dependency, virtual-environment and workflow operational directories.
+Authored `.sdlc` content remains data.
 The effective trusted policy is written as an owned snapshot under `.markdown-quality-trusted-inputs/policy.json`.
 The result binds the policy's `configurationSource` separately from the snapshot bytes, recorded as `trustedConfigurationSnapshotSha256`.
-`candidateEntryCount` and `candidateFileBytes` count the candidate population before the overlay; `stagedDataSha256` covers the staged result including it.
+`candidateEntryCount` and `candidateFileBytes` count the candidate population before the overlay.
+`stagedDataSha256` covers the staged result including the overlay.
 
 Every staged path and byte, including non-Markdown link targets, contributes to a streamed identity.
 Candidate JavaScript/configuration/dependencies are never executed.
-Failed staging can leave owned partial data; retain it as failure evidence and clean it only after its consumers finish.
+Failed staging can leave owned partial data.
+Retain it as failure evidence and clean it only after its consumers finish.
 
 Full CLI checks require the worktree root and reconcile tracked Markdown, including paths below operational boundaries.
 The SDK also supports filesystem discovery outside Git.
@@ -258,10 +336,15 @@ Selected unsafe tracked content fails explicitly.
 
 Explicit file requests remain their explicitly chosen scope.
 Missing selected members fail with `MISSING_DOCUMENT` and their canonical relative path.
-Excluded directory names still consume the finite discovery entry budget; their bytes are never read for omission accounting.
+Excluded directory names still consume the finite discovery entry budget.
+Omission accounting never reads their bytes.
 
-`qualifyGitMarkdown` requires full `candidateCommitId`/`trustedCommitId` values, absolute native `gitExecutablePath`/`pythonExecutablePath`, the trusted profile, a locked producer archive tuple and an external fresh `outputRoot`.
-It verifies regular committed file bytes through metadata-only Git reads and native Git blob hashes, without status/diff filters or hooks.
+### Run the Git qualifier
+
+`qualifyGitMarkdown` requires full `candidateCommitId` and `trustedCommitId` values and absolute native `gitExecutablePath` and `pythonExecutablePath` values.
+Supply the trusted profile, a locked producer archive tuple and an external fresh `outputRoot`.
+It uses Git metadata and native blob hashes to verify the committed bytes of regular files.
+This avoids status and diff filters and Git hooks.
 
 Run `markdown-quality-qualify-git` from the installed trusted capability.
 Use real disjoint checkout paths and a fresh private output directory outside both trees with an existing parent.
@@ -278,6 +361,8 @@ Omit operands, a trailing delimiter, selectors, transform options and `--ndjson`
 Syntax errors go to stderr.
 Admitted operations emit NDJSON automatically.
 
+Before running the command, set the PowerShell variables to the reviewed paths, executable locations and full commit IDs.
+
 ```powershell
 $profile = ".markdown-quality-execution.json"
 $approved = Get-Content -Raw -LiteralPath (Join-Path $trustedRoot $profile) | ConvertFrom-Json
@@ -292,23 +377,35 @@ npm exec --offline -- markdown-quality-qualify-git `
 $status = $LASTEXITCODE
 ```
 
-For automation, capture the original stdout bytes and [validate the stream](consumer-guide.md#validate-machine-output) with operation `qualify-git`, the request ID and a `qualification` object containing the expected `candidateCommitId` and `trustedCommitId`.
+### Validate the qualification stream
+
+Capture the original stdout bytes and [validate the stream](consumer-guide.md#validate-machine-output) with operation `qualify-git` and the request ID.
+Supply a `qualification` object containing the expected `candidateCommitId` and `trustedCommitId`.
 Include other independently verified fields when available.
 The opening `execution` record identifies `immutable-git-markdown`.
 Its `qualification` object also binds `candidateTreeId`, `trustedTreeId`, `producerCommitId`, `coreArchiveSha256`, `workflowCommitId`, `engineSha256`, `profileSha256`, `stagedDataSha256`, `observerSha256`, `windowSha256`, `requiredConsecutiveSamples`, ordered `receiptSha256` hashes and `exitCode`.
 Require `execution-terminal` and the matching producer status.
-Exit 0 means the observed check passed.
-Exit 1 means a completed failing assessment.
-Exit 2 indicates invalid or incomplete execution.
+
+- Exit 0 means the observed check passed.
+- Exit 1 means the assessment completed and failed.
+- Exit 2 means execution was invalid or incomplete.
+  Inspect stderr and the retained evidence before rerunning with a fresh output path.
+
 Keep private receipts and verify their contents before relying on the observation.
 An ordinary checkout check cannot supply this evidence.
 
-In an SDK caller that has loaded the same approved profile, pass its source commit and core digest through the producer option.
+### Qualify from JavaScript
+
+Pass the reviewed paths and commit IDs from the local example to this function.
+Use a fresh output directory for each call.
+The function reads the approved profile, checks the two commits and returns the observation window.
 
 ```js
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { qualifyGitMarkdown } from "@hadden-industries/markdown-quality";
 
-await qualifyGitMarkdown({
+export async function checkCommits({
   candidateRoot,
   trustedRoot,
   candidateCommitId,
@@ -316,51 +413,88 @@ await qualifyGitMarkdown({
   gitExecutablePath,
   pythonExecutablePath,
   outputRoot,
-  profile: ".markdown-quality-execution.json",
-  producer: {
-    sourceCommitId: approved.trustedProducer.sourceCommitId,
-    coreArchiveSha256: approved.trustedProducer.coreArchiveSha256,
-  },
-});
+}) {
+  const profile = ".markdown-quality-execution.json";
+  const bytes = await readFile(join(trustedRoot, profile), "utf8");
+  const { trustedProducer } = JSON.parse(bytes);
+  const result = await qualifyGitMarkdown({
+    candidateRoot,
+    trustedRoot,
+    candidateCommitId,
+    trustedCommitId,
+    gitExecutablePath,
+    pythonExecutablePath,
+    outputRoot,
+    profile,
+    producer: {
+      sourceCommitId: trustedProducer.sourceCommitId,
+      coreArchiveSha256: trustedProducer.coreArchiveSha256,
+    },
+  });
+  if (result.passed !== true) {
+    throw new Error(result.failure ?? "The Markdown check found blocking issues.");
+  }
+  return result;
+}
 ```
 
+Accept a result only when `passed` is true.
+Keep the evidence if the function throws.
 Non-operational untracked data and altered committed bytes fail.
 Fresh sample staging supplies complete tracked Markdown inventory to the canonical full check.
 Before/after staged and checkout identities must remain identical.
-The installed observer is resolved by the package; callers never copy or select a different observer.
+The package resolves its own installed observer.
+Callers must use that observer.
+
+### Interpret memory and timing measurements
 
 Windows records cumulative Job peak committed bytes including the Python driver and requires zero active descendants.
-Linux samples dedicated process-group `smaps_rollup` RSS every 50 ms plus scan overhead, excludes the Python observer and counts shared pages per process.
-These are different metrics; Linux can miss short-lived peaks.
+Linux samples `smaps_rollup` RSS for the dedicated process group every 50 ms plus scan time.
+It excludes the Python observer and counts shared pages for each process.
+Compare measurements within the same platform.
+Linux sampling can miss short-lived peaks.
 
 Timeouts, memory/report overflow, incomplete descendants and observer failures do not produce successful receipts.
 Failure evidence records cleanup state before Windows Job abort or owned Linux group cleanup.
-Every current sample receipt (schema 4) binds the candidate and trusted checkouts, staging, producer, engine, workflow, host, Git executable hash and complete result.
+Each schema 4 receipt identifies the candidate and trusted checkouts, staged data, producer, engine and host.
+It includes the Git executable hash and the complete result.
+It also records the workflow identity when the caller supplies one.
 
 The returned window (schema 4) keeps bounded sample metrics and relative receipt paths and hashes.
 The selected output directory contains the complete sample receipts.
-Each sample records `checkerElapsedMs`, `peakObservedMemoryBytes` and `observationPollCount`; the window records `pythonVersionDetails` and its `resourceLimitMode`.
-`maxObservedCheckDurationMs` is the maximum checker duration across all required samples, not a P95 or population tail assurance.
+Each sample records `checkerElapsedMs`, `peakObservedMemoryBytes` and `observationPollCount`.
+The window records `pythonVersionDetails` and its `resourceLimitMode`.
+`maxObservedCheckDurationMs` is the maximum checker duration across all required samples.
+It provides no P95 or population tail assurance.
 
 ## Reusable workflow and qualification boundaries
 
 Call `.github/workflows/markdown-quality.yml` at the full commit ID of the qualified producer revision.
-It accepts `trusted-repository`, `trusted-commit-id`, `candidate-repository`, `candidate-commit-id` and `profile` inputs.
+Supply `trusted-repository`, `trusted-commit-id`, `candidate-repository` and `candidate-commit-id`.
+The optional `profile` defaults to `.markdown-quality-execution.json`.
+Use [compact hosted artifacts](#compact-hosted-artifacts) to choose retention.
 Its immutable actions acquire separate trusted/candidate checkouts without persisted credentials.
 The caller grants `contents: read` and `actions: read` and configures the `markdown-quality-trusted-qualification` environment with required owner reviewers and administrator bypass disabled.
 
-The request job shows the exact trusted repository/commit/profile, candidate identity and paired producer before either platform job can start.
-The reviewer inspects the profile's locked core archive and exact first-party engine identity before authorizing that trusted producer.
+The request job shows the trusted repository, commit and profile, the candidate identity and the paired producer.
+This happens before either platform job can start.
+Before approval, inspect the profile’s locked core archive and the exact engine identity.
 Candidate content remains data.
 
-The driver checks the live protection rules and this run's native approval history before acquisition/import; a missing or automatically created unprotected environment fails closed.
-Each caller repository owns its reviewers; the environment supplies no publication authority and needs no secrets.
+The workflow installs the producer’s bootstrap tools first.
+The driver verifies the live protection rules and the run’s approval history.
+Only then does it acquire the trusted checkout and dependencies.
+If the environment is missing or unprotected, configure it and request approval again.
+Each caller repository owns its reviewers.
+The environment needs no secrets and grants no publication authority.
 
-The producer-owned bootstrap reader supplies the exact Node/Python values to setup actions; callers do not duplicate budgets in workflow inputs.
+The producer-owned bootstrap reader supplies exact Node and Python versions to the setup actions.
+Set budgets in the profile.
 The trusted toolchain must already contain the latest-commit artifact tuple paired with that called workflow commit.
 The workflow uses GitHub's `job.workflow_*` fields for its own repository/ref/commit and retains caller identity separately.
 
-These fields are documented for GitHub.com and are unavailable on GitHub Enterprise Server; an unavailable identity fails closed.
+These fields are documented for GitHub.com and are unavailable on GitHub Enterprise Server.
+Qualification fails if the workflow identity is unavailable.
 See GitHub's [job context documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context) for the workflow identity and check-run fields.
 The checker receives no repository-write, registry or OIDC credentials.
 Both Windows and Linux jobs retain attributable receipts and failures.
@@ -369,45 +503,64 @@ Both Windows and Linux jobs retain attributable receipts and failures.
 
 Current directory bundles are uploaded as `shared-markdown-<os>-<attempt>.zip` through the native Actions SDK.
 The `.zip` suffix preserves native downloader extraction and the existing `artifact-index.json` layout.
-Consumers adopting this workflow revision must select the suffixed artifact name; previously pinned workflow commits retain their original artifact names.
+Select the suffixed artifact name for this workflow revision.
+Previously pinned workflow commits retain their original artifact names.
 
 Fresh staging and the local qualifier output remain unchanged.
 After observation, the producer projects evidence from its `evidenceRoot` into a separate fresh upload directory.
-The trusted caller supplies `maxEvidenceInputBytes` (64 MiB by default) and `maxUnboundEvidenceSamples` (1,000 by default) before any artifact is read; `null` disables either, and artifact contents cannot authorize their own admission.
+Before reading artifacts, set the trusted caller limits `maxEvidenceInputBytes` (64 MiB by default) and `maxUnboundEvidenceSamples` (1,000 by default) as needed.
+Use `null` to disable either limit.
+Artifacts cannot authorize their own admission.
 
 Successful projections retain original request, window, receipt, stdout and stderr bytes.
-The current `artifact-index.json` uses schema 3.
-The index lists file sizes/SHA256 hashes and sample-to-manifest references.
-Complete manifests under `manifests/<stagedDataSha256>.json` list every staged file's path, size and SHA256, plus directories, including hidden paths and empty directories.
+For a version 5 request, `artifact-index.json` uses schema 4.
+The index lists file sizes, SHA-256 digests and each sample’s manifest reference.
+The individual manifests use schema 1.
+Look in `manifests/<stagedDataSha256>.json` for each staged file’s path, size and SHA-256.
+A complete manifest also includes hidden paths and empty directories.
 
-Identical staged identities share one manifest per job; the immutable input references allow later reconstruction of raw stages, source trees and package archives.
+Identical staged identities share one manifest per job.
+Immutable input references allow later reconstruction of raw stages, source trees and package archives.
 Successful projections require complete sample evidence, original receipt hashes and exact staged/profile identities.
 
 Failed/incomplete windows retain diagnostics and explicitly incomplete sample records.
-Oversized failed receipts or logs retain a bounded prefix marked `truncated`, with `originalSize`; its recorded size and hash cover only the retained prefix.
-Unsafe or unavailable failed reports are identified as problems rather than complete evidence.
+Oversized failed receipts or logs retain a bounded prefix marked `truncated`, with `originalSize`.
+Its recorded size and hash cover only the retained prefix.
+Unsafe or unavailable failed reports appear as problems.
 
-Failures before the qualifier creates evidence, or unreadable request/window reports, remain attributable through the GitHub job log; a compact artifact may be unavailable.
-Manifest and index files must fit the trusted report bound; exceeding it fails packaging even if checking succeeded.
+If the qualifier fails before creating evidence or cannot read the request or window, look in the GitHub job log.
+A compact artifact may be unavailable.
+Manifest and index files must fit the trusted report limit.
+Exceeding it fails packaging even if checking succeeded.
 
-These are integrity inventories, not source archives or independent attestations.
-For reproduction, acquire the exact candidate/trusted Git objects and locked package archives named in the unchanged receipts.
+### Reconstruct a staged tree
 
-Restore candidate data excluding operational directories under the staging contract, add the trusted policy snapshot at `.markdown-quality-trusted-inputs/policy.json`, and restore listed directories.
+The index and manifests provide integrity inventories.
+They contain no source archive or independent attestation.
+To reproduce a run, get the candidate and trusted Git objects and locked archives named in the original receipts.
+
+Restore candidate data under the staging rules, leaving out operational directories.
+Add the trusted policy snapshot at `.markdown-quality-trusted-inputs/policy.json` and restore the listed directories.
 Compare the entire path/type/size/hash inventory without extras, then recompute the original staged digest.
-Hidden paths are represented inside ordinary JSON files; upload-artifact's hidden-file exclusion cannot remove those manifest entries.
+Hidden paths appear inside ordinary JSON files.
+The hidden-file exclusion in upload-artifact preserves those entries.
 
 Verify the downloaded artifact against GitHub's reported artifact digest and every indexed file hash.
-Losing the Git objects or archives can prevent reconstruction; retain selected source bundles separately where long-term offline reproduction is required.
+Retain selected source bundles separately for long-term offline reproduction.
+Losing the original Git objects or archives can prevent reconstruction.
 
-Routine successful uploads expire after 7 days; failed jobs after 14 days.
+### Choose how long to keep evidence
+
+Routine successful uploads expire after 7 days and failed jobs after 14 days.
 The optional Boolean `retain-qualification-evidence` workflow input retains selected qualification evidence for 30 days.
 It changes retention only, never scope, limits, sample count or execution.
 Existing artifacts retain their original expiry.
-Logs and receipts still contain attributable runtime paths and data diagnostics; compact packaging is not a redaction gate.
+Logs and receipts still contain attributable runtime paths and data diagnostics.
+Compact packaging performs no redaction.
 
 Hosted positive/negative runs and owner acceptance remain separate from source tests.
-The working implementation does not prove either supported OS's complete hosted trust path until that exact commit/tuple is run there.
+Run the exact commit and archive set on both supported operating systems before relying on the hosted trust path.
+See [CI trust and acquisition](ci-trust.md) for approval and evidence requirements.
 Consumers must review their root-policy translations and bootstrap trust inputs before cutover.
 No consumer caller, governance fingerprint, lock or document changes are authorized by producer implementation alone.
 
@@ -418,10 +571,10 @@ Each side must identify the exact [published package version and schema variant]
 Custom schemas, unpublished packages and development reports using generations 2 and 3 cannot establish a comparison.
 Validate schema-7 results with the installed v5 package.
 The comparison record uses `./comparison-schema`.
-Both must describe identical selected-file input manifests, selection mode and selected paths.
+Both reports must describe identical selected-file input manifests, selection mode and selected paths.
 The digest covers the supplied selected `path`, `bytes` and `sha256` records.
 Reports carry only names for separately read Markdown dependencies.
-Equal selected-file digests provide no evidence about dependency contents, target existence, directory spelling or file type.
+Matching file digests cannot confirm dependency contents, target existence, directory spelling or file type.
 Where a caller must establish dependency-content equivalence, retain and verify both original input inventories.
 Compare the union of the two reports' read dependencies against those originals.
 Use the relevant path, size and digest records from a verified qualification manifest where available.
@@ -429,13 +582,23 @@ If either original lacks a required identity, record that scope as unverified.
 
 Each side records `reportSchemaVersion`, `selectionSha256`, `configurationBytesSha256`, `effectiveConfigurationSha256` (`null` before result schema 4) and `inputManifestSha256`.
 The comparison (schema 3) reports `added`, `resolved`, `retained`, `messageChanges` and `formattingDriftPaths`.
-The maintainer harness `scripts/compare-check-reports.js` reads inputs under `maxComparisonInputBytes` (8 MiB by default); `--max-comparison-input-bytes N` changes it and `--no-input-size-limit` removes it.
+The maintainer harness `scripts/compare-check-reports.js` reads inputs under `maxComparisonInputBytes` (8 MiB by default).
+Use `--max-comparison-input-bytes N` to change it or `--no-input-size-limit` to remove it.
 
-The retained performance oracle still requires the independently frozen producer at `763984e94f2122a949d2ad6f9bce5da9791015e8` to reproduce its complete old report hash.
-Maintained producer fixtures translate each frozen corpus's schema 2 root policy into current configuration input and apply explicit `authored-gfm@1` severity overrides so the comparison uses the original policy.
+### Reproduce the historical performance baseline
+
+Reproduce the complete historical report hash using the independently frozen producer.
+Its commit is `763984e94f2122a949d2ad6f9bce5da9791015e8`.
+The fixtures translate each frozen corpus’s schema 2 root policy to current configuration input.
+They apply explicit `authored-gfm@1` severity overrides to reproduce the original policy.
 
 Current reports must then match every incumbent finding, selected path, exit and status across six samples.
-The original oracle is preserved, including its source identity; it is not regenerated from the changed implementation.
+Preserve the original oracle and its source identity.
+Never regenerate it from the changed implementation.
 
-The observer reuses native Job/group mechanisms previously maintained by the AGPL OwlAPI integration and this producer's performance tooling.
-The maintained shared implementation remains AGPL-3.0-only; consumer copies are migration targets, not shared runtime fallbacks.
+### Observer licensing
+
+The observer reuses native Job and process-group controls from the AGPL OwlAPI integration and our performance tooling.
+The maintained shared implementation remains AGPL-3.0-only.
+Migrate consumer copies to it.
+The shared runtime has no fallback to those copies.

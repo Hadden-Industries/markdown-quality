@@ -1,6 +1,92 @@
-# Performance candidate qualification
+# Performance qualification
 
-See [packed and hosted qualification](#packed-and-hosted-qualification) for the current 5.0.0 procedure.
+Version 5.0.0 checks the installed SDK against two workloads generated from this repository.
+Both reference platforms use the same documents, file selection and expected findings.
+The separate CLI checks verify which files the commands read and write.
+
+- [Reproduce the workloads](#reproduce-the-inputs-and-answers)
+- [Interpret elapsed time and memory use](#measure-and-diagnose)
+- [Verify the public commands](#exercise-public-commands-separately)
+- [Read the historical comparisons](#historical-public-repository-comparisons)
+
+## Packed and hosted qualification
+
+For 5.0.0, the [qualification workflow](../.github/workflows/qualification.yml) packs one core archive with zero runtime npm dependencies.
+Use both x64 reference lanes in the [runtime policy](../assets/node-support.json), currently Node 26.15.0 on Windows Server 2025 and Ubuntu 26.04.
+The [qualification plan](plans/2026-12-28-repository-owned-qualification-implementation-plan.md) defines a baseline for these two workloads only.
+Calibration cannot qualify an archive, establish a speedup or predict performance on a consumer project.
+
+### Reproduce the inputs and answers
+
+[Revision 1 definitions](../test/fixtures/performance-workloads.json) pin two workloads under `authored-gfm@2`.
+The [generator](../scripts/performance_workloads.py) writes deterministic UTF-8 files with LF endings once per workload and host, outside the measured process.
+
+- `large-document` selects 60 of 124 files (2,474,457 selected bytes).
+  A 1,099,025-byte page stresses literal restoration and diagnostic volume.
+  Expect 5,937 findings.
+- `linked-tree` selects 65 of 4,500 files (1,970,162 selected bytes).
+  Nested paths, excluded charts, non-Markdown siblings and local fragments exercise discovery and link resolution.
+  Expect 4,640 findings.
+
+Verify the sorted paths, lengths, file hashes, directory membership and policy before measurement and after each run.
+Reject links, substituted bytes and extra entries.
+The maintainer invocation overrides only the per-document diagnostic cap with `maxDocumentDiagnostics: null`.
+Test the default 1,000-diagnostic refusal separately and keep the other limits active.
+
+The [observer](../scripts/qualify-performance.py) locates the installed root package through its binary and calls the SDK's `runQuality` in check mode through [the driver](../scripts/performance-check.mjs).
+Validate the unmodified schema 7 result with the installed SDK.
+Check package, engine, invocation and effective configuration separately from the expected semantic digest.
+Compare the full selection, omissions and document outcomes with the expected schedule.
+Check diagnostic order, positions, sources, messages, severities and counts by rule.
+Both workloads expect `completed`, `findings` and exit 1 with no operational errors or writes.
+An informational notice alone does not establish that exit.
+
+When a workload changes, revise its definition.
+Derive the inventory and answers independently from the construction rules.
+Verify the byte positions and full expansion.
+Cross-check the results with an isolated, accepted implementation.
+Resolve discrepancies against the written contract.
+Get maintainer approval for the revised answers and digests before using them.
+Never refresh expectations from the candidate.
+
+### Measure and diagnose
+
+For 5.0.0 run six fresh processes per workload on each reference OS (24 observations).
+In each set of six the nearest-rank p95 is the maximum.
+It must be at most 30,000 ms and peak process-tree memory must be at most 536,870,912 bytes (512 MiB).
+Include the Python driver and descendants.
+Windows records Job Object peak commitment.
+Linux samples process-group and owned descendant RSS every 10 ms and may miss short peaks or count shared pages twice.
+Compare results within the same platform and metric.
+
+Stop on the first mismatch, unstable raw result digest, surviving descendant or budget failure.
+Preserve every raw stdout and stderr stream, sample and process record without retries.
+Locate the first changed path or finding before interpreting timings.
+For overruns, inspect elapsed time, CPU and peak memory separately.
+Distinguish these from generation, inventory checks, result size and upload costs.
+See [release admission](release-operations.md#reuse-performance-evidence) for later releases and reuse.
+
+### Exercise public commands separately
+
+The SDK measurement excludes CLI parsing.
+In both root and isolated installations, exercise the installed binary through `npm exec`.
+As in JSON Quality, name literal paths or use `--all` for repository transforms.
+
+```sh
+npm exec -- markdown-quality check --root .
+npm exec -- markdown-quality format --dry-run --root . -- README.md
+npm exec -- markdown-quality normalize --dry-run --root . --all
+```
+
+Check the actual selection, including the default full check and refusal of empty explicit selections.
+Exercise stdin, conflicting options, previews and writes on disposable inputs.
+Inspect both streams, structured output, exit status and file bytes.
+Keep unselected siblings unchanged and require zero further writes on repeat.
+
+Use `npm run check:markdown` for current prose and `node scripts/real-documents.mjs` for the separate formatter comparison with its verified external cache.
+Neither supplies benchmark inputs.
+Keep small regressions with the behavior they protect, with independent expectations and an opposite control.
+Check rights, attribution and notices before copying text or write an independent example.
 
 ## Historical 1.0.3 candidate
 
@@ -52,80 +138,6 @@ Only those two documents changed; a second formatting pass made no writes.
 Original frozen corpora and consumer checkouts were preserved.
 Fault tests exercise protocol attribution, unknown/duplicate findings, native/process bounds, staging configuration and identity changes, cleanup refusal, exhausted document budgets, and cancellation.
 Existing semantic, literal, whitespace, physical local-link and replacement regression oracles remain active.
-
-## Packed and hosted qualification
-
-For 5.0.0 the [qualification workflow](../.github/workflows/qualification.yml) packs one core archive with zero runtime npm dependencies.
-Use both x64 reference lanes in the [runtime policy](../assets/node-support.json), currently Node 26.15.0 on Windows Server 2025 and Ubuntu 26.04.
-The [approved plan](plans/2026-12-28-repository-owned-qualification-implementation-plan.md) defines a candidate baseline for these workloads only.
-Calibration cannot qualify an archive, establish a speedup or predict performance on a consumer project.
-
-### Reproduce the inputs and answers
-
-[Revision 1 definitions](../test/fixtures/performance-workloads.json) pin two workloads under `authored-gfm@2`.
-The [generator](../scripts/performance_workloads.py) writes deterministic UTF-8 files with LF endings once per workload and host, outside the measured process.
-
-- `large-document` selects 60 of 124 files (2,474,457 selected bytes).
-  A 1,099,025-byte page stresses literal restoration and diagnostic volume.
-  Expect 5,937 findings.
-- `linked-tree` selects 65 of 4,500 files (1,970,162 selected bytes).
-  Nested paths, excluded charts, non-Markdown siblings and local fragments exercise discovery and link resolution.
-  Expect 4,640 findings.
-
-Verify the sorted paths, lengths, file hashes, directory membership and policy before measurement and after each run.
-Reject links, substituted bytes and extra entries.
-The maintainer invocation overrides only the per-document diagnostic cap with `maxDocumentDiagnostics: null`.
-Test the default 1,000-diagnostic refusal separately and keep the other limits active.
-
-The [observer](../scripts/qualify-performance.py) locates the installed root package through its binary and calls the SDK's `runQuality` in check mode through [the driver](../scripts/performance-check.mjs).
-Validate the unmodified schema 7 result with the installed SDK.
-Check package, engine, invocation and effective configuration separately from the expected semantic digest.
-Compare the complete selection, omissions, document outcomes and ordered diagnostics against the authored schedule, including positions, sources, messages, severities and counts by rule.
-Both workloads expect `completed`, `findings` and exit 1 with no operational errors or writes.
-An informational notice alone does not establish that exit.
-
-To change a workload, revise its definition and independently derive the inventory and answers from the construction rules.
-Check boundary positions against the bytes, verify the full expansion and corroborate it with an isolated accepted implementation.
-Resolve discrepancies against the written contract and obtain maintainer approval for the revised answers and digests before use.
-Never refresh expectations from the candidate.
-
-### Measure and diagnose
-
-For 5.0.0 run six fresh processes per workload on each reference OS (24 observations).
-In each set of six the nearest-rank p95 is the maximum.
-It must be at most 30,000 ms and peak process-tree memory must be at most 536,870,912 bytes (512 MiB).
-Include the Python driver and descendants.
-Windows records Job Object peak commitment.
-Linux samples process-group and owned descendant RSS every 10 ms and may miss short peaks or count shared pages twice.
-Compare results within the same platform and metric.
-
-Stop on the first mismatch, unstable raw result digest, surviving descendant or budget failure.
-Preserve every raw stdout and stderr stream, sample and process record without retries.
-Locate the first changed path or finding before interpreting timings.
-For overruns inspect elapsed time, CPU and peak memory separately from generation, inventory checks, result size and upload costs.
-See [release admission](release-operations.md#reuse-performance-evidence) for later releases and reuse.
-
-### Exercise public commands separately
-
-The SDK measurement excludes CLI parsing.
-In both root and isolated installations, exercise the installed binary through `npm exec`.
-As in JSON Quality, name literal paths or use `--all` for repository transforms.
-
-```sh
-npm exec -- markdown-quality check --root .
-npm exec -- markdown-quality format --dry-run --root . -- README.md
-npm exec -- markdown-quality normalize --dry-run --root . --all
-```
-
-Check the actual selection, including the default full check and refusal of empty explicit selections.
-Exercise stdin, conflicting options, previews and writes on disposable inputs.
-Inspect both streams, structured output, exit status and file bytes.
-Keep unselected siblings unchanged and require zero further writes on repeat.
-
-Use `npm run check:markdown` for current prose and `node scripts/real-documents.mjs` for the separate formatter comparison with its verified external cache.
-Neither supplies benchmark inputs.
-Keep small regressions with the behavior they protect, with independent expectations and an opposite control.
-Check rights, attribution and notices before copying text or write an independent example.
 
 ## Historical public repository comparisons
 
@@ -180,7 +192,7 @@ Hosted receipts and actual independent review reports gate delivery; this source
 
 ## Selected and deferred work
 
-The shipped candidate contains request-local owned syntax/layout reuse, private ephemeral external staging, bounded whole-document and list-item native checking, suppressed discarded long-line advisories, and the exact-input check-first shortcut.
+The historical 1.0.3 candidate included request-local owned syntax/layout reuse, private ephemeral external staging, bounded whole-document and list-item native checking, suppressed discarded long-line advisories, and the exact-input check-first shortcut.
 Changing or unproven inputs retain the existing guarded formatting, semantic preservation and convergence pipeline.
 Private staging is cleaned and the worker stopped before document replacement; inability to establish private staging retains the stdin path.
 Abrupt host termination can leave private temporary files, as described in the [consumer guide](consumer-guide.md).

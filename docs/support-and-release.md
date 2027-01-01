@@ -2,23 +2,93 @@
 
 # Support and release
 
-This guide covers version 5.0.0.
-For an upgrade, start with [the release changes](#version-500) and [migration guidance](migration-guide.md#from-401-to-500).
-For an installation decision, see [supported runtimes and platforms](#supported-runtimes-and-platforms).
-To prepare or promote a package, follow the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md).
+- [Read the 5.0.0 release notes](#version-500) or [upgrade from 4.0.1](migration-guide.md#from-401-to-500).
+- [Check runtime support](#supported-runtimes-and-platforms) before installing.
+- [Report a vulnerability privately](../SECURITY.md#report-a-vulnerability).
+- [Find an earlier release](#earlier-releases) or [prepare a release](#prepare-and-inspect-the-package-family).
 
 ## Version 5.0.0
 
-The single core archive supplies first-party JavaScript for file selection, schema validation, Markdown and HTML parsing, lint, layout and sentence boundaries.
-There are no third-party production dependencies or WebAssembly files.
-Development dependencies remain available for independent comparisons.
+Markdown Quality runs on Node.js 22.17.0 or later.
+One package supplies the Markdown parser, HTML fragment reader, lint rules, layout printer and sentence formatter.
+It uses JavaScript and Node.js built-ins.
+There are no production npm dependencies, WebAssembly payloads or platform companions.
 
-Keep configuration schema 4 and preset `authored-gfm@2`.
-Review glob patterns before upgrading and regenerate trusted producer profiles with execution schema 4.
-Use result schema 7 for SDK calls and [event schema 1](consumer-guide.md#validate-machine-output) for the CLI.
-Select physical repair targets explicitly and run full checks from the Git worktree root.
-The [migration guide](migration-guide.md#from-401-to-500) describes the changed tool fields and diagnostic sources.
-The [comparison contract](consumer-guide.md#published-report-comparison) requires exact published schemas.
+### Changes for authors
+
+- Preview layout and sentence changes with `format --dry-run`.
+  Use `normalize --dry-run` to preview Unicode NFC changes in prose.
+  For either command, name your files or add `--all`.
+- The [sentence formatter](consumer-guide.md#sentence-layout) preserves explicit breaks after sentence endings.
+  It protects formulas, template commands and documentation blocks when deciding where to split prose.
+  Compare a preview against your original text when upgrading.
+- Keep configuration schema 4 and `authored-gfm@2`.
+  Check your [file patterns](consumer-guide.md#version-5-glob-patterns) for ambiguous syntax before writing.
+
+### Changes for integrations
+
+- Update [command lines](migration-guide.md#migrate-command-lines) to use literal paths.
+  Pass `--ndjson` for [CLI events](consumer-guide.md#validate-machine-output) in schema 1.
+  Stream transforms return Markdown.
+- Use result schema 7 for SDK calls.
+  Update [tool fields and diagnostic sources](migration-guide.md#first-party-result-identity).
+  Use the installed validator for current reports and the [comparison contract](consumer-guide.md#published-report-comparison) for eligible historical reports.
+- Regenerate [trusted execution profiles](centralized-contracts.md#one-trusted-execution-profile) with schema 4 and the installed package’s identities.
+  Run full checks from the Git worktree root.
+
+## Supported runtimes and platforms
+
+| Requirement | Supported configuration                         |
+| ----------- | ----------------------------------------------- |
+| Node.js     | `>=22.17.0`. Tested families are 22, 24 and 26. |
+| Windows     | x64                                             |
+| Linux       | x64 with glibc 2.39 or later                    |
+| Browser     | Run the CLI or SDK in your Node.js build step.  |
+
+Use the latest security-patched release in a tested Node.js family.
+The minimum is the oldest version required to pass qualification.
+Other engine-compatible Node.js versions receive best-effort support.
+The project does not qualify macOS, ARM or musl.
+
+The CLI and SDK run offline after installation.
+You can install the package with lifecycle scripts disabled.
+Commit the exact package pin, preset and lockfile so other contributors use the same rules.
+
+See the [runtime guide](node-runtime-compatibility.md#consumer-bounds) for the Windows filename fix and operating system requirements.
+It also explains how the consumer and contributor toolchains differ.
+
+## Compatibility and versioning
+
+The public contract covers CLI syntax, the SDK, schemas, exit codes, formatter output and default diagnostics.
+A compatible repair can ship in a patch release.
+An opt-in compatible feature can ship in a minor release.
+Use the [contract versions](centralized-contracts.md#contract-versions) to match configuration, execution, result and comparison schemas to your package.
+
+### Choose a version
+
+Pin the exact release and review each upgrade.
+The npm `latest` tag selects the default install and can move.
+The optional `pilot` tag identifies an evaluation build and may be absent between trials.
+After a pilot ends, an explicit `@pilot` install can fail.
+Exact versions and immutable release assets continue to identify their original packages.
+
+The latest accepted stable GitHub release defines the security support line.
+The owner can explicitly accept another line.
+An npm release candidate on `latest` does not change that line.
+Availability of an older version implies no maintenance or backport commitment.
+See the [security policy](../SECURITY.md#supported-releases) for response targets and disclosure.
+
+### Recover from an upgrade
+
+Keep the base revision, manifest, lockfile, scripts, workflow pins, profiles, configuration and original document bytes.
+To [roll back the upgrade](migration-guide.md#roll-back-an-upgrade), restore only the changes made for the upgrade and reinstall from the restored lockfile with `npm ci`.
+Verify the installed version, document contents and unrelated files.
+Rerun the previous project checks.
+
+## Earlier releases
+
+These notes describe the named versions.
+Use the [migration guide](migration-guide.md) to move between them.
 
 ## Version 4.0.1
 
@@ -52,7 +122,7 @@ Version 4.0.0 embeds the Snapper formatter as WebAssembly in a single npm archiv
 
 #### Package size
 
-The Markdown Quality download is about 92% smaller, and its unpacked files take about 94–95% less space.
+The 4.0.0 download was about 92% smaller, and its unpacked files took about 94–95% less space.
 The 3.0.4 figures include the core and its platform companion.
 The 4.0.0 sizes are for the archive used in the Windows benchmark.
 Sizes exclude separately installed JavaScript dependencies.
@@ -84,13 +154,13 @@ The CLI and SDK checks of a 257 KB test document took about 4% longer.
 ### Dependencies and file selection
 
 - **Compatible npm dependency updates.**
-  The package declares caret ranges for its JavaScript runtime dependencies, including ESLint and ESLint Markdown.
-  Refresh your project's lockfile to take compatible updates.
+  Version 4.0.0 declared caret ranges for its JavaScript runtime dependencies, including ESLint and ESLint Markdown.
+  Refreshing a 4.0.0 lockfile could select compatible updates.
 - **File selection uses patched Picomatch.**
-  The package uses the `@ryotsu/picomatch` fork to address a denial of service flaw in the glob matcher.
+  Version 4.0.0 used the `@ryotsu/picomatch` fork to address a denial of service flaw in the glob matcher.
   [CVE-2026-112366](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
 - **A fresh audit can report KaTeX.**
-  The CLI and SDK load KaTeX through a dependency and leave its renderer unused.
+  The 4.0.0 CLI and SDK loaded KaTeX through a dependency and left its renderer unused.
   [Read the advisory and reachability evidence](katex-advisory.md)
 
 ### Upgrade from 3.0.4
@@ -130,190 +200,146 @@ The tagged 3.0.2 source prepared coordinated family operations, retained evidenc
 Its source lock selected JSON Quality 1.0.1 and `fast-xml-parser` 5.12.0.
 See [the 3.0.2 migration notes](migration-guide.md#from-301-to-302) for that baseline.
 
-## Supported runtimes and platforms
+## Versions 2.0 and 1.x
 
-Development source targets the consumer floor in the [canonical Node policy](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json).
-Other engine-compatible major releases receive best-effort support without a mandatory qualification claim.
-The [runtime compatibility record](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md) explains the lower bounds and distinguishes compatibility from security patch recommendations.
-The qualification matrix covers the Node policy's declared LTS families and supported platforms.
+Version 2.0.0 introduced zero-config operation and `normalize`.
+It replaced `authored-gfm@1` with `authored-gfm@2`, changed API names and flags, and rejected configuration schemas 1 and 2.
+Explicit filenames could use other extensions and `include` patterns could opt them in.
+MDX remained unsupported.
+That release added `parse5` 8.1.0 (MIT) and `github-slugger` 2.0.0 (ISC) as runtime dependencies.
 
-The coordinator constructs the 5.0.0 matrix from the minimum, compatibility pins and producer reference recorded in the release's Node policy.
-It checks the policy against the locked production dependency engines and requires one compatibility pin for each supported major outside the reference family.
-
-Routine CI, release construction and qualification use the same exact producer Node/npm selection.
-Contributor npm eligibility and packed-package consumer npm remain separate; see [the runtime guide](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/node-runtime-compatibility.md#contributor-and-consumer-npm) for their purpose and the limits of local verification.
-
-All lanes run product source checks and real CLI and WASM consumer probes in root and isolated layouts, with exact formatting bytes, fenced literal preservation, convergence, local-link failure and operational-error contracts.
-Fresh installation and offline lockfile replay enforce package engines.
-
-The reference producer owns the mandatory isolated JSON checks; consumer lanes record their own actual Node/npm/Python identities without rerunning producer policy.
-The transported lanes install the same core archive and verify its frozen formatter assets.
-
-Performance measurements remain on the reference runtime.
-The candidate manifest freezes the runtime policy and resolved matrix alongside archive hashes.
-Publication admission requires every matching provider job to succeed for that exact source and run attempt; release evidence retains the snapshot as `candidate.runtimePolicy` and `candidate.matrix`.
-
-Historical candidates without a matrix retain their original two-platform read-only evidence contract; current publishing requires the complete deliberate qualification.
-Only observed passing platform evidence can establish support.
-Use the latest security-patched release in a supported family for ordinary operation; the compatibility minimum is not a security recommendation.
-
-Published 1.0.3 retains its immutable `>=24.21.0 <25` engine declaration and Node 24.21.0 qualification.
-Version 5.0.0 requires Node `>=22.17.0`.
-Its qualification matrix covers Node 22, 24 and 26 on Windows and Linux x64.
-macOS, ARM, and musl are unqualified.
-
-Windows x64 and glibc Linux x64 remain the supported platform families.
-The core loads its WebAssembly bytes locally and can check documents after an offline install with lifecycle scripts disabled.
-Consumers pin the package, preset, and lockfile.
-
-## Compatibility and versioning
-
-The public contract includes CLI, library API, schemas, exit meanings, formatter output, and default diagnostics.
-A compatible repair may use a patch version.
-An opt-in compatible feature may use a minor version.
-Version 2.0.0 introduced breaking changes to configurations, API names, flags and default verdicts.
-
-It introduced zero-config operation, replaced `authored-gfm@1` with the stricter `authored-gfm@2` defaults, rejected configuration schemas 1 and 2 with migration guidance, and added the `normalize` command for NFC repair.
-Explicitly named files are checked whatever their extension, `include` patterns can opt in other extensions, and MDX is refused.
-
-It added `parse5` 8.1.0 (MIT) and `github-slugger` 2.0.0 (ISC) as direct runtime dependencies.
-Published 1.0.3 remains unchanged; its schemas, preset and behavior are history, not the 2.0 contract.
-The [contract versions](centralized-contracts.md#contract-versions) section owns schema admission, resource ceilings and the result, execution and comparison versions.
-
-Do not republish existing archives or describe 2.0 behavior as the published 1.0.3 behavior.
-The owner reviews the staging channel for each release.
-The owner follows the [staging and acceptance runbook](https://github.com/Hadden-Industries/markdown-quality/blob/main/docs/release-operations.md#core-only-staging-and-restore).
-Staged and archived releases retain their approved channel.
-`pilot` names a candidate that is actively being evaluated and may be absent between candidates.
-After an evaluated candidate is retired, an explicit `@pilot` install can fail until the next candidate is staged.
-Exact-version installs and immutable release assets keep identifying their original versions, so pin the exact qualified version.
-Dependency upgrades are classified from observed corpus and consumer deltas.
-Never overwrite a published version.
-
-When qualifying a public archive, allow up to five minutes per package for anonymous version metadata and both installer metadata representations to expose the exact approved integrity.
-Only a processing 404 is retried; mismatched integrity and other failures stop delivery.
-Publication is never repeated by this availability check.
+Published 1.0.3 retains its original schemas, preset, `>=24.21.0 <25` engine declaration and Node 24.21.0 qualification.
 
 ## Historical pilot evidence
 
 The [tagged 3.0.4 guide](https://github.com/Hadden-Industries/markdown-quality/blob/v3.0.4/docs/support-and-release.md#historical-pilot-evidence) records the 1.x pilot and registry qualification.
+The alpha.4 cutovers passed both hosted platform checks and scoped restoration.
+For 1.0.2 the owner required separate consumer scope, platform checks, restoration and trusted-run acceptance.
+These records apply to their original versions only.
 
 ## Prepare and inspect the package family
 
-Consumers can adopt an exact qualified Git commit independently of an npm release.
-Qualify and freeze the producer commit, core archive, engine identities, installed dependency graph, shared assets and reusable workflow revision.
-The packer records source identity, and trusted qualification requires a clean, matching source tree.
-Hosted Windows and Linux qualification and downstream acceptance have their own evidence.
+Use the [release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md) for the full maintainer procedure.
+To adopt a Git revision directly, qualify the exact commit, archive and engine identity.
+Include the installed dependency graph, shared assets and reusable workflow revision.
+The packer records source identity.
+Trusted qualification requires a clean, matching source tree.
 
-Prepare assets explicitly from their frozen manifest.
-Install source dependencies with `npm ci --ignore-scripts`.
-Complete formatting and cheap syntax checks before freezing a candidate.
-Run relevant tests and packed root/isolated consumers.
-Retain independent correctness, security, platform, and rights review.
-Recheck only affected questions after repairs.
+Install the locked development dependencies with `npm ci --ignore-scripts`.
+Complete formatting, syntax checks and the relevant tests before freezing a candidate.
+Produce the archive outside the checkout and inspect the source software bill of materials (SBOM).
 
 ```sh
 node scripts/pack.js /approved/evidence/release
 npm sbom --sbom-format cyclonedx
 ```
 
-The v4 packer emits one core archive and a digest-bound release manifest.
-The consumer lock pins that archive and its JavaScript dependencies.
+The v5 packer produces one core archive and a release manifest with its digest.
+The consumer lock pins that archive.
+Reconcile the source and distribution SBOMs with the actual shipped files and the observed recipient inventories.
+Keep the original license texts, notices, attribution and asset identities.
+The full check verifies the repository’s original `LICENSE` bytes.
 
-The source JS SBOM is accompanied by a distribution SBOM reconciled against the exact native/runtime components and separate observed recipient resolution inventories.
-An upstream Cargo lock is a superset of features and development inputs and does not prove exact shipped component coverage.
-The original upstream license and per-asset repack identity are retained.
+### Verify installations
+
+The [runtime policy](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/assets/node-support.json) defines the Node.js minimum, the compatibility pins and the reference runtime.
+The matrix includes a compatibility pin for each supported major outside the reference family.
+CI and release construction use the same producer Node.js and npm versions.
+The [contributor and consumer npm requirements](node-runtime-compatibility.md#contributor-and-consumer-npm) serve different tasks.
+
+Verify both root and isolated installations on each required Windows and Linux runtime.
+Install the same archive with engine checks enabled and lifecycle scripts disabled.
+Avoid consumer overrides and repeat the install offline from the frozen lockfile.
+Confirm the installed files match the archive and the core has no production dependencies.
+The producer’s overrides apply only to the source repository.
+
+Each lane checks source behavior, CLI and SDK output, fenced literals and repeat formatting.
+It also tests link failures and operational errors.
+The reference producer runs the isolated JSON tooling.
+Each consumer records its own Node.js, npm and Python versions.
+A passing installed qualification requires a successful exit for every sample and its corresponding checker receipt.
+
+Record the runtime policy, matrix and archive hashes in the candidate manifest.
+Release evidence retains `candidate.runtimePolicy` and `candidate.matrix`.
+Require each matching provider job to pass for the exact source and producing attempt.
+Historical candidates without a matrix retain their original two-platform read-only evidence contract.
+
+### Measure performance
+
+Version 5.0.0 establishes the [performance baseline](performance-qualification.md#packed-and-hosted-qualification) with two reproducible workloads, `large-document` and `linked-tree`.
+On each reference platform, each workload must return the expected result in six consecutive runs.
+The highest elapsed time of the six must be at most 30 seconds, excluding installation.
+Peak memory must be at most 512 MiB.
+Windows measures Job Object committed memory and Linux measures process-tree resident memory.
+
+Later v5 minor and patch releases require correctness checks on both reference platforms.
+Timing measurements are optional for those releases.
+These limits apply to the qualification workloads.
+They do not predict the runtime of an arbitrary repository or set your [resource controls](consumer-guide.md#execution-profiles-and-resource-controls).
+Record any selected overrides and keep expected negative tests separate.
+The qualification window and accepted test corpus must have zero unexpected errors or confirmed false positives.
 
 ## Release approval and promotion
 
-The current supported path is the [deliberate release operation](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/release-operations.md).
-Ordinary direct-main development remains available after local tests.
-A manual release qualification reuses eligible CI evidence or runs the full source, product and runtime checks and any required performance measurements.
-Performance measurements are optional for minor and patch releases of the Wasm core.
-Release security verifies the exact-source CodeQL result and installed recipient audits.
-Distribution qualification verifies the shipped package inventories.
-Ordinary CI success alone cannot authorize staging.
+1. Qualify the exact committed version on `main`.
+   Reuse matching evidence only under the [CI trust rules](ci-trust.md#interpret-the-main-qualification-result).
+   Otherwise run fresh source, product, runtime and required performance checks.
+2. Verify the exact-source CodeQL result, installed recipient audits and distribution inventories.
+   Check the rights to provide corresponding source.
+   Retain independent correctness, security, platform and rights reviews.
+   After repairs, revisit the affected checks.
+3. Obtain the owner’s approval for the archive and channel.
+   The protected publisher stages the core using its signed source tag and archive-bound review.
+   Inspect the private archive before approving that exact stage with interactive npm two-factor authentication.
+4. Verify public acquisition in both layouts on every runtime.
+   Check the frozen lock replay and provenance.
+   On each reference platform, verify the npm default for a direct release.
+   Archive the original reports and verify the immutable release assets.
 
-Release qualification binds the exact committed version on `main`.
-The protected publisher stages the current core using its signed source tag and archive-bound owner review.
-The owner verifies the downloaded private archive once, then approves its acknowledged stage with interactive npm 2FA.
+Allow up to five minutes per package for registry metadata to show the approved integrity.
+Check anonymous version metadata and both installer representations.
+Retry only a processing 404 in this availability check.
+Stop on mismatched integrity or another failure.
+Never repeat publication as an availability check.
+Reconcile an attempted or uncertain submission against the original provider run, attempt and archive.
+Changed bytes require a new version.
 
-Public qualification exercises every frozen runtime lane and both layouts with anonymous acquisition, frozen lock replay and native provenance verification.
-The reference job on each required OS also observes the selected npm default for a direct release.
-Archival binds those original reports to the acceptance and verifies the immutable release assets.
+For a historical 4.0.0 cutover, follow the [3.0.4 restore procedure](release-operations.md#roll-back-the-400-cutover) with fresh owner authorization.
+Keep historical native approvals and the [4.0.x KaTeX exception](katex-advisory.md) with their original releases.
+For an owner-requested recovery rehearsal, time byte comparison and the previous local checks as part of recovery.
+Record hosted recovery separately.
 
-An attempted or unknown current submission requires reconciliation against the original provider run, attempt and archive.
-Current Actions restore the cutover through the pinned published `3.0.4` packages with fresh owner authorization.
-Historical native approvals remain part of their original release evidence.
-Changed package bytes require a new version.
+### Retain release evidence
 
-Release transport artifacts request 90-day retention; export every required record before its actual expiry and retain it for the maintained lifetime plus three years after support ends.
+Release transport artifacts request 90 days of storage.
+Before expiry, export the source, build inputs, notices, delivery records and recovery inputs.
+Include qualification evidence, raw recipient audits and the distribution and recipient SBOMs.
+Keep them throughout maintenance and for three years after support ends.
+Honor longer retention requirements in the applicable licenses.
+Provide AGPL corresponding source and build materials alongside object code, including for public registry distribution.
 
-For recovery, retain the exact consumer base revision, old manifest and lock, workflows, selected document preimages, and unrelated-file sentinels.
-Restore only migration-owned changes.
-Verify byte identities and required checks, then record elapsed restoration time.
+Maksym Shostak / Hadden Industries reviews dependencies and advisories before each release and monthly during support.
+A suspected critical or high severity issue blocks affected promotion.
+Use the [private reporting channel](../SECURITY.md#report-a-vulnerability).
 
-Downgrading a package cannot restore formatted document bytes.
-Current release decisions may elect a consumer rehearsal.
-Package, matrix, provenance, security, rights and any applicable corpus gates still apply.
+### Tooling deadlines
 
-Security reports use GitHub's private vulnerability reporting route when enabled; otherwise contact the repository owner through the project's existing private channel.
-No unattended observation service is assumed.
-Suspected critical or high severity issues block affected promotions under the [security policy](../SECURITY.md).
-The owner accepted the support targets on 2026-10-05.
+| Operation                          | Time allowed |
+| ---------------------------------- | ------------ |
+| npm install or ci                  | 20 minutes   |
+| Other npm operations               | 2 minutes    |
+| Node qualification suite           | 30 minutes   |
+| Enclosing job                      | 120 minutes  |
+| Evidence upload step               | 5 minutes    |
+| Evidence collection and extraction | 15 minutes   |
 
-Maksym Shostak / Hadden Industries owns manual report handling and dependency/advisory review.
-Private reporting is enabled for this repository, as read back from GitHub on 2026-10-05; the existing organization security mailbox is the fallback.
-Review dependency/advisory health at each release preparation and monthly while maintained.
+The shared CI and qualification commands apply these deadlines without requiring the diagnostic observation profile.
+Explicit shorter fixture deadlines take precedence.
+The [affected-test runner](dependency-graph-and-tests.md#limits-evidence-and-recovery) has separate rules for ordinary and shadow execution.
 
-Retain release source, build inputs, notices, recipient delivery/qualification evidence, and accepted recovery inputs for the maintained release lifetime plus three years after support ends, honoring any applicable license obligations requiring more.
-This is an operational retention floor, not a legal interpretation.
-
-Before the first stable release, the explicitly designated candidate is maintained on its reviewed channel.
-Thereafter the accepted stable GitHub release defines the maintained security line; an npm default RC does not replace it unless another support line is explicitly accepted.
-Consumers remain exactly pinned and upgrades individually qualified; older downloadable releases have no implied support or backport promise.
-
-Pilot qualification uses six consecutive valid full checks per frozen corpus/platform, excluding installation, with observed nearest-rank sample p95 at most 30 seconds.
-With six samples, that is the observed maximum; it is not a statistical tail or arbitrary-repository guarantee.
-
-The memory budgets are 512 MiB Windows Job Object committed memory and 512 MiB Linux whole-process-tree resident memory, reported separately as different metrics.
-These qualification budgets do not impose OS runtime limits or select consumer resource ceilings.
-
-Consumers can raise or bypass package resource defaults as documented in the consumer guide; qualification records must identify any selected override.
-Require zero unexpected errors or adjudicated false positives in the window and accepted fixture/probe corpus, retaining expected negative probes separately.
-If a maintainer elects a recovery rehearsal, record its actual elapsed time through byte/sentinel readback and incumbent local checks; hosted required-status recovery remains separate evidence.
-
-The alpha.4 pilot cutovers passed both hosted platform windows and scoped restoration; those records do not establish acceptance of a later exact tuple.
-For 1.0.2 the owner required fresh per-consumer scope, hosted platform windows, restoration and exact trusted-run acceptance before promotion.
-
-Provide AGPL corresponding source and build materials alongside object-code delivery to actual recipients.
-Preserve third-party license texts and attribution.
-Public registry access does not waive source obligations.
-The repository's original `LICENSE` bytes are verified by the full check.
-
-Fresh root and isolated consumers must install without lifecycle scripts or overrides, retain a valid dependency tree, and reinstall offline from their frozen locks.
-Consumers resolve compatible runtime dependencies through their own lockfiles.
-Producer overrides apply only to the repository's own install.
-Release qualification retains the raw recipient audits alongside the distribution and recipient SBOMs.
-
-Published 4.0.x releases installed ESLint and ESLint Markdown as runtime dependencies.
-Their qualification tested the KaTeX path and recorded a reviewed exception for the exact advisory and dependency chain.
-[Historical KaTeX dependency advisory](katex-advisory.md)
-
-Tooling qualification allows twenty minutes per npm install or ci operation, thirty minutes per Node test suite and up to 120 minutes per enclosing job.
-Evidence uploads have a five-minute step budget; bounded acquisition and extraction have a fifteen-minute collection budget.
-
-These tooling deadlines do not change the product's public resource ceilings or corpus thresholds.
-The same shared commands supply these budgets to normal CI and deliberate release qualification, without requiring the diagnostic observation profile.
-Other npm commands retain their two-minute ceiling, and explicit shorter fixture timeouts remain authoritative.
-
-Acquisition requests use a 15-second timeout and two native retries, with bounded backoff, so npm's default five-minute request timeout cannot consume the entire command deadline before recovery starts.
-Only npm's idempotent fetch recovery is used; the outer install command is not retried.
-
-A sustained registry outage still fails qualification.
-The 30-second corpus gate and 512-MiB process-tree budgets also remain unchanged.
-These are measured project acceptance criteria, not durations prescribed by an external standard.
-
-The owner adopted the larger execution budgets after a successful instrumented Windows run left about thirty seconds of headroom under the former ten-minute suite ceiling.
-This decision provides execution headroom; it does not establish that the intermittent installation slowdown is fixed.
-See the [qualification repair evidence](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/research/2026-10-17-release-qualification-repair.md) for observed failures, limits, diagnosis and validation boundaries.
+Acquisition requests have a 15-second timeout and two native retries with bounded backoff.
+Only idempotent reads are retried.
+A sustained registry outage fails qualification without repeating the outer install command.
+The previous ten-minute suite limit left about 30 seconds to spare in an instrumented Windows run.
+The owner adopted these budgets to allow more time.
+The [qualification repair record](https://github.com/Hadden-Industries/markdown-quality/blob/v5.0.0/docs/research/2026-10-17-release-qualification-repair.md) documents the observations and the remaining uncertainty about intermittent slowdowns.

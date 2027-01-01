@@ -782,7 +782,12 @@ test("version projection preserves dependency resolution and validates all input
   checkPackageVersions(root);
   const readmePath = join(root, "README.md");
   const readmeBytes = readFileSync(readmePath);
-  assert.match(readmeBytes.toString(), /^## What changed in 4\.0\.1$/mu);
+  assert.match(readmeBytes.toString(), /^## What changed in 4\.1\.0$/mu);
+  assert.ok(readmeBytes.includes("Node.js 24.0.0 or later"));
+  assert.match(
+    readFileSync(join(root, "docs/support-and-release.md"), "utf8"),
+    /^## Version 4\.0\.1$/mu,
+  );
   assert.ok(readmeBytes.includes("Read the 4.1.0 release notes"));
   assert.ok(readmeBytes.includes("markdown-quality@4.1.0"));
   assert.ok(readmeBytes.includes("#from-400-to-410"));

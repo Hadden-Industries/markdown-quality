@@ -2,60 +2,67 @@
 
 # Migration guide
 
-- [4.0.1 to 5.0.0](#from-401-to-500)
-- [First-party result identity](#first-party-result-identity)
-- [4.0.0 to 4.0.1](#from-400-to-401)
-- [3.0.4 to 4.0.0](#from-304-to-400)
-- [Historical migrations to 3.x](#historical-migrations-to-3x)
-- [2.x to 3.0](#from-20-to-30)
-- [1.x or development schema 2 to 2.0](#from-1x-to-20)
+If you already use Markdown Quality 4.0.1, keep your configuration and update your commands before you format any files.
+For a new project, [install Markdown Quality](consumer-guide.md#installation) with the defaults.
+
+- [Upgrade from 4.0.1 to 5.0.0](#from-401-to-500)
+- [Update scripts and editor integrations](#migrate-command-lines)
+- [Update SDK result handling](#first-party-result-identity)
+- [Check file selection](#version-5-file-selection)
+- [Read older reports](#archived-check-reports)
+
+For earlier installations, start with the changes for [4.0.0](#from-400-to-401), [3.0.4](#from-304-to-400), [earlier 3.x releases](#historical-migrations-to-3x), [2.x](#from-20-to-30) or [1.x](#from-1x-to-20).
+These sections describe each version at the time of the upgrade.
+Apply the relevant changes in order.
 
 ## From 4.0.1 to 5.0.0
 
-Update the exact core package pin and the consumer lock together.
+### Prepare your project
+
+1. Check that local machines and CI have Node.js 22.17.0 or later on a [supported platform](support-and-release.md#supported-runtimes-and-platforms).
+2. Save your configuration, lockfile, original documents and the list of files your previous check selected.
+   This gives you a baseline for reviewing changes and restoring the original bytes.
+3. Keep configuration schema 4 and the `authored-gfm@2` preset.
+   Review [file patterns](#version-5-file-selection) before the first write.
+
+Install the exact version from your project root and commit the updated dependency declaration and lockfile together.
 
 ```sh
-npm install --save-dev --save-exact --ignore-scripts --omit=optional @hadden-industries/markdown-quality@5.0.0
-npm exec -- markdown-quality check --root .
+npm install --save-dev --save-exact @hadden-industries/markdown-quality@5.0.0
+npm exec -- markdown-quality --version
 ```
 
-Keep configuration schema 4 and `authored-gfm@2`.
-The CLI now starts in the current directory.
-Pass `--root` explicitly when running elsewhere and use the worktree root for complete checks.
-Regenerate execution profiles against the exact new installed core.
-Use profile schema 4 and the new package, engine, archive and lock identities.
-A schema-3 profile belongs to its original producer.
-Use result schema 7 for new SDK reports.
-Use the installed validator for new results from that package version.
-If you call the SDK in Jest's Node environment, pass the report returned by `runQuality` directly to `validateQualityResult`.
-Consumers that use the serialized JSON contract can continue to parse reports before validating them.
-[Release notes](support-and-release.md#version-500)
+The core uses JavaScript and Node.js built-ins.
+It has no production npm dependencies, WebAssembly module or platform companion.
+For an older lockfile that reports KaTeX, see the [4.0.x advisory](katex-advisory.md).
 
 ### Migrate command lines
 
-Retired options fail with exit 2.
-Use the [consumer guide](consumer-guide.md#choose-a-command-and-scope) to update scripts and editors.
+The CLI starts in the current directory.
+Run full checks at the Git worktree root or pass its path with `--root`.
+Retired options fail with exit `2`.
 
-- Replace `--files-json` with literal arguments.
-  Skip the call when your list is empty.
-  An empty delimiter fails and omitting names on a check requests full discovery.
-- Remove `--reconcile-inventory git`.
-  Full commands reconcile automatically.
-  Supply `--all` or names alongside `--write` or `--dry-run` for physical repairs.
-- For reports, including `check --stdin` and filesystem repairs, replace `--json` with `--ndjson` and validate the event stream through EOF.
-- Replace `--stdin-request` with `--stdin` and pipe UTF-8 Markdown directly.
-  Supply `--stdin-filepath` for project policy.
-  For `format --stdin` and `normalize --stdin`, remove `--json` without adding `--ndjson`.
-  These transforms write only Markdown source to stdout and reject `--ndjson`.
-  Use the SDK's `processLogicalDocument` for structured transform results.
-  Keep JSON/base64 requests in the SDK transport.
-- Replace `--resource-limit-mode` and `--no-analyzer-limits` with explicit [resource controls](consumer-guide.md#execution-profiles-and-resource-controls) appropriate to each measurement.
-  Use `--max-source-bytes`, `--max-total-source-bytes`, `--max-policy-bytes` and `--max-diagnostics` for document, aggregate source, configuration and total diagnostic limits.
-  Use `--max-tool-output-bytes` for delivery and `--max-check-time-ms` for the operation deadline.
-- For [immutable qualification](centralized-contracts.md#trusted-staging-and-observation), remove positional arguments and supply the approved workflow revision.
-  Read NDJSON directly.
+| Previous input                     | Use in 5.0.0                                                                                                                 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--files-json`                     | Pass each literal path as an argument after `--`.                                                                            |
+| `--reconcile-inventory git`        | Omit it. Full discovery reconciles tracked files automatically.                                                              |
+| A repair without a scope or effect | Choose filenames or `--all` and either `--dry-run` or `--write`.                                                             |
+| `--json` for a report              | Use `--ndjson` and [validate the stream](consumer-guide.md#validate-machine-output) through the last event and process exit. |
+| `--stdin-request`                  | Use `--stdin` and supply UTF-8 Markdown directly.                                                                            |
 
-These examples apply project policy to the contents of `buffer.txt` as `draft.md`.
+**Skip the command if your file list is empty.**
+Omitting paths from `check` requests a full check.
+A trailing `--` without a path is an error.
+
+Preview one file and confirm the selected scope before writing.
+
+```sh
+npm exec -- markdown-quality check -- "docs/my [draft].md"
+npm exec -- markdown-quality format --dry-run -- "docs/my [draft].md"
+```
+
+For an editor, the following POSIX shell examples read `buffer.txt` and apply project policy as if the text belonged to `draft.md`.
+Omit `--root` and `--stdin-filepath` together for a standalone buffer.
 
 ```sh
 npm exec -- markdown-quality check --stdin --root . --stdin-filepath draft.md --ndjson < buffer.txt
@@ -63,72 +70,130 @@ npm exec -- markdown-quality format --stdin --root . --stdin-filepath draft.md <
 npm exec -- markdown-quality normalize --stdin --root . --stdin-filepath draft.md < buffer.txt
 ```
 
+Stream transforms return Markdown on stdout.
+Remove `--json` from those commands and leave off `--ndjson`.
+Capture the output separately from the input, check the exit code and keep the original on refusal or failure.
+For structured results use the SDK’s `processLogicalDocument`.
+JSON requests with base64 content remain available through the [SDK transport](centralized-contracts.md#logical-documents-and-bounded-invocation).
+
+### Update limits and trusted checks
+
+Replace `--resource-limit-mode` and `--no-analyzer-limits` with [controls for individual limits](consumer-guide.md#execution-profiles-and-resource-controls).
+
+- Bound each document with `--max-source-bytes` and the batch with `--max-total-source-bytes`.
+- Use `--max-policy-bytes` for configuration, `--max-diagnostics` for findings and `--max-tool-output-bytes` for output.
+- Set an operation deadline with `--max-check-time-ms`.
+
+Regenerate trusted execution profiles with schema 4 for the installed package, engine, archive and lockfile.
+Keep a schema 3 profile with its original producer.
+For [immutable Git qualification](centralized-contracts.md#trusted-staging-and-observation), replace positional arguments with named options, supply the approved workflow revision and read NDJSON directly.
+
+### Verify the upgrade
+
+Run these commands from the worktree root.
+Compare the selected files with your saved inventory, review any new diagnostics and preview both kinds of change.
+
+```sh
+npm exec -- markdown-quality inspect --ndjson
+npm exec -- markdown-quality check --all
+npm exec -- markdown-quality format --dry-run --all
+npm exec -- markdown-quality normalize --dry-run --all
+```
+
+Use `--write` only for the repair you reviewed.
+A write recalculates the changes.
+If normalization affects heading anchors, [review inbound links](consumer-guide.md#nfc-policy-and-normalization) before writing.
+Run `check --all` again to confirm the final result.
+
+### Roll back an upgrade
+
+1. Restore the package manifest, lockfile, scripts and configuration from the previous revision.
+   Restore the matching workflow pins and execution profiles.
+2. Run `npm ci` in the restored npm project and confirm the installed version with `npm exec -- markdown-quality --version`.
+3. Restore changed documents from the original bytes.
+   Downgrading the package leaves existing edits in place.
+4. Rerun the previous project checks and verify that unrelated files are unchanged.
+
 ## First-party result identity
 
-Read `policy.markdownRules` in place of `policy.eslintRules` for the effective Markdown rule settings.
-Read `tools.markdownLint` in place of `tools.eslintMarkdown` for Markdown lint provenance.
-The new value identifies the Markdown Quality package version implementing the rules.
-Use diagnostic source `markdown` for findings previously grouped under `eslint`.
-Rule IDs and the `off`, `info`, `warn` and `error` configuration values remain available.
-An informational setting stays `info` in the effective rule policy.
+Use result schema 7 and `validateQualityResult` from the installed package.
+In Jest’s Node environment, pass the result from `runQuality` directly to the validator.
+Serialized JSON reports can still be parsed before validation.
 
-Replace `tools.prettier` with `tools.markdownLayout` and `tools.snapper` with `tools.sentenceLayout`.
-These fields carry the implementing package version.
-Use source `sentence` for findings previously grouped under `snapper`.
-Verify the engine's package version and source digest in place of the previous WASM and glue hashes.
-The core has no production npm dependencies.
-Use the [historical KaTeX audit notice](katex-advisory.md) when examining a lockfile for a published release that installed those dependencies.
+| Previous field         | Current field          |
+| ---------------------- | ---------------------- |
+| `policy.eslintRules`   | `policy.markdownRules` |
+| `tools.eslintMarkdown` | `tools.markdownLint`   |
+| `tools.prettier`       | `tools.markdownLayout` |
+| `tools.snapper`        | `tools.sentenceLayout` |
+
+Each tool field identifies the Markdown Quality version that implements it.
+Use the engine’s package version and source digest in place of the old WebAssembly and glue hashes.
+In diagnostics, change source filters from `eslint` to `markdown` and from `snapper` to `sentence`.
+Rule IDs and the settings `off`, `info`, `warn` and `error` remain available.
+The effective policy preserves `info`.
+
+See the [release notes](support-and-release.md#version-500) and [result fields](consumer-guide.md#result-schema-7-essentials).
 
 ### Version 5 sentence layout
 
-Review a format preview when upgrading documents that mix punctuation, citations, symbols and Markdown markup.
-The [first-party sentence policy](consumer-guide.md#sentence-layout) preserves the checked release examples and corpus results.
-Other punctuation decisions can differ from 4.0.1.
+Preview documents that mix punctuation, citations, symbols and Markdown markup.
+The [sentence rules](consumer-guide.md#sentence-layout) can produce different line breaks from 4.0.1.
 Images and empty-label links no longer supply sentence text.
-For example, the punctuation in a shortcut image label cannot block sentence repairs in another paragraph.
-Shortcut references preserve the roles of inline code and emphasis, and escaped file names can supply the next word.
-Keep the existing independent link, accessibility and literal-preservation checks enabled.
+For example, punctuation in a shortcut image label cannot block sentence repairs in another paragraph.
+Shortcut references preserve the roles of inline code and emphasis, and escaped filenames can supply the next word.
+Keep the independent link, accessibility and literal-preservation checks enabled.
 
 ### Version 5 file selection
 
-Review the `include` and `exclude` lists in the policy you use, including any policy selected with `--config`.
-Version 5 refuses ambiguous or unsupported globs before inspecting selected paths or writing files.
-For example, `INVALID_PATTERN` for `exclude[1]` identifies the second exclusion, even if an explicit path list is empty.
+Check the `include` and `exclude` arrays in the root policy and any file selected with `--config`.
+Version 5 rejects unsupported or ambiguous patterns before inspecting selected paths or writing files.
+For example, `INVALID_PATTERN` for `exclude[1]` identifies the second exclusion.
 
-Rewrite entries according to the filenames you intend to select or omit.
+Use the [version 5 glob grammar](consumer-guide.md#version-5-glob-patterns) to express the files you mean to select.
+For a single file with brackets in its name, pass the literal path after `--`.
 
-| If the earlier entry used                                                                     | Express that intent in version 5                                                                                                                                                                                       |
-| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Quoted text in `docs/*"draft"*.md`                                                            | Use `docs/*draft*.md` to match names containing `draft`. For a literal bracketed name use `docs/[[]draft[]].md`.                                                                                                       |
-| Bare alternation in `docs/a.md\|docs/b.md`, or grouping in `docs/(draft\|review).md`          | Use the two entries `docs/a.md` and `docs/b.md`, or use `docs/@(draft\|review).md` for the one-segment alternatives.                                                                                                   |
-| A postfix operator in `docs/guide(s)?.md` or `docs/[0-9]+-guide.md`                           | Use `docs/guide?(s).md` for an optional `s`. For a digit prefix of one or two digits, spell the widths explicitly as `docs/{[0-9],[0-9][0-9]}-guide.md`.                                                               |
-| Doubled negation in `!!docs/draft.md`                                                         | Use `docs/draft.md` for a positive match. To omit that file, put the positive pattern in `exclude`.                                                                                                                    |
-| A stepped range in `docs/file{1..5..2}.md`, or an unclosed list in `docs/*.{md,markdown`      | Write `docs/file{1,3,5}.md` or `docs/*.{md,markdown}`.                                                                                                                                                                 |
-| A star run in `docs/**draft.md`, or globstars inside a group in `docs/@(draft/**\|review/**)` | Use `docs/*draft.md` for files directly in `docs` or `docs/**/*draft.md` for recursive matching. Use separate entries `docs/draft/**` and `docs/review/**` for the two subtrees.                                       |
-| Overlapping repeat alternatives in `docs/+(a\|aa).md`                                         | Use `docs/+(a).md` to match one or more occurrences of `a`. If you meant a literal filename, use a literal path argument for a one-file check, or spell the literal metacharacters with bracket classes in the policy. |
-| Multi-dot suffixes in `docs/!(*.draft).en.md`                                                 | To select English Markdown and omit draft basenames, put `docs/*.en.md` in `include` and add `docs/*.draft.en.md` to `exclude`. Keep your other entries and extensions as needed.                                      |
+**Match names and alternatives**
 
-Use the [version 5 glob grammar](consumer-guide.md#version-5-glob-patterns) to check bracket classes and supported extglobs.
-For a one-off literal selection, pass `-- 'docs/[draft].md'`.
-Named checks can read ordinary exclusions, while repairs still require permission.
+- Replace `docs/*"draft"*.md` with `docs/*draft*.md` to match names containing `draft`.
+  To match literal brackets, use `docs/[[]draft[]].md`.
+- Split `docs/a.md|docs/b.md` into two entries, `docs/a.md` and `docs/b.md`.
+  For an alternative within a path segment, replace `docs/(draft|review).md` with `docs/@(draft|review).md`.
+- Replace `docs/guide(s)?.md` with `docs/guide?(s).md` to make the `s` optional.
+  For a prefix of one or two digits, replace `docs/[0-9]+-guide.md` with `docs/{[0-9],[0-9][0-9]}-guide.md`.
+- Replace `docs/+(a|aa).md` with `docs/+(a).md` for one or more occurrences of `a`.
+  Use bracket classes for literal metacharacters in a pattern.
+- Replace `docs/file{1..5..2}.md` with `docs/file{1,3,5}.md` and close lists such as `docs/*.{md,markdown}`.
 
-Compare the selected file set with a saved check from the previous package before applying a write.
-A full check explains how the policy treated each tracked Markdown path.
+**Choose subtrees and exclusions**
+
+- Replace `docs/**draft.md` with `docs/*draft.md` for direct children or `docs/**/*draft.md` for a recursive match.
+- Replace `docs/@(draft/**|review/**)` with separate entries for `docs/draft/**` and `docs/review/**`.
+- Replace `!!docs/draft.md` with `docs/draft.md`.
+  Put the positive pattern in `exclude` to omit that file.
+- To omit drafts from English Markdown, replace `docs/!(*.draft).en.md` with `docs/*.en.md` in `include` and `docs/*.draft.en.md` in `exclude`.
+  Retain other entries and extensions you still need.
+
+A named check can read files covered by ordinary exclusions.
+Repairs still require permission from the applicable policies.
 
 ### Archived check reports
 
-For each side of `compareCheckReports`, pass the completed physical `check` report, the original `./result-schema` exported for the exact published package version named in the report, and the captured input manifest.
-The comparator validates each report against the frozen published schema for that release after checking that the supplied schema is the same JSON value.
+Use `compareCheckReports` for [supported historical releases](consumer-guide.md#published-report-comparison).
+For each side, supply a completed physical `check` report and the captured input manifest.
+Include the original `./result-schema` from the exact published version named in that report.
+
+The comparator matches the supplied schema to a frozen copy of that contract and validates the report against the copy.
 Object member order and JSON whitespace can differ.
 Array order, keywords, annotations and values must match.
-An unsupported version, substituted schema or report that fails its published schema produces `INVALID_REPORT`.
+An unsupported release, a substituted schema or a report that fails validation produces `INVALID_REPORT`.
 
-The [published report comparison table](consumer-guide.md#published-report-comparison) lists all 14 supported releases across result schema generations 1, 4, 5 and 6.
-Use the exact schema variant for the release, including the two published variants in each of generations 5 and 6.
-Result schema generations 2 and 3 were unpublished.
+The 14 supported releases use result schema generations 1, 4, 5 and 6.
+Both generations 5 and 6 have two published variants.
+Generations 2 and 3 never shipped.
 Reports from `3.0.2` and unpublished builds are ineligible.
-For fresh results, including those from a development build, use `validateQualityResult` from the installed package that produced them.
-The comparison output still uses schema 3.
+Comparison output uses schema 3.
+For a current schema 7 result use `validateQualityResult`.
 
 ## From 4.0.0 to 4.0.1
 

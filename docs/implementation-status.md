@@ -2,11 +2,18 @@
 
 ## V5 first-party core
 
-The [implementation plan](plans/2026-12-12-first-party-markdown-quality.md) records the first-party parser, lint, layout and sentence policy, along with the release cutover and its outstanding proof obligations.
-The core consists of JavaScript and shipped data with an empty third-party npm runtime graph.
-Results use schema 7, and execution and qualification use schema 4.
-Historical native and WebAssembly releases retain their original contracts and evidence.
-The [release runbook](release-operations.md) describes the current archive, qualification and approval requirements.
+For current behavior, start with the [documentation](README.md), [release notes](support-and-release.md) or [migration guide](migration-guide.md).
+The sections below record decisions and test results for the versions named in each section.
+
+The v5 core uses JavaScript, Node.js built-ins and shipped data.
+There are no third-party npm runtime dependencies or WebAssembly payloads.
+SDK results use schema 7, CLI events use schema 1, and execution and qualification use schema 4.
+See [contract versions](centralized-contracts.md#contract-versions) and [trusted Git checks](ci-trust.md#check-a-consumer-pull-request).
+
+The [first-party core plan](plans/2026-12-12-first-party-markdown-quality.md) records the parser, lint, layout and sentence policy decisions.
+The [CLI plan](plans/2026-12-28-cli-contract-alignment-implementation-plan.md) covers the command changes.
+The [qualification plan](plans/2026-12-28-repository-owned-qualification-implementation-plan.md) replaces the mandatory consumer checkouts with two generated workloads.
+The [release runbook](release-operations.md) describes the archive, qualification and approval requirements.
 
 ## Cross-realm SDK repair
 

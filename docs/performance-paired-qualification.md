@@ -1,9 +1,11 @@
 # Paired performance qualification
 
-For 5.0.0 use the [two generated workloads](performance-qualification.md#packed-and-hosted-qualification) and [release runbook](release-operations.md#reuse-performance-evidence).
-There is no paired comparison, waiver or speedup claim.
-All commands and measurements below describe earlier contracts.
-For historical readback use authenticated originals with their own policy, revision, byte and canonical digest checks.
+For version 5, use the [two generated workloads](performance-qualification.md#packed-and-hosted-qualification).
+The [release runbook](release-operations.md#reuse-performance-evidence) explains when to measure and when to reuse a result.
+Version 5.0.0 establishes its own baseline without a paired comparison or a speedup claim.
+
+The commands and measurements below describe earlier releases.
+For historical verification, use authenticated originals with their recorded policy, revisions and byte and canonical digest checks.
 
 ## Retired first-party paired measurement
 

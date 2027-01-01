@@ -1,19 +1,23 @@
-# Pilot migration boundary
+# Pilot migration history
 
-The pilot declarations are [OwlAPI](consumer-configurations/owlapi.json) and [WebVOWL](consumer-configurations/webvowl.json).
-They preserve the incumbent authored selection and native ignore files.
-Both are 1.0.x-era configuration schema 1 records using `authored-gfm@1`, retained unchanged as history; current source rejects them with migration guidance, and they are not current consumer configurations.
-Existing ignore policy is retained from each frozen consumer; it is not copied into the shared preset.
-The shared GFM, prose, and link checks still require reviewed diagnostic and output deltas before cutover.
+These records describe the original rollout of Markdown Quality 1.0.3.
+To set up a project today, [install the current package](consumer-guide.md#installation) or [migrate your configuration](migration-guide.md).
+To check an untrusted pull request, use the [CI trust guide](ci-trust.md#check-a-consumer-pull-request).
 
-## Current rollout completion on 2026-10-07
+The [OwlAPI](consumer-configurations/owlapi.json) and [WebVOWL](consumer-configurations/webvowl.json) declarations preserve their original selections and ignore policies.
+They use configuration schema 1 and `authored-gfm@1`.
+Current releases reject those settings.
+The projects are optional consumer trials.
+The [v5 qualification workloads](performance-qualification.md#packed-and-hosted-qualification) require neither checkout.
 
-Both original pilots and all three planned post-v1 consumers have integrated `1.0.3`.
-The [consolidated implementation status](implementation-status.md#completed-consumer-rollout) records Software Engineering Workflow, Steam Community BBCode and Universal Ontology with their delivery identities, hosted evidence and consumer-owned acceptance boundaries.
-Those later adoptions do not require reopening the original pilot upgrades.
-Universal Ontology's remaining cleanup stays in its originating chat; it does not leave the package integration pending.
-Later Node-support and community/dogfooding source changes remain unreleased under the owner's publication hold.
-The original pilot evidence below retains its exact scope and does not acquire the later consumers' observations or approvals.
+## Rollout on 7 October 2026
+
+By that date both pilots and the three planned post-v1 consumers had integrated 1.0.3.
+The [implementation record](implementation-status.md#completed-consumer-rollout) identifies the deliveries, hosted evidence and separate acceptance decisions for Software Engineering Workflow, Steam Community BBCode and Universal Ontology.
+Those adoptions required no changes to the pilot approvals.
+Universal Ontology’s remaining cleanup was separate from package integration.
+At the time, the owner had held later Node.js support and community tooling changes for a future release.
+The evidence below covers only the original pilots.
 
 ## Original pilots: 1.0.3 integration closure
 

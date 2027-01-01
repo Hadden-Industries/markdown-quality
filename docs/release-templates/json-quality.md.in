@@ -1,129 +1,190 @@
 # JSON development checks
 
-Markdown Quality declares `@hadden-industries/json-quality` as an ordinary `{{release.jsonQualityRange}}` devDependency in the root [package.json](../package.json).
-Root `npm ci --ignore-scripts` installs the single package (including its bundled native binaries) using the root npm lockfile.
-Npm owns dependency resolution and package integrity, as it does for the other development dependencies.
-The {{release.version}} source lockfile resolves JSON Quality to {{release.jsonQualityVersion}}.
+Use JSON Quality to check this repository's JSON files and the JSON inside package archives.
+Markdown Quality {{release.version}} runs without third-party npm runtime dependencies.
+JSON Quality stays outside the product's dependencies, exports and published npm contents.
 
-It is development tooling, outside product dependencies, exports and npm contents.
-The package's public API owns discovery, parsing, quality rules, formatting, normalization, budgets, guarded writes and streamed completion.
-Repository Python owners supply original admitted compressed/archive bytes and provenance, without implementing a second JSON checker.
+## Run the checks
 
-Use the producer Node and npm versions in [node-support.json](../assets/node-support.json) to reproduce the repository's JSON checks.
+Use the producer Node and npm versions from [node-support.json](../assets/node-support.json).
 The locked JSON Quality package declares Node.js `{{release.jsonQualityNodeRange}}`.
 Markdown Quality {{release.version}} declares Node.js `>={{release.nodeMinimum}}`.
+The [runtime compatibility record](node-runtime-compatibility.md) explains the separate tooling requirements.
 
-The [runtime compatibility record](node-runtime-compatibility.md) separates consumer minima from development tooling.
-After installation, `node scripts/runRepositoryJsonQuality.mjs --version` prints the version used by the repository's JSON commands.
+From the repository root, install the locked dependencies and confirm which JSON Quality version the commands use.
 
 ```sh
 npm ci --ignore-scripts
+node scripts/runRepositoryJsonQuality.mjs --version
+```
+
+The root [package.json](../package.json) declares `@hadden-industries/json-quality` as an ordinary `{{release.jsonQualityRange}}` devDependency.
+The {{release.version}} source lockfile resolves JSON Quality to {{release.jsonQualityVersion}}.
+npm verifies package integrity and installs the single package with its bundled native binaries.
+
+Run package qualification before the integration tests so they can read the actual archives and manifests.
+
+```sh
 npm run lint:json:identity
 npm run qualify:json:packages
 npm run test:json
 npm run check:json
 ```
 
-`qualify:json:packages` prepares the package archives and manifests used by the repository CLI test and the complete JSON check.
-`check:json` runs the complete `check`, including protected presentation; the former `inspect:json` and `format:json:check` scripts are removed.
-The retired `inventory`, `lint`, `check-format`, `format-check` and `producers` operations fail without aliases.
-The adapter fixes the repository root.
+- `lint:json:identity` runs ESLint with zero allowed warnings, just as full verification does.
+  The root `eslint.config.mjs` applies the public JSON identity rule to repository JavaScript and itself.
+  Use structural equality for semantic comparisons and retain the documented ordered encoding for the candidate digest.
+- `qualify:json:packages` packs the core and checks its JSON, release manifest and source bill of materials.
+- `test:json` exercises the repository integration, including the CLI.
+- `check:json` checks the complete repository and native evidence, including protected presentation.
+  The adapter fixes the repository root and rejects the retired `--files` filter.
 
-The engine uses cohort 10, configuration schema 4, event schema 7 and native protocol 5, with newline-delimited events selected by `--ndjson`.
-The adapter's `openRepositoryJsonSession()` streams `check()`; consume the final `execution-terminal` and close the session in `finally`.
+If an older command fails, use `check:json` for a complete check.
+The scripts `inspect:json` and `format:json:check` and the operations `inventory`, `lint`, `check-format`, `format-check` and `producers` are retired without aliases.
+
+## Preview and apply repairs
+
+For a single file, preview the change with the repository preflight enabled.
+Replace `package.json` with the literal path you want to check.
+
+```sh
+node scripts/runRepositoryJsonQuality.mjs format --dry-run --preflight=repository -- package.json
+```
+
+Review the preview before replacing `--dry-run` with `--write`.
+A named repair requires `--preflight=repository` and at least one path after `--`.
+For repository-wide repairs, choose `--all` with either `--dry-run` or `--write`.
+These options apply to the JSON tool.
+
+**Both npm repair scripts write across the repository.**
+`npm run format:json` and `npm run normalize:json` each select `--write --all`.
+An invalid included file blocks the batch before any eligible file changes.
+Fix that file and repeat the preview.
+
+Generic writers leave native locks, provenance records and original archive members untouched.
+Fix the responsible producer, admit its output again and rerun the quality checks.
+
+## Set resource limits
+
+To check the complete scope with a 64 MiB source limit and receive newline-delimited events, run this command.
+
+```sh
+npm run check:json -- --max-source-bytes 67108864 --ndjson
+```
+
+The policy and API setting `capacityLimits` corresponds to `--capacity-limits` and `--no-capacity-limits`.
+Setting `capacityLimits: false` or passing `--no-capacity-limits` removes admission ceilings.
+An explicit scalar override re-enables its named quota.
+Runtime controls, quality rules and write safeguards remain in effect.
+
+The ordinary managed-memory target is 32 MiB.
+Scratch space, nesting, elapsed time and concurrency have separate finite controls.
+Individual sources can fit their limits and still exceed the shared budget together.
+Exceeding a limit fails the complete check.
+See `docs/resource-limits.md` in the installed JSON Quality package for all settings and defaults.
+
+## Use the repository adapter
+
+JSON Quality handles discovery, parsing, quality rules, formatting and normalization.
+Its public API enforces limits and guards writes and streamed completion.
+The repository's Python tools supply original compressed and archive bytes with their provenance.
+The engine uses cohort 10, configuration schema 4, event schema 7 and native protocol 5.
+
+Use `openRepositoryJsonSession()` to stream `check()`.
+Consume the final `execution-terminal` event and close the session in `finally`.
 Whole-document aggregate results and request/response envelopes are retired.
 For supplied bytes, follow the installed package's `openJsonSourceSession()` contract.
 
-Policy admission uses `resolveJsonQualityPolicy()` and path contracts use `resolveJsonSourceContract()`.
-The repository policy migrates `allowFormatWrites`, `preserveNfcValues` and `exclude` to `allowSourceRewrites`, `nfcExemptStringValues` and `excludeUntrackedSources`.
-Exact value pins, protected presentation, tracked-source visibility and native authority checks retain their existing meaning.
+Use `resolveJsonQualityPolicy()` to admit policy and `resolveJsonSourceContract()` to resolve path contracts.
+When updating an older policy, use the current names.
 
-Filesystem repairs require `--write` or `--dry-run` with either `--all` or literal files after `--`; the `format:json` and `normalize:json` scripts select `--write --all` explicitly.
-Named repairs through the repository adapter require `--preflight=repository` to preserve repository obligations, and an explicitly empty `--` selection is refused.
-Checking always covers complete owned physical/native scope and cannot be filtered through the retired `--files` option.
-These JSON-tool spellings do not change Markdown Quality's own CLI.
+| Previous setting    | Current setting           |
+| ------------------- | ------------------------- |
+| `allowFormatWrites` | `allowSourceRewrites`     |
+| `preserveNfcValues` | `nfcExemptStringValues`   |
+| `exclude`           | `excludeUntrackedSources` |
 
-Policy and API `capacityLimits` correspond to CLI `--capacity-limits` / `--no-capacity-limits`.
-For example, `npm run check:json -- --max-source-bytes 67108864 --ndjson` checks the complete scope with a finite source-admission override.
-
-`capacityLimits: false` / `--no-capacity-limits` removes admission ceilings while preserving finite runtime controls, quality rules and write safeguards; an explicit scalar override re-enables its named quota.
-The ordinary managed-memory target remains 32 MiB, with separate finite scratch, nesting, elapsed-time and concurrency controls.
-Use the installed package's `docs/resource-limits.md` for the complete settings and defaults.
-
-`npm run format:json` and `npm run normalize:json` are explicit guarded writers.
-An invalid included peer blocks the batch before otherwise eligible files are changed.
-Native locks, provenance authorities and original archive members remain protected from generic writes.
-
-Repairs belong in their actual producer, followed by re-admission and quality checking.
-The root `eslint.config.mjs` imports the public JSON identity rule and applies it to repository JavaScript and the config itself.
-`lint:json:identity` invokes ESLint's native CLI with zero allowed warnings; the full verifier uses that same npm command.
-Semantic object comparisons use structural equality, while the established candidate digest retains its explicitly documented ordered encoding.
+Exact value pins, protected presentation, tracked-source visibility and native authority checks retain their meaning.
 
 ## Scope and exact preservation
 
-JSON Quality's built-in policy excludes untracked npm installation trees, including nested dependencies.
-Hidden, ignored, untracked, generated, repository-administrative and newly added JSON remains in scope elsewhere.
+JSON Quality excludes untracked npm installation trees, including nested dependencies.
+Tracked installation JSON stays in scope and write-protected.
+Elsewhere the check covers hidden, ignored, untracked, generated, repository-administrative and newly added JSON.
+Existing and new files under `docs/releases/*.json` receive ordinary strict checks and presentation.
+Editing release documentation leaves published archives immutable.
 
-Repository-owned tracked installation JSON remains checked and write-protected rather than disappearing behind that exclusion.
-The policy has no `docs/releases/*.json` exemption: both existing release documents and new peers receive ordinary strict checks and presentation.
-Published archives remain immutable independently of the mutable repository documentation describing them.
+### Historical source members
 
-The original MPL source-presentation preservation covers these exact unmodified source members:
+Preserve the original MPL source presentation for these two members.
 
 - `packages/linux-x64/MPL-SOURCE.tar.xz!/webpki-roots-0.25.4/.cargo_vcs_info.json`
 - `packages/win32-x64/MPL-SOURCE.tar.xz!/webpki-roots-0.25.4/.cargo_vcs_info.json`
 
 Both are 94 bytes with SHA-256 `555820648728561eac884844e331dd2612e40e257637734b51bb4976bc1307e6`.
-Their containing source archive is SHA-256 `252156d485d814a0b00d4ae9a6ea1a8dc704c8dcd5f0e4a8398f971ac616f371`.
-Membership and bytes were independently verified inside the registry-SRI-checked immutable [Linux npm 1.0.3 archive](https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-1.0.3.tgz) and [Windows npm 1.0.3 archive](https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-1.0.3.tgz).
-Semantic checks still apply to these original members; the native supplier rejects changed identity.
+Their containing source archive has SHA-256 `252156d485d814a0b00d4ae9a6ea1a8dc704c8dcd5f0e4a8398f971ac616f371`.
+Independent checks verified membership and bytes in the immutable [Linux npm 1.0.3 archive](https://registry.npmjs.org/@hadden-industries/markdown-quality-linux-x64/-/markdown-quality-linux-x64-1.0.3.tgz) and [Windows npm 1.0.3 archive](https://registry.npmjs.org/@hadden-industries/markdown-quality-win32-x64/-/markdown-quality-win32-x64-1.0.3.tgz) after registry integrity verification.
+Semantic checks still apply.
+The native supplier rejects changed identities.
+Nested MPL source must match the original archive for that generation.
 
-The archive reader reconciles package contents with the paths, sizes and hashes in the release manifest.
-Version {{release.version}} uses npm dependencies outside the core tarball.
-For retained archives with bundles, the reader also checks bundled manifests and the ESLint and Ajv runtime JSON used by those archives.
+### Historical generated documents
 
-Exact generated documents for historical native artifacts use their producer's JSON indentation contract and receive all semantic checks.
-Two original Linux crate-author strings retain their exact decoded NFC exceptions by JSON pointer, UTF-8 byte length and SHA-256; no whole-file normalization waiver applies.
-The Windows reports contain no corresponding non-NFC strings, so they receive no speculative exception.
+Generated JSON for historical native artifacts retains its producer's indentation and all semantic checks.
+Only two Linux crate-author strings have decoded NFC exceptions.
+Each exception pins the JSON pointer, UTF-8 byte length and SHA-256.
+The exceptions cover no other values.
+The Windows reports contain no corresponding non-NFC strings and have no such exceptions.
 
-A new non-NFC value fails checking; native documents cannot be changed by the generic writers.
-Native npm locks retain their own writer and the required root-package empty key.
+New non-NFC values fail checking.
+Native npm locks retain their own writer and required empty key for the root package.
+For older archives, the reader also checks bundled manifests and runtime JSON for ESLint and Ajv.
 
 ## Producers and mandatory gates
 
-The [native build owner](native-builds.md) rejects duplicate keys before materialization, except repeated identical boolean `doctest` fields from the pinned cargo-about producer.
-It retains the raw source separately and records original/output hashes and duplicate counts.
-Conflicting values, other duplicate names and non-JSON constants fail before replacement.
-Fresh artifacts must be built, frozen, reconciled and qualified; previously published archives are never edited in place.
+### Package contents
 
-The v5 package qualifier packs the first-party core into `dist/json-qualification-v5`.
-The v4 WebAssembly family uses `dist/json-qualification-v4`, and earlier native families use `dist/json-qualification`.
-The archive reader reconciles complete tar membership, member sizes and hashes against the staged inventory before streaming the core's JSON to the shared analyzer.
+The package qualifier for {{release.version}} packs the first-party core into `dist/json-qualification-v5`.
+Historical WebAssembly packages use `dist/json-qualification-v4` and earlier native families use `dist/json-qualification`.
+
+A fresh checkout without a release manifest can run `check:json` with `package.json` as an authority and zero native documents.
+The filesystem checks still run and both inventory and document streams must complete explicitly.
+Package qualification requires both `release-manifest.json` and `source-sbom.cdx.json`.
+If either is missing, rerun `npm run qualify:json:packages` and resolve any producer failure.
+
+With a release manifest, the provider verifies package names, versions and archive identities.
+It derives the exact set of eligible JSON members from the manifest independently of the Python supplier.
+Both streams must cover that set, even if the supplier omits the same member from both.
+The reader checks the complete tar inventory, sizes and hashes against staging before streaming JSON to the analyzer.
 It rejects traversal, links, case aliases, duplicates and excessive compressed or expanded input.
 
-The supplier has separate authority, inventory and document streams, with one child process active at a time.
+### Native evidence
+
+The [native build](native-builds.md) rejects duplicate keys before materialization.
+It allows only repeated, identical boolean `doctest` fields from the pinned cargo-about producer.
+It retains the raw source separately and records original and output hashes and duplicate counts.
+Conflicting values, other duplicate names and non-JSON constants fail before replacement.
+Build, freeze, reconcile and qualify fresh artifacts.
+Never edit published archives in place.
+
+The supplier streams authority, inventory and documents separately with one active child process at a time.
 Each phase has a 60-second deadline.
-Metadata frames and payload fragments are each limited to 65,536 bytes, pending framing bytes to 256 KiB and stderr to 64 KiB.
+Metadata frames and payload fragments each have a 65,536-byte limit.
+Pending framing bytes are limited to 256 KiB and stderr to 64 KiB.
 
-Explicit phase/document completion, successful child exit and native census closure are required; EOF alone cannot pass.
-No base64 envelope or growing complete-document array crosses this boundary.
-Existing native owners retain their finite archive admission bounds.
-Their domain allocations are distinct from the shared managed ledger.
+Each phase and document must finish explicitly.
+Success also requires a successful child exit and a complete native census.
+End of input alone cannot satisfy these checks.
+The streams carry no base64 envelope or growing array of complete documents.
+Native producers retain their archive limits.
+They track domain allocations separately from the shared managed-memory budget.
 
-Per-source limits do not promise that every maximum-sized combination fits the shared aggregate budget; exceeding a boundary fails the complete check.
-For historical native families, the nested MPL source must equal the original source archive admitted for that generation.
+### Full verification and CI
 
-In a fresh v5 checkout without a release manifest, `check:json` admits `package.json` as an authority and allows zero native documents.
-The inventory and document streams must still complete explicitly.
-The ordinary filesystem checks still run.
-
-When a release manifest is present, the provider verifies the package names and versions and derives the approved set of eligible JSON members from the manifest inventory independently of the Python supplier.
-It checks archive identities and requires both the inventory and the document stream to cover that exact set, even if the supplier omits the same member from both streams.
-The package qualifier requires both `release-manifest.json` and the source SBOM (`source-sbom.cdx.json`).
-Missing outputs fail qualification.
-
-`check:full` requires the actual package check and a final complete-root result after product generators.
+`check:full` requires the actual package check and a final complete-root check after product generation.
 Hosted CI and release qualification run serialization identity lint during source admission.
-The reference producer checks the packed package family, runs the JSON integration tests and checks the complete repository before uploading the archives.
-Windows and Linux consumer lanes exercise runtime-sensitive source behavior and install those same archives on their selected Node versions.
-Workflow regression tests reject removed, conditional or tolerated mandatory gates; optional reuse metadata cannot convert a failed JSON gate into successful package qualification.
+The reference producer checks the package, tests JSON integration and checks the full repository before upload.
+Windows and Linux jobs test source behavior and install the same archives on each selected Node.js version.
+
+Workflow regression tests reject missing or conditional mandatory checks and tolerated failures.
+Optional reuse metadata cannot override a failed JSON gate.

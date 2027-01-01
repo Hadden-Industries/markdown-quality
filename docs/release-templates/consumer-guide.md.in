@@ -1,73 +1,109 @@
 # Consumer guide
 
-This guide describes Markdown Quality {{release.version}}, with configuration schema 4, preset `authored-gfm@2` and result schema 7.
-For the contract shipped by 4.0.1, see the [published release notes](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/docs/support-and-release.md#version-401).
-For an existing installation, [upgrade from {{release.previousVersion}}](migration-guide.md#{{release.migrationAnchor}}).
-Published 1.x archives are immutable and keep their previous behavior; the [migration guide](migration-guide.md) maps old names to these contracts.
+Use Markdown Quality {{release.version}} to check GitHub Flavored Markdown (GFM), preview changes and repair files.
+Start with a read-only check.
+You can use the defaults without creating a configuration file.
 
-For a first check, start with [installation](#installation).
-To resolve findings, see [local links and fragments](#links-fragments-path-case-and-read-dependencies), [Unicode normalization](#nfc-policy-and-normalization) or [partial-write recovery](#partial-write-recovery).
+- [Install and run your first check](#installation)
+- [Choose files](#choose-a-command-and-scope) or [check an editor buffer](#editor-buffers-and-virtual-filenames)
+- [Interpret a result](#read-diagnostics-and-choose-a-repair) or [recover after a failed write](#partial-write-recovery)
+- [Preview repairs](#preview-and-apply-changes) or [update links after Unicode normalization](#nfc-policy-and-normalization)
+- [Configure rules](#sparse-configuration), [match paths](#version-5-glob-patterns) or [set resource limits](#execution-profiles-and-resource-controls)
+- [Validate CLI events](#validate-machine-output) or [use the Node.js SDK](#library-api)
 
-## Runtime support
-
-The CLI and SDK require Node.js and filesystem access on a [supported platform](support-and-release.md).
-One core archive supplies the Markdown parser, HTML fragment reader, lint rules, layout printer and sentence formatter.
-These run on Node.js built-ins with no third-party runtime packages or WebAssembly.
-Use the package in local development, builds and CI, including as a development dependency of a frontend project.
-Follow the [{{release.version}} consumer runtime policy]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#consumer-bounds) for your project.
-The contributor npm floor applies to development in the Markdown Quality repository.
-Packed-package qualification uses a separate consumer npm against the shipped graph.
-
-Import the SDK only from Node.js code; browser execution is unsupported and remains a separate future feature.
-The root export selects `./src/quality.js` for the `node` condition and rejects `browser` or unmatched environments with a `null` target.
-Browser rejection takes precedence if a resolver supplies both `browser` and `node` conditions.
-
-The JSON schema and qualification-observer resource exports remain independently resolvable; resolving the Python observer does not make it executable in a browser.
-Bundlers must honor package exports and use their Node.js target when bundling SDK consumers.
+[Upgrading from {{release.previousVersion}}?](migration-guide.md#{{release.migrationAnchor}})
+This release uses configuration schema 4, preset `authored-gfm@2` and result schema 7.
+For earlier versions, follow the [migration guide](migration-guide.md).
 
 ## Installation
 
-Install the exact release version from the repository root.
+Use Node.js {{release.nodeMinimum}} or later on a [supported platform](support-and-release.md#supported-runtimes-and-platforms).
+For a repository check, install Git and run these commands at the top of your Git worktree.
 
 ```sh
 npm install --save-dev --save-exact @hadden-industries/markdown-quality@{{release.version}}
 npm exec -- markdown-quality check --root .
 ```
 
-Pin the exact qualified version rather than relying on mutable `pilot` or `latest` tags.
-No configuration file is required.
-A local dependency does not put a bare `markdown-quality` executable on every shell's PATH; use [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/) or an npm script.
+Read the summary on stderr.
+Exit `0` means the check passed for the selected files.
+For exit `1` or `2`, [use the diagnostics](#read-diagnostics-and-choose-a-repair) to decide what to do next.
 
-Keep your project's lockfile for reproducible installs.
-You can keep the exact Markdown Quality pin and refresh the lockfile to pick up compatible runtime dependency updates.
-Disable lifecycle scripts with `--ignore-scripts` where your acquisition policy requires it.
-An isolated `tooling/markdown` npm project supports consumers that do not use Node for their application; pass the actual repository root to its commands.
-See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the dependency versions and licenses recorded for the release.
+Outside a Git worktree, name a file that exists in the current directory.
+
+```sh
+npm exec -- markdown-quality check -- README.md
+```
+
+Use [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/) or an npm script to find the local executable.
+Your shell may have no `markdown-quality` command on its PATH.
+Pin the exact package version and keep the lockfile for reproducible installs.
+The `pilot` and `latest` tags can move.
+If your installation policy disables lifecycle scripts, add `--ignore-scripts` to the install command.
+
+If your application uses another runtime, install the package in a separate npm project such as `tooling/markdown`.
+Pass the repository root with `--root` when running commands from that directory.
+
+## Runtime support
+
+The CLI and SDK need Node.js and filesystem access.
+You can run them locally, in a build or in CI, including as a development dependency in a frontend project.
+The package includes the Markdown parser, HTML fragment reader, lint rules, layout printer and sentence formatter.
+They use Node.js built-ins and require no third-party runtime packages or WebAssembly.
+
+Check the [{{release.version}} consumer runtime policy]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#consumer-bounds) when choosing a runtime.
+The contributor npm minimum applies to development in the Markdown Quality repository.
+The release checks use a separate npm version to verify both installation layouts.
+See the [third-party notices](../THIRD-PARTY-NOTICES.md) for the data, licenses and attribution included in the release.
 For audits of older published lockfiles, see the [historical KaTeX audit notice](katex-advisory.md).
+
+Use the SDK in Node.js code only.
+Configure bundlers to honor package exports and target Node.js.
+The root export selects `./src/quality.js` for the `node` condition.
+A `browser` condition takes precedence even alongside `node`.
+Browser and unmatched environments resolve to a `null` target.
+JSON schemas and the qualification observer resolve independently.
+Resolving the Python observer in a browser does not let the browser execute it.
 
 ## Root discovery
 
 ### Root resolution
 
-The CLI starts at the invocation directory.
-Use `--root PATH` to choose another directory.
-The SDK retains its own discovery order of Git checkout, nearest package root and current directory when you omit `root`.
-The CLI reads `.markdown-quality.json` only at the chosen root.
-An explicit `--config PATH` selects a policy without moving the root.
-Missing explicit inputs, linked policy files and invalid configuration fail with exit 2.
+Run the CLI from the directory you want as the root, or set `--root PATH`.
+The CLI reads `.markdown-quality.json` only at that root.
+Use `--config PATH` to select a policy while keeping the same root.
+Missing explicit inputs, linked policy files and invalid configuration give exit `2`.
+
+During full discovery, an override can add paths to the root selection.
+It cannot remove files selected by the root policy or undo root exclusions.
+Both policies must allow a file to be repaired.
+
+When you omit `root` in the SDK, it looks for a Git checkout, then the nearest package root, then uses the current directory.
+Set the root explicitly to give both interfaces the same starting point.
 
 ### Choose a command and scope
 
-Like JSON Quality 2, Markdown Quality uses literal paths, explicit repair effects and NDJSON events.
-Both tools normalize Unicode.
-Markdown targets eligible prose and checks heading anchors and local backlinks, while JSON Quality works with keys and string values.
-It uses its own event schema and recognizes files by Markdown policy.
+| Task                              | Command           | Scope                                   |
+| --------------------------------- | ----------------- | --------------------------------------- |
+| Check quality                     | `check`           | Named documents or all discovered files |
+| Explain file selection and policy | `inspect`         | Named documents or all discovered files |
+| Show execution settings           | `inspect-profile` | No documents                            |
+| Repair layout                     | `format`          | Explicit selection or buffer            |
+| Normalize Unicode prose           | `normalize`       | Explicit selection or buffer            |
+
+With no names, `check` and `inspect` default to `--all`.
+Full discovery requires Git on the host and the actual worktree root.
+It reconciles tracked files with the files on disk, including untracked inputs.
+A named check can run in a standalone directory or subdirectory.
+It assesses only the named documents and reads necessary dependencies.
+Neither inspection gives a quality verdict.
 
 Start with `npm exec -- markdown-quality --help` or append `--help` to a command.
-Run these examples from a Git worktree root in a POSIX shell or PowerShell.
+Run the examples from a Git worktree root in a POSIX shell or PowerShell.
+Substitute an existing file for `docs/my [draft].md`.
+Keep the quotes so the shell passes spaces and brackets literally.
 The first `--` belongs to npm.
-The second ends tool options, preserving a leading hyphen as part of a name.
-Quote spaces and brackets so the shell passes one literal path.
+The second ends tool options, preserving a leading hyphen in a filename.
 
 ```sh
 npm exec -- markdown-quality check -- "docs/my [draft].md"
@@ -77,7 +113,8 @@ npm exec -- markdown-quality inspect-profile --ndjson
 ```
 
 If your package defines `"lint:docs": "markdown-quality check"` in `scripts`, use `npm run lint:docs -- -- "docs/my [draft].md"`.
-In PowerShell you can also single-quote the path and capture the native exit status immediately, even when the check fails.
+In PowerShell, single quotes also work.
+Capture the native exit status immediately, even when the check fails.
 
 ```powershell
 npm exec -- markdown-quality check -- 'docs/my [draft].md'
@@ -92,40 +129,60 @@ Use root-relative names with exact spelling, forward slashes and at most one lea
 Windows also accepts native separators.
 Avoid absolute paths, parent traversal, duplicate normalized names, directories and nested checkouts.
 
-With no names, `check` and `inspect` default to `--all`.
-Full discovery requires host Git and the actual worktree root.
-It reconciles tracked files with working-tree discovery, including untracked inputs.
-A named check can run in a standalone directory or subdirectory and assesses only those documents and necessary dependencies.
-`inspect` explains selection and policy.
-`inspect-profile` reports execution settings without selecting documents.
-Neither inspection establishes a quality verdict.
+Markdown Quality and JSON Quality 2 both take literal paths and require an explicit choice to preview or write.
+Both can emit newline-delimited JSON (NDJSON).
+Markdown Quality selects files by Markdown policy and uses its own event schema.
+Its Unicode normalization applies to eligible prose and accounts for heading anchors and local backlinks.
+JSON Quality normalizes keys and string values.
 
 ### Preview and apply changes
 
 Use `format` for layout and `normalize` for decomposed Unicode in prose.
-Each physical repair requires one effect and either literal names or `--all`.
-Review a preview before authorizing a write.
+For files on disk, choose one effect (`--dry-run` or `--write`) and a selection (literal names or `--all`).
+
+**Before writing**, keep the original bytes or start from a clean commit.
+Work in a stable directory where replacement files can safely inherit access settings.
+Replacements copy basic permission bits and can change ownership, group or access control lists.
+If you rely on those protections, use a [buffer transform](#editor-buffers-and-virtual-filenames) and save through a tool that preserves them.
+
+Preview the layout changes for every eligible file.
+Review [omissions and skips](#selection-boundaries-and-omissions) before relying on coverage.
 
 ```sh
 npm exec -- markdown-quality format --dry-run --all
+```
+
+When the selection and proposed changes look right, write them and check the result.
+
+```sh
 npm exec -- markdown-quality format --write --all
+npm exec -- markdown-quality check --all
+```
+
+To limit a repair, name files in a standalone tree or at the actual Git worktree root.
+One ineligible name stops the entire batch, including previews.
+Ignored untracked files are protected.
+
+With `--all`, the tool still checks discovered files that Git ignores as untracked or that either policy protects from writes.
+Findings in these files can block the batch even though their contents stay unchanged.
+Naming a protected file as a repair target stops the operation.
+
+A named repair normally checks only its selection and dependencies.
+Add `--preflight=repository` to check untouched files against the proposed changes.
+If a peer file has a blocking issue, the repair stops with exit `1`.
+Only named targets can change.
+
+```sh
 npm exec -- markdown-quality normalize --dry-run --preflight=repository -- "docs/my [draft].md"
 ```
 
-Named repairs work in a standalone tree or at the actual Git worktree root.
-One ineligible name stops the entire batch, including previews.
-Ignored untracked files are protected.
-A named repair normally checks only its selection and dependencies.
-Add `--preflight=repository` to assess untouched peers against the proposed changes.
-Blocking peer drift refuses the repair with exit 1.
-Only the named targets may change.
-With `--all`, every eligible discovered file becomes a target.
-Review omissions and skips before relying on coverage.
+If normalization would change a heading anchor, [review affected links](#nfc-policy-and-normalization) before writing.
 
 ### Editor buffers and virtual filenames
 
-Pipe strict UTF-8 bytes or redirect from a separate file as in these POSIX examples.
+Use `--stdin` with an explicit command to read strict UTF-8 bytes.
 A pipe alone selects no command.
+These POSIX examples read from a separate file.
 Keep the input intact and collect output separately because redirecting onto the input can truncate it.
 
 ```sh
@@ -135,92 +192,150 @@ npm exec -- markdown-quality check --stdin --ndjson < buffer.txt
 ```
 
 An unnamed buffer uses intrinsic GFM rules without project access.
-Use `--raw` to retain that behavior with an identity such as `--stdin-filepath draft.md` or a contract such as `--contract '{"path":"draft.md","format":"gfm"}'`.
-Raw mode rejects project settings and `--update-links`.
-A virtual filename without `--raw` selects root policy and bounded dependency reads.
+For a buffer that should follow project policy, pass `--stdin-filepath`.
 The file can be absent.
-The supplied bytes take precedence over disk content.
-Virtual normalization with changed anchors needs `--update-links` and refuses edits outside the buffer.
+The tool uses the supplied bytes even if a copy exists on disk and can read dependencies within the configured limits.
+When normalization changes anchors, it requires `--update-links` and refuses edits outside the buffer.
 
-Stream transforms return only admitted source on stdout and never write checkout files.
-Omit `--ndjson`, physical effects and filesystem selections.
+To keep the intrinsic rules with a filename or contract, add `--raw`.
+For example, use `--stdin-filepath draft.md` or `--contract '{"path":"draft.md","format":"gfm"}'` with that flag.
+Raw mode rejects project settings and `--update-links`.
+
+Stream transforms send only accepted source to stdout and never write checkout files.
+Omit `--ndjson`, physical effects and filesystem selections for these transforms.
+Use the output as a replacement only after a successful exit and complete delivery.
 A refused transform supplies no replacement.
-For diagnostics use `check --stdin` with the same input and policy.
+For diagnostics run `check --stdin` with the same input and policy.
 
 ### Read diagnostics and choose a repair
 
-Human findings and summaries use stderr.
-Help and version use stdout.
-`--quiet` suppresses routine success summaries.
-`--diagnostic-display-level info|warning|error` filters presentation.
+Read human findings and summaries on stderr.
+Help and version information go to stdout.
+
+| Exit | What happened                                                 | Next step                                                                      |
+| ---- | ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `0`  | The operation succeeded within its scope                      | Check the complete repository after a repair                                   |
+| `1`  | A check found blockers or a repair was refused before writing | Resolve the findings or refusal and retry                                      |
+| `2`  | Invalid arguments, unsafe inputs or an incomplete operation   | Discard partial output and check for [partial writes](#partial-write-recovery) |
+
+A successful preview or repair can still report allowed findings.
+For example, formatting can leave decomposed prose.
+A cleanup or delivery failure can leave earlier replacements on disk.
+A very small output allowance can even hide the failure explanation.
+
+Use the diagnostic source and rule to decide what to change.
+
+- For sentence or formatter errors, [preview the layout](#preview-and-apply-changes).
+  A `formatter/held` notice identifies text the formatter left in place.
+- For `quality/non-nfc-prose`, [preview normalization](#nfc-policy-and-normalization).
+- For a path or fragment error, [check the target spelling and anchor](#links-fragments-path-case-and-read-dependencies).
+- For a missing image label or a generic link, edit the source using the [rule defaults](#rule-defaults) and [accessibility guidance](#static-accessibility-and-html-policy).
+
+Use `--quiet` to suppress routine success summaries or `--diagnostic-display-level info|warning|error` to filter presentation.
 Both conflict with `--ndjson`.
 A hidden warning still blocks under `--strict`.
 
-Exit 0 means the operation succeeded within its scope.
-A preview or repair can still report allowed findings such as decomposed prose after formatting.
-Run a full check for a repository verdict after a repair.
-Exit 1 means a completed check found blockers or a repair was refused before writing.
-Exit 2 indicates invalid arguments, unsafe inputs or an incomplete operation, including cleanup and delivery failures.
-Discard partial output, compare confirmed writes and any uncertain destination with the original bytes, then check the current files and preview again.
-Earlier replacements can persist.
-A very small output allowance can prevent even a failure explanation from reaching you.
-
 ### Validate machine output
 
+Use `--ndjson` to collect UTF-8 events on stdout.
+Events use schema version 1 and share a `requestId`, generated when omitted.
 Capture stdout as bytes and save the producer status immediately.
 In PowerShell use `$status = $LASTEXITCODE` and in a POSIX shell use `status=$?` before another command.
 Avoid a pipeline that reports only the last consumer's status.
 Only assert `complete: true` after EOF and successful collection without truncation or a signal.
 
-For the inspection above, use the installed validator with your independently known arguments.
+This Node.js example runs the named inspection from a POSIX project directory with the package installed.
+Save it as `inspect.mjs`, set `file` to your own path and run `node inspect.mjs`.
+The validator takes the expected command, request ID and paths from the caller.
 
 ```js
+import { spawnSync } from "node:child_process";
 import { validateMarkdownStream } from "@hadden-industries/markdown-quality/events";
 
-const events = validateMarkdownStream(stdoutBytes, {
-  status,
+const file = "docs/my [draft].md";
+const requestId = "guide-1";
+const child = spawnSync("npm", [
+  "exec", "--", "markdown-quality", "inspect",
+  "--ndjson", "--request-id", requestId, "--", file,
+]);
+if (child.error) throw child.error;
+if (child.signal || child.status === null) throw new Error("Inspection interrupted");
+
+const events = validateMarkdownStream(child.stdout, {
+  status: child.status,
   complete: true,
   operation: "inspect",
-  requestId: "guide-1",
-  files: ["docs/my [draft].md"],
+  requestId,
+  files: [file],
 });
+console.log(events.at(-1));
+process.exitCode = child.status;
 ```
 
-`--ndjson` emits UTF-8 events with schema version 1 and a shared `requestId`, generated when omitted.
-`./event-schema` and `validateMarkdownEvent` check individual records.
-Validate the full sequence, counts, digests and exit together.
-Check the recorded `operationScope`, policy origin and `completeRepositoryCheck` against the requested work.
-Counts use decimal strings.
-For stdin checks, `stdinRequestBytes` measures the serialized worker request including JSON and base64 framing.
-Allow for that overhead in `--max-request-bytes`.
+A valid stream can describe a failed operation.
+Check the recorded `operationScope`, `policyOrigin` and `completeRepositoryCheck` against the requested work.
+The named inspection uses `selected-files` and leaves `completeRepositoryCheck` false.
+A named repair with repository preflight uses `repository` with `selectionBasis: "named"`.
+Only a repository `check` can set `completeRepositoryCheck` to true.
+Require a successful exit and a complete, validated result for your CI check.
 
-Raw checks end with `terminal`, selected and virtual checks with `selection-terminal`, and full checks with `execution-terminal`.
-Inspections end with `inspection-terminal`.
-Previews use `format-preview-terminal` or `normalization-preview-terminal`.
-Physical writes use `write-terminal`.
-A subordinate preflight cannot establish success.
-`failure` indicates exit 2.
-`write-failure` can indicate a completed refusal with zero writes at exit 1 or an operational failure at exit 2.
+| Operation                                      | Expected ending on success                                    |
+| ---------------------------------------------- | ------------------------------------------------------------- |
+| Raw buffer check                               | `terminal`                                                    |
+| Named file check or project-aware buffer check | `selection-terminal`                                          |
+| Full check                                     | `execution-terminal`                                          |
+| Inspection                                     | `inspection-terminal`                                         |
+| Preview                                        | `format-preview-terminal` or `normalization-preview-terminal` |
+| Physical write                                 | `write-terminal`                                              |
+
+A preflight record alone cannot establish success.
+`failure` indicates exit `2`.
+`write-failure` can indicate refusal with zero writes at exit `1` or an operational failure at exit `2`.
+An early failure can leave the selection unknown.
+Such a record cannot prove the identity of named targets.
 Reject missing, duplicate or inconsistent endings.
+
+#### Check counts and digests
+
+The [event schema](../schemas/event.schema.json) (`./event-schema`) and `validateMarkdownEvent` check individual records.
+Use `validateMarkdownStream` to check the full sequence, counts, digests and exit together.
 SDK result schema 7 and JSON Quality events use separate contracts.
+
+- Counts use decimal strings.
+  For stdin checks, `stdinRequestBytes` includes the serialized worker request's JSON and base64 framing.
+  Allow for that overhead in `--max-request-bytes`.
+- `checkedPhysicalSha256` covers physical source records with digests, including peers.
+  `selectedPhysicalSha256` covers the physical repair targets with digests, excluding peers.
+  Each entry contains the path, hexadecimal SHA-256 and decimal byte length in stream order.
+  A NUL follows each field.
+  A digest alone cannot establish that analysis finished.
+- In a multi-record stream, `eventsSha256` covers each canonical JSON record followed by LF.
+  This includes the final decision and recovery fields and omits only the final digest itself.
+  Changing JSON member order does not change this digest.
 
 ## Sparse configuration
 
-Every key is optional, and `{}` is equivalent to no file.
-When present, `schemaVersion` must be `4` and `preset` must be `authored-gfm@2`; older markers fail with migration guidance.
+Create `.markdown-quality.json` in the project root to change the defaults.
+Every key is optional, and `{}` gives the same policy as no file.
+When present, `schemaVersion` must be `4` and `preset` must be `authored-gfm@2`.
+Older markers fail with migration guidance.
+See the [configuration schema](../schemas/configuration.schema.json) for accepted values.
 
 | Key                       | Default                                              | Merge rule                                                         |
 | ------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
 | `include`                 | `["**/*.md"]`                                        | A supplied nonempty list replaces the default                      |
-| `exclude`                 | `["**/vendor/**", "**/.cache/**", "**/coverage/**"]` | A supplied list replaces the default; `[]` clears these exclusions |
+| `exclude`                 | `["**/vendor/**", "**/.cache/**", "**/coverage/**"]` | A list replaces the defaults. `[]` clears these exclusions         |
 | `lint`                    | Complete package rule map                            | Supplied `off`, `info`, `warn` or `error` severities merge by rule |
 | `syntax.frontmatter`      | `"yaml"`                                             | `false`, `"yaml"`, `"toml"` or `"json"` replaces it                |
 | `links.checkLocalTargets` | `true`                                               | `false` disables filesystem target, case and cross-document checks |
 | `links.rootRelative`      | `"reject"`                                           | `"consumer-root"` resolves `/path` links against the root          |
-| `layout`                  | `{"endOfLine": "lf", "tabWidth": 2}`                 | Supplied fields merge; `endOfLine` also accepts `crlf`, `preserve` |
-| `analyzerLimits`          | Package analyzer ceilings                            | Supplied leaves merge; `null` disables one, `false` disables all   |
+| `layout`                  | `{"endOfLine": "lf", "tabWidth": 2}`                 | Fields merge. `endOfLine` also accepts `crlf` or `preserve`        |
+| `analyzerLimits`          | Package analyzer ceilings                            | Leaves merge. `null` disables one, `false` disables all            |
 
-Exclude only a generated area and keep everything else:
+### Exclude generated documents
+
+This example replaces the default exclusions with one generated area.
+To keep excluding `vendor`, `.cache` and `coverage`, copy their patterns from the table into the same list.
 
 ```json
 {
@@ -228,7 +343,12 @@ Exclude only a generated area and keep everything else:
 }
 ```
 
-Keep a narrow authored scope with one rule exemption and front matter disabled:
+### Check a smaller set of files
+
+This policy selects files in the root and under `docs`, excluding reviews.
+It turns off the long-line rule and front matter parsing.
+It resolves root-relative links against the project root.
+See [version 5 glob patterns](#version-5-glob-patterns) for the matching rules.
 
 ```json
 {
@@ -242,7 +362,10 @@ Keep a narrow authored scope with one rule exemption and front matter disabled:
 }
 ```
 
-Raise one analyzer ceiling and disable another:
+### Adjust a document limit
+
+This example raises the document size limit to 8 MiB and removes the per-document diagnostic count limit.
+The [aggregate limits](#analyzer-ceilings) still apply.
 
 ```json
 {
@@ -255,25 +378,30 @@ Ignore files, EditorConfig, JavaScript configuration and inline disable comments
 
 ## Rule defaults
 
+Use `lint` to set a rule to `off`, `info`, `warn` or `error`.
+Errors block a check.
+Warnings also block with `--strict`.
+Informational findings remain visible unless you filter the display.
+
 | Rule                                    | Default | Notes                                                                                   |
 | --------------------------------------- | ------- | --------------------------------------------------------------------------------------- |
-| `quality/non-nfc-prose`                 | `error` | Decomposed prose fails check; only `normalize` repairs it                               |
+| `quality/non-nfc-prose`                 | `error` | Only `normalize` repairs decomposed prose that fails a check                            |
 | `quality/generic-link-text`             | `error` | Exact labels listed below, in prose and tables                                          |
 | `quality/duplicate-sibling-heading`     | `error` | Sibling headings within one section, not every repeated heading                         |
-| `quality/heading-trailing-punctuation`  | `warn`  | Question marks are allowed; `--strict` makes warnings block                             |
-| `quality/long-prose-line`               | `info`  | Prose lines over 120 characters; URLs, literals, tables and code are exempt             |
+| `quality/heading-trailing-punctuation`  | `warn`  | Question marks are allowed. `--strict` makes warnings block                             |
+| `quality/long-prose-line`               | `info`  | Prose over 120 characters, except URLs, literals, tables and code                       |
 | `quality/placeholder-image-alt`         | `error` | Reviewed placeholder alternatives listed below                                          |
 | `quality/unlabeled-image-link`          | `error` | Image-only links need a meaningful static label                                         |
-| `quality/disallowed-html-construct`     | `error` | Finite construct list below; not a sanitizer                                            |
+| `quality/disallowed-html-construct`     | `error` | Checks the limited set of constructs below without sanitizing HTML                      |
 | `quality/missing-html-image-alt`        | `error` | Reported only when `markdown/require-alt-text` is off, which already reports absent alt |
 | `quality/local-path-case-mismatch`      | `error` | Local path components must match directory-entry spelling exactly                       |
 | `quality/unresolved-local-fragment`     | `error` | Missing or ambiguous same- and cross-document fragments                                 |
 | `markdown/no-bare-urls`                 | `error` | Angle-bracket autolinks remain allowed                                                  |
-| `markdown/no-missing-link-fragments`    | `off`   | Replaced by `quality/unresolved-local-fragment`; still selectable                       |
+| `markdown/no-missing-link-fragments`    | `off`   | Still selectable. `quality/unresolved-local-fragment` takes its place by default        |
 | `markdown/no-html`                      | `off`   | Raw HTML stays allowed and protected from rewrites                                      |
 | `markdown/fenced-code-language`         | `error` | Code fences need an author-supplied language                                            |
 | `markdown/heading-increment`            | `error` | Heading levels increase one at a time                                                   |
-| `markdown/no-multiple-h1`               | `error` | At most one H1; an H1 is not mandatory                                                  |
+| `markdown/no-multiple-h1`               | `error` | Zero or one H1                                                                          |
 | `markdown/no-duplicate-definitions`     | `error` | Including footnote definitions                                                          |
 | `markdown/no-empty-definitions`         | `error` | Including footnote definitions                                                          |
 | `markdown/no-unused-definitions`        | `error` | Including footnote definitions                                                          |
@@ -291,7 +419,7 @@ Ignore files, EditorConfig, JavaScript configuration and inline disable comments
 Generic link labels, matched case-insensitively after trimming, are `click here`, `here`, `read more`, `more`, `link`, `learn more`, `this link`, `more info`, `more information` and `this page`.
 Placeholder alternatives, matched after trimming, collapsing whitespace and lowercasing, are `image`, `img`, `photo`, `picture`, `screenshot`, `alt text`, `image description`, `alt`, `graphic`, `icon` and `logo`.
 
-Every rule accepts `off`, `info`, `warn` or `error`.
+For example, replace `[click here](guide.md)` with `[Installation guide](guide.md)` when that describes the destination.
 The effective `policy.markdownRules` retains `info`, and informational findings use severity `info`.
 Markdown lint findings use diagnostic source `markdown`.
 Formatting whitespace policy, canonical layout and preservation guards are not lint rules and cannot be disabled.
@@ -318,14 +446,16 @@ A list continuation can join before code, a link or emphasis.
 The join consumes the continuation indentation.
 A paragraph of a list item is formatted in the same way behind a nested list, a code block or any other block.
 
-Within emphasis, strong text, strikethrough and visible link text, the formatter joins ordinary soft wraps without inserting sentence breaks.
+The formatter joins ordinary soft wraps in emphasis, strong text, strikethrough and visible link text.
+It adds no sentence breaks inside them.
 For example, `**off by\ndefault**` becomes `**off by default**`, where `\n` represents a newline.
 In `[the guide][id]` only the displayed words can rejoin.
 Shortcut and collapsed reference labels retain their spelling because they also identify the target.
 
 The formatter keeps explicit quote continuations, one badge per line, breaks inside code and breaks after an attached `<br>`.
 It also keeps every line break after a sentence stop.
-Closing marks, spaces, tags, comments and footnote references between the stop and the break do not count, and what follows the break does not matter.
+Ignore closing marks, spaces, tags, comments and footnote references between the stop and the break.
+What follows the break does not matter.
 Only three periods directly before a lowercase letter on the next line can rejoin.
 
 ### What counts as prose
@@ -348,7 +478,7 @@ Image descriptions and links still receive their own checks.
   Character references supply rendered characters, but an encoded stop cannot itself create an editable boundary.
   A leading dot in a filename, a relative path or a name such as `.NET` stays part of that name.
   Likewise, the dots of a range such as `0..N` end no sentence.
-- A bracketed sentence can start a line even with a lowercase letter if its punctuation occurs in the same plain text run.
+- A bracketed sentence can start with a lowercase letter if its punctuation is in the same plain text run.
   A literal asterisk stays punctuation.
   Lookahead can cross a soft wrap the formatter will join.
   A hard break, explicit quote continuation or protected separator stops it.
@@ -357,19 +487,21 @@ Image descriptions and links still receive their own checks.
 ### Raw HTML
 
 Ordinary tags such as `<div>`, `<br>`, `<kbd>` and `<img>` do not affect the text around them.
-Some elements keep whitespace or hold another language, so their contents stay as written:
+The formatter protects the contents of elements that preserve whitespace or hold another language.
 
-- `code`, `math`, `pre` and `svg`, which can contain inline tags such as `<b>`;
-- `iframe`, `noembed`, `noframes`, `noscript`, `script`, `style`, `textarea`, `title` and `xmp`, which can contain no tags.
+- `code`, `math`, `pre` and `svg` can contain inline tags such as `<b>`.
+- `iframe`, `noembed`, `noframes`, `noscript`, `script`, `style`, `textarea`, `title` and `xmp` cannot contain tags.
 
 Each of them must end in the paragraph, heading, table cell, styled text, link or HTML block in which it starts.
-Formatting stops at the first top-level block in which one of them does not end or contains a tag that it must not contain.
-It also stops where a tag or comment is unfinished, where `<plaintext>` or a `<![CDATA[` section starts and where a `style` attribute sets `white-space` or contains a backslash.
+Formatting stops at the first top-level block with an unclosed element or a disallowed nested tag.
+It also stops at an unfinished tag or comment, `<plaintext>` or the start of a `<![CDATA[` section.
+A `style` attribute that sets `white-space` or contains a backslash has the same effect.
 That block and everything after it stay as written, and so does every footnote.
 A paragraph that refers to a footnote or a link definition within such text stays as written with it.
 A `formatter/held` notice says so once.
 
-For example, `Use <code> here.` without an end tag stops formatting, because a browser keeps the element open in the paragraphs that follow.
+For example, `Use <code> here.` without an end tag stops formatting.
+A browser would keep the element open in the following paragraphs.
 Write a tag that you want to show as inline code or as `&lt;code>`.
 
 ### Boxes and tabs of other tools
@@ -377,10 +509,11 @@ Write a tag that you want to show as inline code or as `&lt;code>`.
 MkDocs, Docusaurus and similar tools show some lines as a box or a tab.
 GitHub Flavored Markdown reads the same lines as ordinary text and code, so joining them would destroy the box.
 
-- **MkDocs and other Python-Markdown:** a line such as `!!! note "Title"`, `??? note "Title"`, `???+ note "Title"` or `=== "Tab"` starts a box or a tab.
-  It stays as written together with the indented text below it.
-  So does the whole list or quotation that contains one.
-- **Docusaurus, VuePress and Pandoc:** a line that starts with `:::` stays alone and unchanged, and the text next to it is formatted.
+- **MkDocs and other Python-Markdown tools** recognize lines such as `!!! note "Title"`, `??? note "Title"`, `???+ note "Title"` or `=== "Tab"` as the start of a box or tab.
+  The formatter preserves that line and the indented text below it.
+  It also preserves any list or quotation that contains the box or tab.
+- **Docusaurus, VuePress and Pandoc** use lines starting with `:::`.
+  The formatter leaves each such line alone and formats adjacent text.
   If the next line is indented by four more columns, the whole block stays as written.
 
 If a layout would change the spaces in a line of colons, that block stays as written, too.
@@ -392,9 +525,11 @@ Python-Markdown nests lists by four columns, so set `layout.tabWidth` to `4` for
 Jekyll, Hugo and similar tools replace commands such as `{% include file.md %}` and `{{ page.title }}` before Markdown reads the page.
 
 - No character of a command changes, not even a space.
-  A command with several lines keeps every block that it touches as written, because its text can contain blank lines and Markdown.
+  A multiline command can contain blank lines and Markdown.
+  The formatter leaves every block it touches unchanged.
   Nothing that Markdown finds in a page limits a command, not even code.
-  Some tools end a command at the first `}}`, and others skip one within quotation marks, so the formatter keeps what any of them would read.
+  Some tools stop at the first `}}`, while others skip a closing pair inside quotes.
+  The formatter preserves the text either tool could read.
   The code between `{% highlight %}` and `{% endhighlight %}` stays as written, too, and so does code between two `highlight` shortcodes of Hugo.
 - Formatting creates no complete command.
   If a character reference such as `&#123;` in an address or a title would turn into one, the block stays as written.
@@ -427,7 +562,8 @@ An apostrophe inside a word cannot open speech.
   Neither `name = ''` nor `''.length` closes speech.
 - A numeric inch mark cannot close a different kind of quote.
   In TeX speech, `12'' long` is a measurement.
-  When directional double quotes, guillemets, Japanese corner brackets or full-width parentheses are unbalanced alongside TeX speech, the paragraph keeps its breaks.
+  When TeX speech appears, other unmatched delimiters can also preserve paragraph breaks.
+  These include directional double quotes, guillemets, Japanese corner brackets and full-width parentheses.
   The formatter also accepts pairs that balance after excluding `”` immediately after digits or primes.
 - A possessive or contraction can continue across markup.
   After an opaque object the formatter considers only the adjacent ending, matching `'s`, `'d`, `'t`, `'m`, `'ll`, `'ve` or `'re` regardless of case.
@@ -448,7 +584,8 @@ An apostrophe inside a word cannot open speech.
 ### Inline math and prices
 
 The formatter protects punctuation and spacing inside a selected pair such as `$E = mc^2. Extra terms$`.
-A site can read formulas before Markdown does, so Markdown syntax inside a formula must not change it:
+Some sites process formulas first.
+The formatter protects expressions that Markdown would parse as other structures.
 
 - A paragraph with a pair of double dollars stays as written.
 - So does a paragraph in which a selected pair contains more than plain text, such as emphasis, a link or code.
@@ -457,7 +594,7 @@ A site can read formulas before Markdown does, so Markdown syntax inside a formu
 - A heading or table with such a formula stays as written as a whole.
   So does every block that Markdown makes out of one display formula, for example a heading out of a line with `=`.
 
-These rules select the pairs in a paragraph:
+The formatter selects pairs within a paragraph in four steps.
 
 1. A single dollar can open before a nonspace unless a letter or number immediately precedes it.
    It can close after a nonspace unless a decimal digit follows directly or after a period or comma.
@@ -468,9 +605,12 @@ These rules select the pairs in a paragraph:
 3. Each opener pairs only with the next unescaped single dollar if it can close.
    An ordinary soft wrap can join within math.
    A hard break, quote continuation, heading boundary or sentence end before the break stops the candidate.
-4. When pairs share a sign, first take pairs without a sentence end, then those with an operator before the first sentence end, then the rest.
+4. If pairs share a sign, prefer those without a sentence end.
+   Next, take pairs with an operator before the first sentence end, then the remaining pairs.
    In each group take as many nonoverlapping pairs as fit, then prefer fewer numeric starts, then earlier pairs.
-   A sentence end here is `.`, `!`, `?` or `…` followed by whitespace and a capital, allowing closing marks before the gap and opening marks after it, or any `。`, `！` or `？`.
+   Here a sentence ends at `.`, `!`, `?` or `…` followed by whitespace and a capital letter.
+   Closing marks can precede the gap and opening marks can follow it.
+   Each `。`, `！` or `？` also counts as a sentence end.
    Operators include `=`, `+`, `^`, TeX commands, raised or lowered digits and `-`, `*` or `/` surrounded by whitespace.
 
 The rule does not interpret words.
@@ -486,11 +626,13 @@ A line can be prose only because it is indented, such as `- more text` eight col
 If it does not join the line above, it keeps four spaces so that it starts no list, heading, quote, fence or table.
 A literal heading marker after a hard break gets a backslash.
 A break before inline HTML is possible if it stays in the paragraph.
-When Markdown recovers a link from plain text, the surrounding prose must match the source after accounting for container indentation.
+When Markdown recovers a link from plain text, the surrounding prose must match the source.
+The comparison accounts for container indentation.
 The link stays protected.
 The `!` introducing an image label with a malformed destination does not end a sentence.
 
-If a sentence has no editable gap or a split would create a block such as a reference definition, a display formula or a tab, the paragraph keeps its breaks.
+If a sentence has no editable gap, the paragraph keeps its breaks.
+The same applies when a split would create a block such as a reference definition, display formula or tab.
 For example, `Alpha!Beta.` needs an author to decide whether to add a space.
 A separate paragraph containing `First one. Second one.` still splits.
 The formatter retries structural changes without the affected blocks.
@@ -507,15 +649,19 @@ The `normalize` operation does not apply sentence edits.
 ## Selection, boundaries and omissions
 
 Full selection discovers files that match `include`, including hidden authored directories and GitHub metadata.
-A broad pattern such as `docs/**` or `**/*` discovers only lowercase `.md` files, so images and other data are never swept in.
-A pattern that names another extension or file opts it in: `"include": ["**/*.md", "**/*.markdown"]`, `**/*.{md,markdown}`, `**/*.MD` or a literal `LICENSE`.
+A broad pattern such as `docs/**` or `**/*` discovers only lowercase `.md` files.
+It leaves images and other data alone.
+To add another extension or file, use `"include": ["**/*.md", "**/*.markdown"]`, `**/*.{md,markdown}`, `**/*.MD` or a literal `LICENSE`.
+A pattern opts a file in when it would no longer match that path with a different extension.
 
-A pattern opts a file in when it would not also match that path with a different extension.
 CLI operands, SDK `files` and logical document paths are literal filenames.
 An explicit physical CLI check or inspection can read ordinary exclusions and other supported text as GFM.
 For a physical or virtual repair, use lowercase `.md` or a name specifically opted in by the root policy.
 Both the root and any override must permit the repair.
-MDX is a different dialect: a named `.mdx` file or an include pattern that names MDX fails with `UNSUPPORTED_DIALECT`, and broad patterns never select it.
+A named `.mdx` file or an include pattern that names MDX fails with `UNSUPPORTED_DIALECT`.
+Broad patterns never select MDX.
+
+### Protect files during discovery
 
 Discovery applies exclusions to each path and its ancestors.
 Hard operational boundaries `.git`, `node_modules`, `.venv`, `venv`, `.hi` and `.markdown-quality-trusted-inputs` can never be selected or read and are not erased by `exclude: []`.
@@ -528,9 +674,12 @@ Repair, preview and trusted qualification require single-link inputs and do not 
 
 An operator-controlled root can include deliberately mounted directories.
 The root admission and per-file freshness checks assume a cooperative filesystem.
-Use an independently controlled, stable workspace when other principals can change the tree or introduce external file aliases.
+Use a stable workspace you control when others can change the tree or introduce file aliases.
 
-`selection.omissions` records each omitted discovered path with reason `excluded`, `not-included` or `operational-boundary`, plus the matching pattern and matched path or ancestor.
+### Explain a missing file
+
+Check `selection.omissions` for each omitted discovered path.
+It records the reason (`excluded`, `not-included` or `operational-boundary`), matching pattern and matched path or ancestor.
 For a Git inventory, `selection.reconciliationDecisions` explains every tracked Markdown path, as discovery defines it, as `selected`, `excluded`, `not-included` or `operational-boundary`.
 Selected tracked files must be present regular inputs.
 
@@ -561,96 +710,145 @@ Use `!(*.draft).@(md|mD|Md|MD)` to select only the four case spellings of the `.
 A plain member list such as `[mM]` also matches its literal bracketed spelling.
 For example, `!(*.draft).[mM][dD]` can select `guide.[mM]d` as well as `guide.md`.
 
-Version 5 rejects quotes outside bracket classes, bare pipes, ordinary parentheses, doubled leading negation, unclosed groups or braces, and empty alternatives.
-It rejects empty, reversed or unclosed bracket classes, brace ranges with steps or unsupported endpoints, and postfix `+` or `?` on a group or `+` on a class.
+#### Correct an invalid pattern
+
+Version 5 rejects quotes outside bracket classes, bare pipes, ordinary parentheses and doubled leading negation.
+Close all groups and braces and give each alternative a value.
+Bracket classes must be complete, nonempty and in order.
+Avoid stepped brace ranges, unsupported endpoints, postfix `+` or `?` on a group and postfix `+` on a class.
 Groups cannot nest.
 Extglobs cannot span a slash or start their contents with `?`, which earlier tools could read as a literal character.
 Use `[?]` for a literal question mark.
 Star runs are limited to `*` and the whole-segment `**`, and `**(` is invalid.
 A wildcard inside a negated extglob cannot be followed by a suffix with multiple dot-separated components.
-Repetition rejects wildcard-only alternatives, overlapping repetitions of the same character such as `+(a|aa)`, and a single alternative containing `*`.
+Repetition rejects wildcard-only alternatives and overlapping runs of the same character such as `+(a|aa)`.
+It also rejects a single alternative that contains `*`.
 
-The CLI and SDK validate both lists before inspecting selected paths or writing any files, including explicit paths, policy-aware buffers and empty inventories.
+The CLI and SDK validate both lists before inspecting paths or writing files.
+This includes explicit paths, policy-aware buffers and empty inventories.
 An invalid pattern produces `INVALID_PATTERN` and exit code 2, identifying the list and its zero-based entry, for example `exclude[1]`.
 See the [version 5 migration examples](migration-guide.md#version-5-file-selection).
 
 ## Links, fragments, path case and read dependencies
 
-The first-party GFM parser resolves local links, images and definitions from the same source ranges used by the Markdown rules.
-It classifies external URLs without network access.
-Path and fragment are percent-decoded separately exactly once; malformed encodings fail.
+For a broken local link, check the exact filename first, then the fragment after `#`.
+For example, if the file is `Guide.md`, use `[Installation](Guide.md#installation)` from the same directory for a unique `Installation` heading.
+A path written as `guide.md` can fail even on a case-insensitive filesystem.
 
-Contained files and directories are valid targets; root-relative `/path` links fail unless `links.rootRelative` is `"consumer-root"`.
-Each local path component must match the directory entry's exact spelling on every platform, reported as `quality/local-path-case-mismatch`; files are never renamed.
+The GFM parser resolves local links, images and definitions from the same source ranges used by the Markdown rules.
+It classifies external URLs without network access.
+It percent-decodes the path and fragment separately, exactly once.
+Malformed encodings fail.
+
+Files and directories within the root are valid targets.
+Root-relative `/path` links fail unless `links.rootRelative` is `"consumer-root"`.
+Each component must match the directory entry's exact spelling on every platform.
+For `quality/local-path-case-mismatch`, correct the link in the document.
+The tool never renames files.
 Link checks refuse protected operational paths before inspecting the target or its directory contents.
 
-Fragments are validated against `.md` targets and targets that `include` opts in, using one anchor model:
+For `quality/unresolved-local-fragment`, check the anchor in the target document.
+The same anchor rules apply to `.md` targets and targets that `include` opts in.
 
-- Generated heading anchors use rendered text, Unicode 13 character classes and source-order duplicate suffixes, matched case-insensitively.
-- Explicit HTML `id` and anchor `name` values match exactly; duplicate explicit IDs are ambiguous.
-- `top`, GitHub line references such as `L10` and a trailing `{#id}` heading suffix are retained compatibility choices, not GFM features.
+- Generated heading anchors use rendered text, Unicode 13 character classes and source-order duplicate suffixes.
+  Fragment matching ignores case.
+- Explicit HTML `id` and anchor `name` values match exactly.
+  Duplicate explicit IDs are ambiguous.
+- For compatibility, the tool also recognizes `top`, GitHub line references such as `L10` and a trailing `{#id}` heading suffix.
+  These extend GFM.
 - An empty fragment is a document link and passes when the path is valid.
-- Fragments on other targets are not validated; their path still is.
+- For other target types, only the path is checked.
 
-A cross-document target inside the root and outside hard boundaries is read as a dependency even when it is unselected or excluded.
+The checker reads cross-document targets inside the root unless a hard boundary protects them.
+This includes unselected and excluded targets.
 Dependencies are read once, never linted, formatted or crawled, and are listed in `selection.readDependencies`.
 They are bounded by `maxReadDependencyDocuments` (default 10,000) and the shared `maxDocumentBytes` and `maxTotalDocumentBytes` accounts.
 
 ## Static accessibility and HTML policy
 
-Markdown images are informational: empty `![](...)` alternatives fail.
+Give informative Markdown images descriptive alternatives.
+An empty alternative such as `![](...)` fails.
 Mark a decorative image with an HTML `<img>` that has `alt=""` or `aria-hidden="true"`.
 Image-only Markdown links and HTML anchors need a meaningful static label from text or image alternatives.
 
-The first-party HTML fragment parser reads each Markdown HTML node independently.
-It recovers malformed markup and tracks authored tag locations for `quality/disallowed-html-construct`.
-The rule covers the following constructs.
+The HTML parser reads each Markdown HTML node as a fragment.
+It joins adjacent inline HTML nodes separated only by whitespace.
+It recovers malformed markup and tracks authored tag locations.
+The `quality/disallowed-html-construct` rule reports these constructs.
 
 - GFM tagfilter elements `title`, `textarea`, `style`, `xmp`, `iframe`, `noembed`, `noframes`, `script` and `plaintext`.
 - Event-handler attributes.
 - `javascript:` and `vbscript:` URLs in URL attributes after character-reference decoding.
 
-It does not establish that other HTML is safe and is not a sanitizer.
-The narrowed model parses each raw HTML node as one fragment and joins adjacent inline HTML nodes separated only by whitespace.
-Dynamic `aria-labelledby`, CSS visibility, renderer sanitization and DOM accessibility are outside this static checker; passing checks do not certify accessibility.
+This rule does not sanitize HTML or establish the safety of other markup.
+Check dynamic `aria-labelledby`, CSS visibility, renderer sanitization and DOM accessibility in the rendered page.
+Passing the static checks cannot certify accessibility.
 
 ## NFC policy and normalization
 
-`quality/non-nfc-prose` inspects decoded prose in paragraphs, lists, blockquotes, headings, table cells, link labels and image alternatives, across emphasis boundaries.
-Code, front matter, raw HTML, destinations and definition identifiers are outside the rule.
-Check and format never normalize text.
+Unicode Normalization Form C (NFC) gives canonically equivalent text a consistent representation.
+For example, `normalize` can replace an `e` followed by a combining acute accent with `é`.
+Neither `check` nor `format` normalizes text.
 
-Detection and repair use the runtime's ICU normalization; the repository tests both against the official Unicode `NormalizationTest.txt` data for the Unicode version of each supported Node line, and results record the runtime's Node, ICU and Unicode versions.
-Intentionally decomposed prose can opt out with `{"lint": {"quality/non-nfc-prose": "off"}}`; a nonempty `normalize` then refuses with `NFC_RULE_DISABLED`, while `info` and `warn` still allow it.
+`quality/non-nfc-prose` checks decoded prose, even across emphasis boundaries.
+It covers paragraphs, lists, blockquotes, headings, table cells, link labels and image alternatives.
+It skips code, front matter, raw HTML, destinations and definition identifiers.
+Detection and repair use the runtime's ICU normalization.
+The repository tests both against the official Unicode `NormalizationTest.txt` data for the Unicode version of each supported Node line.
+Results record the Node, ICU and Unicode versions.
+
+For intentionally decomposed prose, set `{"lint": {"quality/non-nfc-prose": "off"}}`.
+A nonempty `normalize` then refuses with `NFC_RULE_DISABLED`.
+The `info` and `warn` settings still permit normalization.
+
+### Review anchor changes
 
 `normalize` makes minimal source-span edits to eligible prose and preserves every other byte, including EOL layout.
-It refuses, before any write, combining sequences split by inline boundaries that cannot be represented, new structural findings and overlapping edits.
+It refuses overlapping edits and new structural findings before writing.
+It also refuses combining sequences split across inline boundaries when the change cannot be represented safely.
 If a generated heading anchor changes, including suffix cascades on later headings, it refuses with `ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS` and lists the `anchorChanges`.
 
-Preview first, then authorize anchor changes:
+Preview without link updates first.
 
 ```sh
 npm exec -- markdown-quality normalize --root . --dry-run --all
+```
+
+If you accept the anchor changes, preview the link updates too.
+
+```sh
 npm exec -- markdown-quality normalize --root . --dry-run --all --update-links
+```
+
+When anchors change, `--update-links` authorizes a bounded search even without repository preflight.
+The tool looks for backlinks across every `.md` file and every file that `include` opts in within the root, outside hard boundaries.
+It updates supported local fragments only within the selected write set.
+For example, suppose `"exclude": ["archive/**"]` and `archive/old.md` links to a changed heading in `docs/guide.md`.
+The preview reports `archive/old.md: OUT_OF_SCOPE_REFERENCE` and exits `1` with zero writes.
+
+- For `OUT_OF_SCOPE_REFERENCE`, adjust the selection and exclusions deliberately and preview again.
+- For `PROTECTED_HTML_REFERENCE`, review the reference in raw HTML.
+- For `UNREPRESENTABLE_FRAGMENT_EDIT`, review the fragment that the tool cannot edit.
+
+Check `backlinkCoverage` for the inventoried document count.
+It reports `externalReferences: "unverified"` because a local inventory cannot rule out external links.
+
+A successful preview performs the same selection, edits, anchor mapping, inventory and freshness checks as a write.
+It returns `operationStatus: "previewed"`, `qualityBasis: "candidate"` and empty `writtenPaths`.
+The write prepares everything again from the current files.
+When you approve the proposed edits, write them and check the result.
+
+```sh
 npm exec -- markdown-quality normalize --write --root . --all --update-links
 npm exec -- markdown-quality check --root .
 ```
 
-When anchors change, `--update-links` authorizes a bounded search even without repository preflight.
-Normalization inventories reverse references across every `.md` file and every file that `include` opts in, in the root outside hard boundaries, and updates supported local fragments inside the selected write set.
-For example, with `"exclude": ["archive/**"]` and `archive/old.md` linking to a changed heading in `docs/guide.md`, the preview reports `archive/old.md: OUT_OF_SCOPE_REFERENCE` and exits `1` with zero writes.
-
-Adjust the selection or scope deliberately and rerun.
-References inside raw HTML refuse with `PROTECTED_HTML_REFERENCE`, and edits that cannot be represented refuse with `UNREPRESENTABLE_FRAGMENT_EDIT`.
-`backlinkCoverage` reports the inventoried document count and `externalReferences: "unverified"`; absence from the local inventory never proves there are no external callers.
-
-A preview performs the same selection, edits, anchor mapping, inventory and freshness checks as a write, but returns `operationStatus: "previewed"`, `qualityBasis: "candidate"` and empty `writtenPaths`.
-A later write reruns preparation; a preview is never a stored write token.
-
 ## Composable repairs
 
-`format` may leave only `quality/non-nfc-prose`; `normalize` may leave only presentation drift that `format` repairs.
-Either order reaches a passing check for otherwise valid input:
+`format` may leave only `quality/non-nfc-prose`.
+`normalize` may leave only presentation drift that `format` repairs.
+For otherwise valid input, either order reaches a passing check.
+After reviewing both previews, you can run the repairs in sequence.
 
 ```sh
 npm exec -- markdown-quality format --write --root . --all
@@ -659,33 +857,49 @@ npm exec -- markdown-quality check --root .
 ```
 
 A repair that exits `0` with residual findings reports `qualityStatus: "findings"` and says so in human output.
-Only a complete `check` on the intended input establishes the verdict; CI gates must not accept a repair or preview result in its place.
+In CI, require a complete `check` on the intended input.
+A repair or preview cannot establish that verdict.
 
 ## Partial-write recovery
 
 Before a repair, retain the original bytes or start from a clean commit.
 Unicode normalization can change those bytes irreversibly.
 
-A refusal during batch validation writes nothing.
-Once replacement starts, the tool checks each file's identity and bytes immediately before writing it.
-If a later file fails, review `written` events and the `uncertainPath` on `write-failure` when available.
-If delivery failed, verify every target on disk.
-In SDK results, `qualityStatus` is `incomplete`.
+If batch validation refuses the repair, no files change.
+Once replacement starts, the tool checks each file's identity and bytes immediately before replacing it.
+Earlier replacements can persist if a later file fails.
+The SDK then reports `qualityStatus: "incomplete"`.
 
-1. Inspect `documentResults` in the SDK report or the CLI write records.
-   Files marked `written` were replaced.
+1. Find confirmed replacements in CLI `written` events or SDK `documentResults` marked `written`.
    Files marked `pending` still have unapplied changes.
-2. Compare the confirmed writes with your originals.
-   To recover exact bytes, use those originals.
-   Applying NFD cannot reconstruct them.
-3. Resolve the reported failure and rerun from the current inputs.
-   A previous preview describes the earlier inputs.
+2. Compare confirmed writes and any `uncertainPath` on `write-failure` with your originals.
+   If delivery failed or the report is incomplete, verify every target on disk.
+3. Restore from your originals if you need the exact bytes.
+   Applying Unicode Normalization Form D (NFD) cannot reconstruct them.
+4. Resolve the cause, check the current files and preview again before retrying.
+   The earlier preview describes the earlier inputs.
 
 ## Execution profiles and resource controls
 
-Ordinary operations auto-discover an optional sparse `.markdown-quality-execution.json` at the root; `--execution-profile PATH` selects another file.
+Run `npm exec -- markdown-quality inspect-profile --ndjson` to see the effective settings.
+Ordinary operations look for an optional sparse `.markdown-quality-execution.json` at the root.
+Use `--execution-profile PATH` to select another file.
 Its `schemaVersion`, when present, must be `4`.
-Persist an unlimited default for one consumer:
+
+Start with the [analyzer ceilings](#analyzer-ceilings) and [execution ceilings](#execution-ceilings).
+To adjust one check, set individual limits on the command line.
+This example allows 1 MiB per document and 60 seconds for the operation.
+
+```sh
+npm exec -- markdown-quality check --max-source-bytes 1048576 --max-check-time-ms 60000 --all
+```
+
+### Choose a limit policy
+
+Keep finite defaults for untrusted workloads.
+Only the trusted consumer owner should control overrides.
+Never forward fields from candidate content or an untrusted request into control options.
+For a trusted project, this execution profile sets an unlimited default.
 
 ```json
 {
@@ -699,17 +913,21 @@ Configuration `analyzerLimits: false` disables analyzer ceilings only.
 A profile cannot enlarge its own bootstrap allowance.
 Supply `--max-profile-bytes N` before reading a large profile.
 
-Both binaries accept `MARKDOWN_QUALITY_CAPACITY_LIMITS` and `MARKDOWN_QUALITY_RUNTIME_CONTROLS` as child-process JSON booleans or objects such as `{"maxSourceBytes":1048576}` for capacity and `{"maxCheckTimeMs":60000}` for runtime.
+### Override limits for one command
+
+Both binaries accept `MARKDOWN_QUALITY_CAPACITY_LIMITS` and `MARKDOWN_QUALITY_RUNTIME_CONTROLS` as child-process JSON booleans or objects.
+For example, use `{"maxSourceBytes":1048576}` for capacity and `{"maxCheckTimeMs":60000}` for runtime.
 Flags take precedence.
 `--no-capacity-limits` disables size and count limits.
 `--no-runtime-controls` disables time, worker memory and memo controls.
 The positive forms `--capacity-limits` and `--runtime-controls` re-enable groups disabled by the environment.
 A scalar flag reinstates an individual ceiling even within a disabled group.
-Use a positive decimal safe integer or `null` to disable that ceiling.
+Use a positive decimal safe integer to set a ceiling or `null` to disable it.
 See each binary's `--help` for the supported flags.
 Host limits still apply.
 
-For example, `check --max-source-bytes 1048576 --max-check-time-ms 60000 --all` allows 1 MiB per document and 60 seconds for the operation.
+### Control qualification time and output
+
 For `markdown-quality-qualify-git`, `--max-check-time-ms` or the environment field `maxCheckTimeMs` covers the entire command through event delivery.
 The default is 180,000 ms from startup.
 A trusted `unlimited` profile removes that default after admission.
@@ -721,25 +939,34 @@ The trusted profile sets `executionTimeoutMs` per checker and `sampleTimeoutMs` 
 `--max-request-id-code-points` defaults to 1024.
 Use a nonblank `--request-id` for correlation.
 
+### Limit transforms
+
 For transforms, `--transform-controls '{"maximumWritePaths":1}'` replaces the entire `MARKDOWN_QUALITY_TRANSFORM_CONTROLS` object.
 Omitted `maximumSourceBytes`, `maximumOutputBytes` and `maximumWritePaths` follow document and selection limits.
 `maximumNormalizationChanges` defaults to 4096.
 Each accepts `null` independently.
 Source, aggregate and selection limits continue to apply.
 
-These independent controls also apply to early errors before operational imports, command admission or profile validation; flags after the literal-path delimiter have no control authority.
-Once a profile is admitted, its limits and higher-precedence caller overrides govern failure delivery too; malformed or unread profiles cannot grant themselves a larger read or output budget.
-`qualifyGitMarkdown` and `stageCandidateData` accept `resourceLimitMode` and a closed `executionLimits` object, including `maxProfileBytes: null`.
+### Apply limits before reading inputs
 
-Qualification retains these caller controls through staging and the checker; candidate content never supplies them.
-Unbound failed-evidence packaging uses its caller-selected `maxEvidenceInputBytes`, including `null`, without a hidden report-size fallback.
-Keep finite defaults for untrusted workloads and expose these overrides only to the trusted consumer owner, rather than forwarding candidate/request fields into control options.
+Caller controls also apply to early errors before operational imports, command admission or profile validation.
+Flags after the literal-path delimiter have no control authority.
+After profile validation, its limits and higher-precedence caller overrides govern failure delivery too.
+Malformed or unread profiles cannot grant themselves a larger read or output budget.
+
+`qualifyGitMarkdown` and `stageCandidateData` accept `resourceLimitMode` and a closed `executionLimits` object, including `maxProfileBytes: null`.
+Qualification retains caller controls through staging and checking.
+Candidate content never supplies these controls.
+Unbound failed-evidence packaging uses the caller's `maxEvidenceInputBytes`, including `null`, without a hidden report-size fallback.
 
 This preserves [pre-parse resource validation](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate) while supporting the explicit disabled-timeout convention used by [GNU timeout](https://www.gnu.org/software/coreutils/manual/html_node/timeout-invocation.html).
-Unlimited mode cannot remove Node, V8, JavaScript representation, operating-system, filesystem or hosting-provider limits, and it is not a speed claim.
+Unlimited mode still respects limits imposed by Node.js, V8, JavaScript, the OS, the filesystem and your host.
+Performance still depends on the workload and host.
 Inspection and results report each effective ceiling, its origin and `resourceLimitMode`.
 
-Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLimits` or invocation options:
+### Analyzer ceilings
+
+Set `analyzerLimits` in configuration, in the execution profile or in invocation options.
 
 | Key                                     |    Default | Unit and population                                                              |
 | --------------------------------------- | ---------: | -------------------------------------------------------------------------------- |
@@ -764,7 +991,9 @@ Analyzer ceilings, in configuration `analyzerLimits`, the profile's `analyzerLim
 | `maxRuleOverrideCount`                  |         60 | Supplied `lint` entries                                                          |
 | `maxReadDependencyDocuments`            |     10,000 | Unique additional Markdown documents read for targets or reverse references      |
 
-Execution ceilings, as profile keys or SDK execution options:
+### Execution ceilings
+
+Set these limits as profile keys or SDK execution options.
 
 | Key                          |    Default | Unit and population                                                             |
 | ---------------------------- | ---------: | ------------------------------------------------------------------------------- |
@@ -783,10 +1012,10 @@ Execution ceilings, as profile keys or SDK execution options:
 | `maxMemoParseBytes`          |  4,194,304 | Per-invocation parse memo bytes                                                 |
 | `maxMemoLayoutBytes`         |  4,194,304 | Per-invocation layout memo bytes                                                |
 | `maxMemoEntriesPerStage`     |          4 | Memo entries per stage                                                          |
-| `cleanupTimeoutMs`           |      5,000 | Milliseconds to wait for package cleanup; null removes only the deadline        |
+| `cleanupTimeoutMs`           |      5,000 | Cleanup wait in milliseconds. `null` removes only the deadline                  |
 | `maxComparisonInputBytes`    |  8,388,608 | Bytes per comparison harness input file                                         |
-| `maxGitInventoryOutputBytes` |    Derived | Bytes of Git inventory output; defaults to `maxInventoryBytes`                  |
-| `maxGitTreeOutputBytes`      |    Derived | Bytes of qualification Git tree output; defaults to `maxStagedEntries` × 1024   |
+| `maxGitInventoryOutputBytes` |    Derived | Git inventory output bytes (default `maxInventoryBytes`)                        |
+| `maxGitTreeOutputBytes`      |    Derived | Git tree output bytes for qualification (default `maxStagedEntries` × 1024)     |
 | `sampleTimeoutMs`            |   Declared | Milliseconds per qualification sample window, including staging and observation |
 | `maxObservedMemoryBytes`     |   Declared | Observer rejection threshold for its declared platform memory metric            |
 | `maxStagedDataBytes`         |   Declared | Bytes of candidate and trusted data admitted for staging                        |
@@ -801,60 +1030,114 @@ In-process SDK operations and physical CLI writes use the caller's Node process.
 The host flag `--max-old-space-size` overrides the document worker setting there.
 Leave that flag unset when you need an independent document worker ceiling.
 
-Trusted qualification declares `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStagedDataBytes` and `maxStagedEntries` (a positive integer or null); ordinary operations have no package default for them.
-Quality policy, NFC enforcement, containment, freshness and guarded replacement are not resource ceilings and stay enforced in every mode.
+Trusted qualification declares `sampleTimeoutMs`, `maxObservedMemoryBytes`, `maxStagedDataBytes` and `maxStagedEntries`.
+Each accepts a positive integer or null.
+Ordinary operations have no package default for them.
+Quality policy, NFC enforcement, containment, freshness and guarded replacement stay in force in every mode.
 
 ## Opt-in concurrency
 
-`--concurrency N` and `runQuality({ concurrency: N })` request at most `N` simultaneous document preparations; the default is `1`.
-It is an execution option, not a configuration field or a resource ceiling.
-Diagnostics keep document order, and replacement remains serial after the complete batch validates.
-Higher counts may increase memory use or reduce throughput; serial qualification budgets do not certify a parallel count.
+By default the tool prepares one document at a time.
+Use `--concurrency N` or `runQuality({ concurrency: N })` to prepare up to `N` documents simultaneously.
+Concurrency is an execution option and cannot be set in project configuration or as a resource ceiling.
+Diagnostics keep document order, and replacement stays serial after the complete batch validates.
+Higher counts may increase memory use or reduce throughput.
+Serial qualification budgets do not certify a parallel count.
 
 ## Library API
 
-```javascript
+### Check a project from Node.js
+
+Save this example as `check-docs.mjs` in the project root and run `node check-docs.mjs`.
+It prints the quality status and diagnostics and passes the check's exit code to the caller.
+
+```js
 import {
   runQuality,
-  inspectSelection,
-  processLogicalDocument,
-  executeQualityRequest,
-  readExecutionProfile,
   validateQualityResult,
-  compareCheckReports,
-  stageCandidateData,
-  qualifyGitMarkdown,
 } from "@hadden-industries/markdown-quality";
 
 const result = await runQuality({ root: ".", mode: "check" });
+validateQualityResult(result);
+console.log(result.qualityStatus);
+for (const diagnostic of result.diagnostics) console.error(diagnostic);
+process.exitCode = result.exitCode;
 ```
 
-- `runQuality(options)` runs `check`, `format`, `normalize` or `inspect` in process, including guarded physical repairs; options are `mode`, `root`, `config`, `files`, `reconciliationInventory`, `concurrency`, `strict`, `analyzerLimits`, `executionProfile`, `executionLimits`, `resourceLimitMode`, `gitExecutablePath`, `dryRun` and `updateLinks`.
-- `inspectSelection(options)` returns policy and selection with `qualityStatus: "not-checked"`.
-- `processLogicalDocument({ content, path, requestId, ...options })` processes supplied Buffer bytes at a logical path, defaulting to `format`, and never writes the checkout; excluded input is returned unchanged.
-- `executeQualityRequest(request, options)` runs one request in a fresh Node process with `signal`, `processGroup`, `resourceLimitMode` and execution ceilings; it refuses physical repairs and is not a sandbox.
-- Set `allowHardLinkedDocumentReads: false` in the options to `runQuality` or `processLogicalDocument` in check mode to require single-link reads.
-  For `executeQualityRequest`, pass the setting in the trusted second argument.
-  Omission and `true` have the same behaviour for ordinary checks.
-  The setting does not come from the project file, execution profile or logical request envelope.
-- `readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
-- `validateQualityResult(report, expected)` validates an ordinary JSON report against the installed package's result contract and returns the original report.
-  The first-party lint development build uses result schema 7.
-  It accepts JSON objects from another JavaScript realm.
-  In Jest's Node environment, pass the result from `runQuality` directly.
-- `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` compares complete read-only check reports from [supported published versions](#published-report-comparison).
-- `stageCandidateData` and `qualifyGitMarkdown` support trusted qualification; see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
+`runQuality(options)` runs `check`, `format`, `normalize` or `inspect` in process.
+For a physical repair, set `dryRun: true` to preview before allowing writes.
 
-Unknown and removed option keys fail rather than restoring defaults.
-Schemas are exported as `./configuration-schema`, `./effective-configuration-schema`, `./result-schema`, `./execution-schema` and `./comparison-schema`.
+- Choose inputs with `root`, `config`, `files`, `reconciliationInventory` and `gitExecutablePath`.
+- Set behavior with `mode`, `strict`, `dryRun` and `updateLinks`.
+- Control execution with `concurrency`, `analyzerLimits`, `executionProfile`, `executionLimits` and `resourceLimitMode`.
+
+Unknown and removed option keys fail.
+`inspectSelection(options)` returns policy and selection with `qualityStatus: "not-checked"`.
+`readExecutionProfile({ root, profile, invocation, purpose })` resolves a profile's resource policy without analysis.
+
+### Format a buffer
+
+`processLogicalDocument({ content, path, requestId, ...options })` uses supplied Buffer bytes at a logical path.
+It defaults to `format` and never writes the checkout.
+An excluded input comes back unchanged.
+This Node.js module writes the returned bytes to stdout only after success.
+
+```js
+import { processLogicalDocument } from "@hadden-industries/markdown-quality";
+
+const result = await processLogicalDocument({
+  root: ".",
+  path: "draft.md",
+  content: Buffer.from("_text_\n"),
+});
+if (result.exitCode === 0) {
+  process.stdout.write(Buffer.from(result.document.contentBase64, "base64"));
+} else {
+  console.error(result.errors, result.diagnostics, result.refusals);
+}
+process.exitCode = result.exitCode;
+```
+
+### Control reads and execution
+
+`executeQualityRequest(request, options)` runs one request in a fresh Node process with `signal`, `processGroup`, `resourceLimitMode` and execution ceilings.
+It accepts physical previews and refuses checkout writes.
+The child process provides no sandbox.
+
+To require single-link reads, set `allowHardLinkedDocumentReads: false` in the options to `runQuality` or `processLogicalDocument` in check mode.
+For `executeQualityRequest`, pass the setting in the trusted second argument.
+Ordinary checks allow hard-linked reads by default.
+The setting does not come from the project file, execution profile or logical request envelope.
+
+### Validate reports and find schemas
+
+`validateQualityResult(report, expected)` validates an ordinary JSON report against the installed package's result contract and returns the original report.
+Markdown Quality {{release.version}} uses [result schema 7](#result-schema-7-essentials).
+The validator accepts JSON objects from another JavaScript realm.
+In Jest's Node environment, pass the result from `runQuality` directly.
+
+| Package export                     | Schema                                                              |
+| ---------------------------------- | ------------------------------------------------------------------- |
+| `./configuration-schema`           | [Project settings](../schemas/configuration.schema.json)            |
+| `./effective-configuration-schema` | [Resolved settings](../schemas/effective-configuration.schema.json) |
+| `./execution-schema`               | [Execution profile](../schemas/execution.schema.json)               |
+| `./result-schema`                  | [SDK result](../schemas/result.schema.json)                         |
+| `./comparison-schema`              | [Report comparison](../schemas/comparison.schema.json)              |
+| `./event-schema`                   | [CLI event](../schemas/event.schema.json)                           |
+| `./raw-contract-schema`            | [Raw buffer contract](../schemas/raw-contract.schema.json)          |
+
+For trusted qualification with `stageCandidateData` and `qualifyGitMarkdown`, see the [centralized contracts guide](centralized-contracts.md) and [CI trust guide](ci-trust.md).
 
 ### Published report comparison
 
-For each side of `compareCheckReports`, supply the complete physical `check` report, the original `./result-schema` from the exact published package version named in that report, and the captured input manifest.
-The comparator checks the supplied schema against a frozen copy of that published contract, then validates the report against the frozen copy.
+Use `compareCheckReports({ incumbent, candidate, incumbentSchema, candidateSchema, incumbentInputs, candidateInputs })` for complete read-only checks from supported published versions.
+For each side of `compareCheckReports`, supply a complete physical `check` report and the captured input manifest.
+Include the original `./result-schema` from the exact published package version named in that report.
+The comparator matches your schema against its frozen copy and validates the report against that copy.
 JSON whitespace and object member order are immaterial.
 Array order, keywords, annotations and values must match.
-Unsupported package or report versions, substituted schemas, reports that fail their published schema, and logical, repair or preview receipts produce `INVALID_REPORT`.
+Unsupported versions, substituted schemas and invalid reports produce `INVALID_REPORT`.
+The same error applies to logical documents, repairs and previews.
 
 The comparator accepts these 14 versions of `@hadden-industries/markdown-quality`.
 The releases in each row exported the same schema.
@@ -871,9 +1154,14 @@ The releases in each row exported the same schema.
 Result schema generations 2 and 3 never shipped in these npm packages.
 Reports from `3.0.2` and unpublished builds are ineligible.
 The comparison output itself uses schema 3.
-Use `validateQualityResult` from the package or development build that produced the new result.
+For a {{release.version}} result, use `validateQualityResult` from the package that produced it.
+The comparator's supported list ends at 4.0.1.
 
 ## Result schema 7 essentials
+
+Read `operationStatus` first, then `qualityStatus` and `qualityBasis`.
+For example, a successful preview evaluates the candidate and leaves `writtenPaths` empty.
+If a repair fails, [check the write records](#partial-write-recovery) before retrying.
 
 `engine.backend` is `first-party`, and `engine.target` is `node`.
 The engine version matches the installed package.
@@ -888,7 +1176,7 @@ Markdown rule findings use source `markdown` and sentence findings use `sentence
 | `qualityStatus`    | `clean`, `findings`, `incomplete` or `not-checked` over the complete selected scope                                                           |
 | `qualityBasis`     | `input`, `candidate`, `applied` or null                                                                                                       |
 | `documentResults`  | One record per selected path with `analysisStatus`, `writeStatus` and nullable candidate input/output identities                              |
-| `writtenPaths`     | Confirmed `written` paths only; empty for check, inspect, preview and logical documents                                                       |
+| `writtenPaths`     | Confirmed `written` paths only. Empty for check, inspect, preview and logical documents                                                       |
 | `proposedChanges`  | Kind `prose-nfc` or `local-fragment`, original UTF-8 half-open byte span, one-based line and UTF-16 column, before/after lengths and SHA-256  |
 | `anchorChanges`    | Path, heading ordinal, source position, `oldAnchor` and `newAnchor`                                                                           |
 | `backlinkCoverage` | Inventoried documents and `externalReferences: "unverified"`, or null                                                                         |
@@ -898,11 +1186,15 @@ Markdown rule findings use source `markdown` and sentence findings use `sentence
 | `runtime`          | Node, ICU and Unicode versions                                                                                                                |
 | `root`             | The resolved root in SDK inspection                                                                                                           |
 
-`analysisStatus` is `not-requested`, `completed` or `incomplete`; `writeStatus` is `not-requested`, `unchanged`, `refused`, `written` or `pending`.
+`analysisStatus` is `not-requested`, `completed` or `incomplete`.
+`writeStatus` is `not-requested`, `unchanged`, `refused`, `written` or `pending`.
 Absent, `{}` and equivalent explicit configurations share `effectiveConfigurationSha256` while keeping distinct origins.
 No excerpts, document bodies or absolute root paths are emitted by default, except the root in inspection.
 The CLI uses the separate [event stream](#validate-machine-output) for machine output.
 
-Completed results, including policy refusals and empty selections, retain resolved configuration, policy, resource controls and their provenance identities.
-The schema and SDK validator reject completed reports with missing evidence; failures before policy admission may retain null metadata.
-Validation checks the report's consistency, not the current filesystem or the authenticity of its claims.
+Completed results retain the resolved configuration, policy, resource controls and their origins.
+This includes policy refusals and empty selections.
+The schema and SDK validator reject completed reports with missing evidence.
+Failures before policy validation can retain null metadata.
+Validation checks the report's consistency.
+Verify the current filesystem and the origin of the report independently.

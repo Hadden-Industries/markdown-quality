@@ -2,37 +2,40 @@
 
 # KaTeX dependency advisory
 
-An npm audit of the published Markdown Quality 4.0.1 package can report GHSA-238p-pmpm-9mq7 (CVE-2026-103923).
-The reviewed dependency path from that release is `@eslint/markdown@9.0.0` → `micromark-extension-math@3.1.0` → `katex@0.16.47`.
-The math extension declares the KaTeX range `^0.16.0`.
-The advisory lists `0.18.2` as the first patched version.
-[KaTeX advisory](https://github.com/advisories/GHSA-238p-pmpm-9mq7) · [Math extension manifest](https://github.com/micromark/micromark-extension-math/blob/3.1.0/package.json)
+Markdown Quality 5.0.0 runs without third-party npm runtime dependencies.
+If npm reports [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7) (CVE-2026-103923), check which package brings KaTeX into your project.
 
-The Markdown Quality 5.0.0 core has no third-party npm runtime dependencies.
+```sh
+npm explain katex
+```
+
+An audit of the published Markdown Quality 4.0.1 package can report this advisory through `@eslint/markdown@9.0.0` → `micromark-extension-math@3.1.0` → `katex@0.16.47`.
+The [math extension manifest](https://github.com/micromark/micromark-extension-math/blob/3.1.0/package.json) specifies `^0.16.0`.
+The first patched KaTeX version is `0.18.2`.
+Your audit can continue to report the advisory while your lockfile selects an affected version.
 
 ## Where the advisory applies
 
-The advisory affects applications that render math with KaTeX.
-It requires a polluted prototype or control over the renderer options prototype.
-Markdown Quality 4.0.1 loaded the KaTeX module through the math extension's exports.
-Its CLI and Node.js SDK used the ESLint Markdown plugin with math disabled.
-The affected render call was in the separate HTML extension, outside those paths.
-A host that also renders math with KaTeX needs to assess that separate call path.
-[ESLint Markdown math option](https://github.com/eslint/markdown/blob/v9.0.0/README.md#enabling-math-latex-in-both-commonmark-and-gfm)
+If your application renders math with KaTeX, assess that call separately.
+The advisory requires a polluted prototype or control over the prototype of the renderer options.
+
+Markdown Quality 4.0.1 loaded KaTeX through the math extension's exports.
+Its CLI and Node.js SDK used the ESLint Markdown plugin with the [math option](https://github.com/eslint/markdown/blob/v9.0.0/README.md#enabling-math-latex-in-both-commonmark-and-gfm) disabled.
+The affected render call belonged to a separate HTML extension that neither path used.
 
 ## How the tests check reachability
 
-The 4.0.1 packed-consumer tests installed the package in both a repository root and an isolated tooling project.
-They passed harmless inline and display math through CLI checking and formatting and through the public SDK.
-A temporary renderer replacement recorded KaTeX imports and would fail on a render call from any process or document worker.
-A positive control verified that a render call would be detected.
-[Packed-consumer tests for 4.0.1](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/test/packaging.test.js)
+The [packed-consumer tests for 4.0.1](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.1/test/packaging.test.js) installed the package at a repository root and in an isolated tooling project.
+They passed harmless inline and display math through CLI checks, CLI formatting and the public SDK.
+A temporary renderer recorded KaTeX imports.
+The test would fail if a process or document worker called it to render math.
+A positive control confirmed that the test could detect a render call.
 
 ## How the release audit records the finding
 
-Release qualification kept the original audit report and recorded the approved disposition separately.
-The exception covered this advisory and this exact dependency chain for the qualified release.
-The README shipped with the 4.0.1 npm package links to the release's advisory notice.
-Other findings still require disposition.
-Consumer audits continue to report the advisory while their lockfile selects an affected version.
-Reassess the exception when qualifying an archive that contains the reviewed dependency path.
+Release qualification retained the original audit report and recorded the approved exception separately.
+The exception covered only this advisory on the exact dependency chain in the qualified release.
+The README in the 4.0.1 npm package links to that release's notice.
+
+Reassess the exception when qualifying any archive that contains the reviewed dependency path.
+Review other findings separately under the [security policy](../SECURITY.md).
