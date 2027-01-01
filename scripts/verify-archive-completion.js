@@ -41,6 +41,9 @@ export async function verifyArchiveCompletion(
 ) {
   const qualified = readJson(join(input, "qualification.json"));
   const contract = releaseContract(qualified.version);
+  assert.ok(
+    contract.qualificationSchemaVersions.includes(qualified.schemaVersion),
+  );
   const record = readJson(join(journal, "github-result.json"));
   const deadline = Date.now() + 300000;
   const boundedGh = (args, options = {}) => {

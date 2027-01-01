@@ -16,6 +16,7 @@ import {
   readJson,
   regularBytes,
   repository,
+  formatterReleaseEvidence,
   releaseMaterialPaths,
   verifyQualification,
 } from "./release-assets.js";
@@ -197,7 +198,7 @@ try {
     acquire: stagingArtifact,
   });
   const qualified = {
-    schemaVersion: 3,
+    schemaVersion: contract.qualificationSchemaVersions.at(-1),
     ...(context.origins.decision
       ? {
           channel: context.origins.decision.channel,
@@ -224,8 +225,7 @@ try {
       runtimePolicy: release.runtimePolicy,
     },
     publication,
-    wasm: release.wasm,
-    toolManifestSha256: release.toolManifestSha256,
+    ...formatterReleaseEvidence(release),
     reports: {},
     materials: {},
     evidence: {},
@@ -412,9 +412,6 @@ try {
     "publication-history.json",
     coreStage.file("provider/publication-history.json"),
   );
-  const { wasmSource } = readJson(
-    new URL("./release-materials.json", import.meta.url),
-  );
   const fromGit = (path) =>
     native("git", ["show", `${releaseCommit(qualified)}:${path}`], {
       encoding: null,
@@ -423,37 +420,45 @@ try {
     releaseMaterialPaths(qualified.version),
   ))
     qualified.materials[name] = hash(fromGit(path));
-  assert.equal(wasmSource.commit, qualified.wasm.source.commit);
-  const { sourceArchive } = JSON.parse(fromGit(wasmSource.inputs));
-  assert.equal(sourceArchive.file, wasmSource.filename);
-  assert.equal(sourceArchive.sha256, wasmSource.sha256);
-  const url = `https://codeload.github.com/${wasmSource.repository}/tar.gz/${wasmSource.commit}`;
-  assert.equal(sourceArchive.url, url);
-  const response = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(60000),
-  });
-  assert.equal(response.status, 200);
-  const chunks = [];
-  let receivedBytes = 0;
-  for await (const chunk of response.body) {
-    receivedBytes += chunk.length;
-    assert.ok(
-      receivedBytes <= 20_000_000,
-      "Corresponding source exceeds its acquisition bound",
+  if (contract.backend === "wasm") {
+    const { wasmSource } = readJson(
+      new URL("./release-materials.json", import.meta.url),
     );
-    chunks.push(chunk);
-  }
-  const source = Buffer.concat(chunks);
-  assert.equal(hash(source), wasmSource.sha256);
-  qualified.materials[wasmSource.filename] = save(wasmSource.filename, source);
-  assert.deepEqual(
-    Object.keys(release.wasmEvidence).sort(),
-    [...wasmSource.archivalEvidence].sort(),
-  );
-  for (const name of wasmSource.archivalEvidence) {
-    evidence(name, join(frozen, name));
-    assert.equal(qualified.evidence[name], release.wasmEvidence[name]);
+    assert.equal(wasmSource.commit, qualified.wasm.source.commit);
+    const { sourceArchive } = JSON.parse(fromGit(wasmSource.inputs));
+    assert.equal(sourceArchive.file, wasmSource.filename);
+    assert.equal(sourceArchive.sha256, wasmSource.sha256);
+    const url = `https://codeload.github.com/${wasmSource.repository}/tar.gz/${wasmSource.commit}`;
+    assert.equal(sourceArchive.url, url);
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(60000),
+    });
+    assert.equal(response.status, 200);
+    const chunks = [];
+    let receivedBytes = 0;
+    for await (const chunk of response.body) {
+      receivedBytes += chunk.length;
+      assert.ok(
+        receivedBytes <= 20_000_000,
+        "Corresponding source exceeds its acquisition bound",
+      );
+      chunks.push(chunk);
+    }
+    const source = Buffer.concat(chunks);
+    assert.equal(hash(source), wasmSource.sha256);
+    qualified.materials[wasmSource.filename] = save(
+      wasmSource.filename,
+      source,
+    );
+    assert.deepEqual(
+      Object.keys(release.wasmEvidence).sort(),
+      [...wasmSource.archivalEvidence].sort(),
+    );
+    for (const name of wasmSource.archivalEvidence) {
+      evidence(name, join(frozen, name));
+      assert.equal(qualified.evidence[name], release.wasmEvidence[name]);
+    }
   }
   const acceptance = ownerDispatchBytes({
     ...process.env,

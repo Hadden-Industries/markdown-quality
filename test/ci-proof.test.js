@@ -4,12 +4,20 @@ import {
   acknowledgement,
   nativeCheck,
   qualificationArtifactProvider,
+  qualificationDirectoryZip,
   qualificationZip,
 } from "./native-upload-fixture.js";
 import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -26,12 +34,18 @@ import {
   repository,
   workflow,
 } from "../scripts/ci-proof.js";
+import { canonicalJson } from "../src/contracts.js";
+import { policyResolverInputsSha256 } from "../src/configuration.js";
 import { nodeSupport } from "../scripts/node-matrix.js";
+import { verifyArchivedConsumerReports } from "../scripts/release-assets.js";
+import { verifyBuildEvidence } from "../scripts/release-reuse-evidence.js";
 import {
   createMeasuredCorpusEvidence,
   encodeConsumerLayoutReport,
   validateConsumer,
+  verifyMeasuredCorpusEvidence,
 } from "../scripts/ci-consumer.js";
+import { engineIdentityFor } from "../src/engine-identity.js";
 import { snapperEngineIdentity as engine } from "../src/snapper-tool.js";
 import {
   assertHostedPlatform,
@@ -53,10 +67,31 @@ import {
   createQualificationEvidenceReader,
   qualificationRequestLimit,
 } from "../scripts/github-evidence.js";
-import { consumerPackage, receiptFor } from "../scripts/frozen-core-inputs.js";
-import { requiresReleasePerformance } from "../scripts/release-coordinates.js";
-import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
-import { measuredCorpusOriginal } from "./helpers.js";
+import {
+  consumerPackage,
+  receiptFor,
+  verifyFirstPartyConsumerLock,
+} from "../scripts/frozen-core-inputs.js";
+import {
+  releaseContract,
+  requiresCorpusMeasurements,
+} from "../scripts/release-coordinates.js";
+import corpusOracles from "../scripts/performance-oracles.json" with { type: "json" };
+import { artifactLimits } from "../scripts/artifact-policy.js";
+import {
+  example,
+  digest,
+  encode,
+  samples,
+  sampleReader,
+  resolverFiles,
+} from "./generated-corpus-fixture.js";
+import {
+  consumer as temporaryDirectory,
+  measuredCorpusOriginal,
+} from "./helpers.js";
+import { installedFixture } from "./release-payload-fixture.js";
+import { readEvidenceBytes } from "../scripts/download-evidence.js";
 
 // Disposable provider fixtures supply independently authored core metadata.
 // Archive transport is exercised separately against actual ZIPs below.
@@ -68,7 +103,27 @@ const coreIdentity = {
   integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
 };
 const toolManifestSha256 = "c".repeat(64);
+// The checkout keeps the module that v5 is compared with, not the one 4.0.1
+// shipped. Give 4.0.1 its own identity.
+const shippedWasm = (version) =>
+  corpusOracles.reviewedDiagnosticAdditions[version]?.wasmSha256 ??
+  engine.wasmSha256;
+const wasmEngine = (version) => ({
+  ...engine,
+  wasmSha256: shippedWasm(version),
+});
+const firstPartyEngine = (version) => ({
+  backend: "first-party",
+  target: "node",
+  version,
+  sourceSha256: "1".repeat(64),
+});
 const readRelease = async (_records, ctx) => ({
+  async readInstalled(transport) {
+    const { bytes } = await readEvidenceBytes(transport);
+    const layouts = JSON.parse(bytes);
+    return (layout) => layouts[layout];
+  },
   release: {
     version,
     source: ctx.sha,
@@ -93,6 +148,331 @@ const currentImage = `ubuntu${ubuntuRunnerPattern.exec(linuxRunner)[1]}`;
 const otherRunner =
   linuxRunner === "ubuntu-24.04" ? "ubuntu-26.04" : "ubuntu-24.04";
 const otherImage = `ubuntu${ubuntuRunnerPattern.exec(otherRunner)[1]}`;
+
+test("v5 CI omits only the archived WASM verifier job from the core proof inventory", () => {
+  const matrix = nodeMatrixFixture();
+  const wasmJobs = jobNames(matrix, "4.0.1");
+  assert.ok(wasmJobs.includes("wasm-verifiers / verifiers"));
+  const currentJobs = jobNames(matrix, "5.0.0");
+  assert.deepEqual(
+    currentJobs,
+    wasmJobs.filter((name) => name !== "wasm-verifiers / verifiers"),
+  );
+  assert.ok(currentJobs.includes("Distribution"));
+});
+
+test("v5 layout proof binds the first-party engine without a WASM tool manifest", async () => {
+  const version = "5.0.0";
+  const f = fixture(1, false, version);
+  const [record] = f.records;
+  const historical = (await readRelease(f.records, f.ctx)).release;
+  const { toolManifestSha256: _legacy, ...common } = historical;
+  const release = { ...common, version, engine: firstPartyEngine(version) };
+  const validation = {
+    ...record.lane,
+    source: f.ctx.sha,
+    release,
+    lockSha256: locked,
+    requireInstalled: true,
+  };
+  assert.equal(validateConsumer(record.consumer, validation), record.consumer);
+
+  const stale = structuredClone(record.consumer);
+  stale.records[0].engine = { ...release.engine, sourceSha256: "b".repeat(64) };
+  stale.records[0].runtimeQualification.engine = stale.records[0].engine;
+  assert.throws(
+    () => validateConsumer(stale, validation),
+    /Engine differs from the trusted release/u,
+  );
+
+  const legacy = structuredClone(record.consumer);
+  legacy.records[0].toolManifestSha256 = toolManifestSha256;
+  assert.throws(
+    () => validateConsumer(legacy, validation),
+    /First-party layout cannot carry/u,
+  );
+});
+
+const buildSource = {
+  head: "1".repeat(40),
+  tree: "2".repeat(40),
+  lockSha256: "b".repeat(64),
+  clean: true,
+};
+const generatedRelease = async (records, ctx, version = "5.0.0") => {
+  const {
+    release: { toolManifestSha256: _legacy, ...common },
+    readInstalled,
+    lockSha256,
+  } = await readRelease(records, ctx);
+  return {
+    readInstalled,
+    release: {
+      ...common,
+      version,
+      engine: firstPartyEngine(version),
+      buildSource,
+    },
+    lockSha256,
+  };
+};
+
+test("v5 binds the generated pair to the root, original archive and host on both platforms", async () => {
+  for (const version of ["5.0.0", "5.0.1"]) {
+    const f = fixture(1, false, version);
+    const { release } = await generatedRelease(f.records, f.ctx, version);
+    const platforms = [];
+    for (const { lane, consumer, host } of f.records) {
+      if (lane.node !== nodeSupport.reference) continue;
+      platforms.push(consumer.platform);
+      const measured = version === "5.0.0";
+      const key = measured ? "performance" : "corpusCorrectness";
+      const bytes = f.originals.get(lane.os);
+      const validation = {
+        ...lane,
+        source: f.ctx.sha,
+        release,
+        host,
+        lockSha256: locked,
+        requireInstalled: true,
+        ...(measured && {
+          readMeasuredCorpusEvidence: () => bytes,
+          readMeasuredCorpusSampleBytes: sampleReader(bytes),
+        }),
+      };
+      const admit = (report, options = {}) =>
+        validateConsumer(report, { ...validation, ...options });
+      assert.equal(admit(consumer), consumer);
+      const legacy = corpusCorrectnessReceipt(
+        pythonVersion,
+        corpusOracles.firstPartyDiagnosticAdditions,
+      );
+      for (const change of [
+        (r) => delete r[key],
+        (r) => (r[key] = legacy),
+        (r) => (r[key].corpora.owlapi = legacy.corpora.owlapi),
+        (r) => delete r[key].corpora["linked-tree"],
+        (r) => (r[key].corpora["large-document"].policySha256 = "a".repeat(64)),
+        (r) => (r[key].archiveSha256 = r.manifestSha256),
+        (r) => (r[key].source.lockSha256 = locked),
+        (r) => (r[key].engine.sourceSha256 = "c".repeat(64)),
+        (r) => r[key].corpora["linked-tree"].observations.pop(),
+        (r) => (r[measured ? "corpusCorrectness" : "performance"] = legacy),
+      ]) {
+        const bad = structuredClone(consumer);
+        change(bad);
+        assert.throws(() => admit(bad), String(change));
+      }
+      assert.throws(() =>
+        admit(consumer, {
+          host: { ...host, runtime: { ...host.runtime, icu: "77" } },
+        }),
+      );
+      assert.throws(() =>
+        admit(consumer, { host: { ...host, python: newerPythonVersion } }),
+      );
+      if (!measured) {
+        const optional = example("measured", version, undefined, {
+          engine: release.engine,
+          source: release.buildSource,
+          platform: consumer.platform.split("-")[0],
+          python: host.python,
+          archiveSha256: release.core.sha256,
+        });
+        const both = { ...consumer, performance: optional.expected };
+        const original = {
+          readMeasuredCorpusEvidence: () => optional.bytes,
+          readMeasuredCorpusSampleBytes: sampleReader(optional.bytes),
+        };
+        assert.throws(
+          () =>
+            admit(both, {
+              readMeasuredCorpusEvidence: original.readMeasuredCorpusEvidence,
+            }),
+          /sample/u,
+        );
+        assert.equal(admit(both, original), both);
+        for (const name of ["linked-tree", "large-document"]) {
+          const conflicting = structuredClone(both);
+          const [untimed] =
+            conflicting.corpusCorrectness.corpora[name].observations;
+          untimed.resultSha256 = digest("different result for " + name);
+          assert.throws(
+            () => admit(conflicting, original),
+            /untimed and measured result digests differ/u,
+            name,
+          );
+        }
+        assert.throws(() => admit(both));
+        assert.throws(() =>
+          admit({ ...both, corpusCorrectness: undefined }, original),
+        );
+        assert.throws(() =>
+          admit({ ...both, corpusCorrectness: legacy }, original),
+        );
+        assert.throws(() => admit({ ...both, performance: legacy }, original));
+        continue;
+      }
+      assert.throws(() =>
+        admit(consumer, { readMeasuredCorpusEvidence: undefined }),
+      );
+      assert.throws(() =>
+        admit(consumer, {
+          readMeasuredCorpusEvidence: () =>
+            f.originals.get(f.matrix.os.find((os) => os !== lane.os)),
+        }),
+      );
+      for (const change of [
+        (c) => (c.observations[5].engine.sourceSha256 = "3".repeat(64)),
+        (c) => c.observations.pop(),
+        (c) => c.observedP95Ms--,
+        (c) => (c.observations[0].version = "5.0.1"),
+      ]) {
+        const raw = JSON.parse(bytes);
+        const altered = structuredClone(consumer);
+        for (const report of [raw, altered.performance])
+          change(report.corpora["linked-tree"]);
+        const changed = encode(raw);
+        altered.performance.reportSha256 = digest(changed);
+        assert.throws(
+          () => admit(altered, { readMeasuredCorpusEvidence: () => changed }),
+          String(change),
+        );
+      }
+    }
+    assert.deepEqual(platforms.sort(), ["linux-x64", "win32-x64"]);
+  }
+});
+
+test("v5 CI and proof reopen the measured upload from the original lane attempt", async (t) => {
+  const f = fixture(2, false, "5.0.0");
+  const readRelease = (records, ctx) => generatedRelease(records, ctx);
+  for (const [index, [os, bytes]] of [...f.originals].entries()) {
+    const zip = qualificationZip(
+      t,
+      { "qualification.json": bytes, ...samples(bytes) },
+      artifactLimits.payloadBytes,
+    );
+    f.performanceUploads.set(os, {
+      ...f.records[0].transport,
+      id: 650 + index,
+      name: "performance-" + os,
+      size_in_bytes: zip.length,
+      digest: "sha256:" + digest(zip),
+    });
+    f.bodies.set(650 + index, zip);
+  }
+  const make = () => proof(f, readRelease);
+  const args = await make();
+  await verifyProof({ ...args, readRelease });
+  const [first, second] = f.performanceUploads.values();
+  const aggregate = qualificationZip(t, {
+    "qualification.json": f.originals.values().next().value,
+  });
+  f.bodies.set(first.id, aggregate);
+  first.digest = "sha256:" + digest(aggregate);
+  first.size_in_bytes = aggregate.length;
+  await assert.rejects(make, /large-document-1.stdout.json/u);
+  await assert.rejects(
+    verifyProof({ ...args, readRelease }),
+    /large-document-1.stdout.json/u,
+  );
+  f.bodies.set(first.id, f.bodies.get(second.id));
+  first.digest = second.digest;
+  first.size_in_bytes = second.size_in_bytes;
+  await assert.rejects(make, /generated/u);
+  await assert.rejects(verifyProof({ ...args, readRelease }), /generated/u);
+});
+
+test("the 4.0.1 reviewed additions stay pinned exclusively to the archived WASM", () => {
+  const f = fixture();
+  const { consumer } = f.records.find(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  const observed = measuredCorpusOriginal(consumer.performance, {
+    ...consumer,
+    version: "4.0.1",
+  });
+  const python = consumer.performance.python;
+  const encode = () => Buffer.from(JSON.stringify(observed));
+  const field = "reviewedDiagnosticAdditionsSha256";
+  const historical =
+    "9b08aa00ed19115080c71db8b491b5b5da1fdac479c0f6d0327bfa96a6a1dca9";
+  observed.corpora.owlapi[field] =
+    corpusOracles.firstPartyDiagnosticAdditions.owlapi;
+  observed.corpora.webvowl[field] =
+    "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8";
+  const published = {
+    ...consumer,
+    version: "4.0.1",
+    wasmSha256:
+      "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",
+  };
+  assert.throws(
+    () => createMeasuredCorpusEvidence(encode(), published, python),
+    /owlapi reviewed diagnostic additions/u,
+  );
+  observed.corpora.owlapi[field] = historical;
+  assert.equal(
+    createMeasuredCorpusEvidence(encode(), published, python).performance
+      .corpora.owlapi[field],
+    historical,
+  );
+  assert.throws(
+    () =>
+      createMeasuredCorpusEvidence(
+        encode(),
+        { ...published, wasmSha256: "a".repeat(64) },
+        python,
+      ),
+    /owlapi unexpected diagnostic additions/u,
+  );
+});
+
+test("v5 cannot select schema 1 even through the historical measured API", () => {
+  const f = fixture();
+  const { consumer } = f.records.find(
+    ({ lane }) => lane.node === nodeSupport.reference,
+  );
+  const subject = {
+    ...consumer,
+    version: "5.0.0",
+    engine: firstPartyEngine("5.0.0"),
+  };
+  const observed = measuredCorpusOriginal(consumer.performance, subject);
+  for (const [name, corpus] of Object.entries(observed.corpora)) {
+    corpus.reviewedDiagnosticAdditionsSha256 =
+      corpusOracles.firstPartyDiagnosticAdditions[name];
+    for (const sample of corpus.observations) sample.engine = subject.engine;
+  }
+  assert.throws(
+    () =>
+      createMeasuredCorpusEvidence(encode(observed), subject, pythonVersion),
+    /historical/u,
+  );
+  assert.throws(
+    () => verifyMeasuredCorpusEvidence(consumer.performance, subject),
+    /historical/u,
+  );
+});
+
+test("v5 dedicated consumer lock admits only the root and a dependency-free core", () => {
+  const packageName = coreIdentity.package;
+  const core = `node_modules/${packageName}`;
+  const lock = { packages: { "": {}, [core]: { version: "5.0.0" } } };
+  verifyFirstPartyConsumerLock(lock, packageName);
+  const extra = structuredClone(lock);
+  extra.packages["node_modules/other"] = {};
+  assert.throws(
+    () => verifyFirstPartyConsumerLock(extra, packageName),
+    /first-party consumer lock graph/u,
+  );
+  lock.packages[core].optionalDependencies = { other: "1.0.0" };
+  assert.throws(
+    () => verifyFirstPartyConsumerLock(lock, packageName),
+    /first-party core lock optionalDependencies/u,
+  );
+});
 
 test("the actual manual CI record uses the authenticated checkout package and needs no provider credential", async (t) => {
   const root = fileURLToPath(new URL("../", import.meta.url));
@@ -212,6 +592,11 @@ test("the recorded Ubuntu lane owns historical image validation", () => {
 
 const sha = (character) => character.repeat(40);
 function fixture(attempt = 1, fork = false, candidateVersion = version) {
+  const contract = releaseContract(candidateVersion);
+  const layoutEngine =
+    contract.backend === "first-party"
+      ? firstPartyEngine(candidateVersion)
+      : wasmEngine(candidateVersion);
   const now = Date.parse("2026-10-27T12:00:00Z"),
     repo = { id: 11, full_name: repository, default_branch: "main" };
   const matrix = nodeMatrixFixture();
@@ -257,7 +642,7 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     run_started_at: new Date(now - 10000).toISOString(),
     updated_at: new Date(now - 100).toISOString(),
   };
-  const original = jobNames(matrix).map((name, index) => ({
+  const original = jobNames(matrix, candidateVersion).map((name, index) => ({
     id: index + 1,
     check_run_url:
       "https://api.github.com/repos/" +
@@ -330,7 +715,7 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
       },
       transport,
       consumer: {
-        schemaVersion: 2,
+        schemaVersion: contract.consumerReportSchemaVersion,
         passed: true,
         candidate: snapshot.commit,
         node: "v" + node,
@@ -403,19 +788,40 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     name: "qualified-consumer-1.zip",
   };
   const installedOriginals = new Map();
+  const originals = new Map(),
+    performanceUploads = new Map();
   for (const [index, record] of records.entries()) {
     record.consumerTransport = consumerTransport;
     const id = 520 + index;
     const name = `installed-${record.lane.os}-${record.lane.node}-${record.runAttempt}.zip`;
-    const bytes = Buffer.from("independent retained receipt: " + name);
-    installedOriginals.set(id, bytes);
-    record.installedTransport = {
-      ...transport,
-      id,
-      name,
-      size_in_bytes: bytes.length,
-      digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
-    };
+    if (
+      contract.backend === "first-party" &&
+      record.lane.node === nodeSupport.reference
+    ) {
+      const mode = candidateVersion === "5.0.0" ? "measured" : "correctness";
+      const { expected, bytes, subject } = example(
+        mode,
+        candidateVersion,
+        undefined,
+        {
+          engine: layoutEngine,
+          source: buildSource,
+          python: pythonVersion,
+          platform: record.consumer.platform.split("-")[0],
+          archiveSha256: coreIdentity.sha256,
+        },
+      );
+      record.host.runtime = subject.runtime;
+      Object.assign(record.consumer.records[0], {
+        runtime: { ...subject.runtime },
+        python: pythonVersion,
+      });
+      delete record.consumer.performance;
+      record.consumer[
+        mode === "measured" ? "performance" : "corpusCorrectness"
+      ] = structuredClone(expected);
+      originals.set(record.lane.os, bytes);
+    }
     for (const layout of record.consumer.records) {
       const window = {
         requestSha256: "1".repeat(64),
@@ -424,9 +830,10 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
           String(index + 3).repeat(64),
         ),
       };
-      layout.engine = engine;
-      layout.runtimeQualification.engine = engine;
-      layout.toolManifestSha256 = toolManifestSha256;
+      layout.engine = layoutEngine;
+      layout.runtimeQualification.engine = layoutEngine;
+      if (contract.backend === "wasm")
+        layout.toolManifestSha256 = toolManifestSha256;
       layout.installedQualification = {
         layout: layout.layout,
         platform: layout.platform,
@@ -451,6 +858,24 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
         )
         .digest("hex");
     }
+    const bytes = Buffer.from(
+      canonicalJson(
+        Object.fromEntries(
+          record.consumer.records.map(({ layout, installedQualification }) => [
+            layout,
+            installedQualification,
+          ]),
+        ),
+      ),
+    );
+    installedOriginals.set(id, bytes);
+    record.installedTransport = {
+      ...transport,
+      id,
+      name,
+      size_in_bytes: bytes.length,
+      digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
+    };
   }
   const needs = Object.fromEntries(
     ["policy", "product", "dependencies", "codeql", "distribution"].map(
@@ -499,6 +924,15 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
                   record.installedTransport,
                 ],
               ];
+      if (
+        record &&
+        record.lane.node === nodeSupport.reference &&
+        performanceUploads.has(record.lane.os)
+      )
+        uploads.push([
+          "performance-" + record.lane.os,
+          performanceUploads.get(record.lane.os),
+        ]);
       if (path === "/check-runs/" + checkId)
         return nativeCheck(run, job, uploads.length);
       assert.equal(
@@ -532,6 +966,9 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
       const id = Number(path.split("/").at(-2));
       if (installedOriginals.has(id)) return installedOriginals.get(id);
     }
+    for (const upload of performanceUploads.values())
+      if (path === "/actions/artifacts/" + upload.id)
+        return { ...upload, ...visible };
     const matchingInstalled = records.find(
       ({ installedTransport }) =>
         installedTransport &&
@@ -567,10 +1004,14 @@ function fixture(attempt = 1, fork = false, candidateVersion = version) {
     records,
     needs,
     read,
+    originals,
+    performanceUploads,
+    bodies: installedOriginals,
   };
 }
-async function proof(f) {
+async function proof(f, originalRelease = readRelease) {
   const receipt = await createReceipt({
+    readRelease: originalRelease,
     ctx: f.ctx,
     matrix: f.matrix,
     records: f.records,
@@ -794,17 +1235,43 @@ function corpusCorrectnessReceipt(python, additions) {
   };
 }
 
+// Keep the originals internally authenticated so only the exit facts are at issue.
+async function changeInstalledExits(root, cli, { sampleExit, receiptExit }) {
+  const indexPath = join(root, "artifact-index.json");
+  const index = JSON.parse(await readFile(indexPath));
+  const update = async (path, value) => {
+    const bytes = encode(value);
+    await writeFile(join(root, path), bytes);
+    const entry = index.files.find((file) => file.path === path);
+    entry.size = bytes.length;
+    entry.sha256 = digest(bytes);
+    return entry.sha256;
+  };
+  const window = JSON.parse(await readFile(join(root, "window.json")));
+  const sample = window.samples.at(-1);
+  const receipt = JSON.parse(await readFile(join(root, sample.receiptPath)));
+  receipt.result.exitCode = receiptExit;
+  sample.exitCode = sampleExit;
+  sample.receiptSha256 = await update(sample.receiptPath, receipt);
+  cli.receipts[cli.receipts.length - 1] = sample.receiptSha256;
+  cli.windowSha256 = await update("window.json", window);
+  await writeFile(indexPath, encode(index));
+}
+
 async function redirectedCoreQualification(
   t,
   attempt,
   {
     candidateVersion = version,
     measurementFault,
+    installationFault,
     changeCandidate = (report) => report,
   } = {},
 ) {
   const f = fixture(attempt, false, candidateVersion);
-  const measured = requiresReleasePerformance(candidateVersion);
+  const contract = releaseContract(candidateVersion);
+  const firstParty = contract.backend === "first-party";
+  const measured = requiresCorpusMeasurements(candidateVersion);
   assert.deepEqual([f.matrix.os.length, f.matrix.node.length], [2, 4]);
   const dimensions = {
     platforms: f.matrix.os.length,
@@ -828,8 +1295,13 @@ async function redirectedCoreQualification(
     integrity:
       "sha512-" + createHash("sha512").update(archive).digest("base64"),
   };
+  const wasm = JSON.parse(
+    await readFile(new URL("../assets/tool-manifest.json", import.meta.url)),
+  );
+  wasm.engine.wasm.sha256 = shippedWasm(candidateVersion);
+  const producerPackage = bytes({ name: core.package, version: core.version });
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: contract.manifestSchemaVersion,
     version: core.version,
     archives: [core],
     source: {
@@ -840,12 +1312,43 @@ async function redirectedCoreQualification(
     },
     qualificationMatrix: f.matrix,
     runtimePolicy: nodeSupport,
-    wasm: JSON.parse(
-      await readFile(new URL("../assets/tool-manifest.json", import.meta.url)),
-    ),
+    wasm,
     toolManifestSha256: "c".repeat(64),
     sbom: { filename: "source-sbom.cdx.json", sha256: digest(sbom) },
   };
+  if (firstParty) {
+    delete manifest.wasm;
+    delete manifest.toolManifestSha256;
+    core.files = [
+      "LICENSE",
+      "NOTICE",
+      "THIRD-PARTY-NOTICES.md",
+      "package.json",
+      "src/engine-identity.js",
+      "LICENSES/MIT-eslint-markdown.txt",
+      "LICENSES/MIT-universal-ontology.txt",
+      "LICENSES/Unicode-3.0.txt",
+      "LICENSES/BSD-3-Clause-WHATWG.txt",
+      "assets/qualification/observe.py",
+      "src/cli.js",
+      "src/qualify-git-cli.js",
+      "src/quality.js",
+      "assets/source-identity.json",
+    ].map((path) => ({ path, size: 2, sha256: digest(path) }));
+    core.files.push(...resolverFiles);
+    core.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    manifest.engineSources = Object.fromEntries(
+      core.files
+        .filter(({ path }) => path.endsWith(".js"))
+        .map(({ path, sha256 }) => [path, sha256]),
+    );
+    manifest.engine = engineIdentityFor(
+      candidateVersion,
+      manifest.engineSources,
+    );
+    manifest.sourcePackageFilename = "build-package.json";
+    manifest.sourcePackageDigest = digest(producerPackage);
+  }
   const manifestBytes = bytes(manifest);
   const pkg = bytes(consumerPackage(core));
   const lock = bytes({
@@ -869,14 +1372,12 @@ async function redirectedCoreQualification(
     [core.filename]: archive,
     "source-sbom.cdx.json": sbom,
     "build-package-lock.json": producerLock,
+    ...(firstParty && { "build-package.json": producerPackage }),
   });
   const consumerZip = qualificationZip(t, {
     "consumer-fixture.json": bytes(consumer),
     "seed/package.json": pkg,
     "seed/package-lock.json": lock,
-  });
-  const installedZip = qualificationZip(t, {
-    "installed.txt": "retained package and Git originals",
   });
   const predecessorZip = qualificationZip(t, {
     "proof.txt": "redirected exact predecessor bytes",
@@ -950,6 +1451,7 @@ async function redirectedCoreQualification(
     const { os, node } = record.lane;
     record.transport = packed;
     record.consumerTransport = seed;
+    const directory = temporaryDirectory(t);
     record.consumer.archiveSha256 = record.consumer.manifestSha256 =
       digest(manifestBytes);
     record.consumer.archives = [expectedArchive];
@@ -957,18 +1459,36 @@ async function redirectedCoreQualification(
       ...expectedArchive,
       integrity: core.integrity,
     });
+    const fault = index === 0 ? installationFault : undefined;
+    const isolated = join(
+      directory,
+      record.consumer.platform,
+      node,
+      "isolated",
+    );
     for (const layout of record.consumer.records.filter(
       (value) => value.layout,
     )) {
+      if (firstParty)
+        layout.runtimeQualification.engine = layout.engine = manifest.engine;
       layout.lockSha256 = consumer.lockSha256;
       layout.sha256 = core.sha256;
       layout.integrity = core.integrity;
-      Object.assign(layout.installedQualification, {
-        manifestSha256: digest(manifestBytes),
-        coreSha256: core.sha256,
-        coreIntegrity: core.integrity,
-        lockSha256: consumer.lockSha256,
+      layout.installedQualification = installedFixture(layout.layout, {
+        directory,
+        release: manifest,
+        core,
+        receipt: consumer,
+        engine: layout.engine,
+        node: `v${node}`,
+        platform: layout.platform,
       });
+      if (layout.layout === "isolated" && typeof fault === "object")
+        await changeInstalledExits(
+          join(isolated, "git-qualification/cli"),
+          layout.installedQualification.cli,
+          fault,
+        );
       const { evidence, ...result } = layout;
       layout.evidence.sha256 = digest(
         encodeConsumerLayoutReport(result, {
@@ -980,6 +1500,18 @@ async function redirectedCoreQualification(
     }
     const job = `Product / Qualify ${os} / Node ${node}`;
     const installedRole = `installed-${os}-${node}`;
+    if (fault === "missing sample")
+      await rm(join(isolated, "git-qualification/cli/sample-6/receipt.json"));
+    if (fault === "changed observation")
+      await writeFile(join(isolated, "package/installed.json"), "\n", {
+        flag: "a",
+      });
+    const installedZip =
+      fault === "placeholder"
+        ? qualificationZip(t, {
+            "installed.txt": "retained package and Git originals",
+          })
+        : qualificationDirectoryZip(t, directory, artifactLimits.payloadBytes);
     record.installedTransport = transport(
       artifact(
         job,
@@ -990,7 +1522,23 @@ async function redirectedCoreQualification(
       ),
     );
     const reference = node === nodeSupport.reference;
-    if (reference && !measured) {
+    let generated;
+    if (reference && firstParty) {
+      generated = example(
+        measured ? "measured" : "correctness",
+        candidateVersion,
+        undefined,
+        {
+          engine: manifest.engine,
+          source: manifest.source,
+          platform: record.consumer.platform.split("-")[0],
+          python: record.host.python,
+          archiveSha256: core.sha256,
+        },
+      );
+      record.consumer[measured ? "performance" : "corpusCorrectness"] =
+        generated.expected;
+    } else if (reference && !measured) {
       delete record.consumer.performance;
       record.consumer.corpusCorrectness = corpusCorrectnessReceipt(
         record.host.python,
@@ -1001,12 +1549,17 @@ async function redirectedCoreQualification(
     }
     if (reference && measured) {
       const performance = record.consumer.performance;
-      const original = bytes(
-        measuredCorpusOriginal(performance, record.consumer),
-      );
+      const original =
+        generated?.bytes ??
+        bytes(measuredCorpusOriginal(performance, record.consumer));
       performance.reportSha256 = digest(original);
       const fault = os === f.matrix.os[0] ? measurementFault : undefined;
-      const files = { "proof.txt": "redirected exact predecessor bytes" };
+      const files = {
+        "proof.txt": "redirected exact predecessor bytes",
+        ...(generated && samples(original)),
+      };
+      if (fault === "missing sample")
+        delete files["linked-tree-6.process.json"];
       if (fault !== "missing")
         files["qualification.json"] =
           fault === "different bytes"
@@ -1017,7 +1570,7 @@ async function redirectedCoreQualification(
         `performance-${os}`,
         undefined,
         undefined,
-        qualificationZip(t, files),
+        qualificationZip(t, files, artifactLimits.payloadBytes),
       );
     }
     const compactRole = `ci-lane-${os}-${node}`;
@@ -1070,7 +1623,7 @@ async function redirectedCoreQualification(
     recordedAt: new Date(f.now).toISOString(),
     snapshot: f.ctx.snapshot,
     matrix: f.matrix,
-    jobs: jobNames(f.matrix),
+    jobs: jobNames(f.matrix, candidateVersion),
     lanes: f.records,
     executions: first.jobs
       .filter(({ name }) => name !== "CI / acceptance")
@@ -1114,6 +1667,317 @@ async function reuseRedirectedQualification(
     },
   });
 }
+
+// Model a previously authenticated candidate using another admitted Node lane.
+// Rebuild its retained bytes independently of the current resolver and pins.
+async function checkFrozenReference(directory, build, receipt) {
+  const manifest = structuredClone(build);
+  const {
+    version,
+    runtimePolicy: policy,
+    source,
+    archives: [core],
+  } = manifest;
+  const measured = version === "5.0.0";
+  const node = policy.compatibilityPins.pop();
+  policy.compatibilityPins.push(policy.reference);
+  policy.reference = node;
+  const matrix = nodeMatrixFixture(policy);
+  manifest.qualificationMatrix = matrix;
+  const lane = structuredClone(
+    receipt.lanes.find(({ lane }) => lane.node === node),
+  );
+  const { os } = lane.lane;
+  const resolverDigest = (files) =>
+    digest(canonicalJson(files.map(({ path, sha256 }) => ({ path, sha256 }))));
+  assert.equal(resolverDigest(resolverFiles), policyResolverInputsSha256);
+  const inputs = structuredClone(resolverFiles);
+  const schema = inputs.at(-1);
+  const previous = Buffer.from("previous schema bytes");
+  schema.sha256 = digest(previous);
+  schema.size = previous.length;
+  Object.assign(
+    core.files.find(({ path }) => path === schema.path),
+    schema,
+  );
+  const manifestSha256 = digest(encode(manifest));
+  const { consumer, host } = lane;
+  consumer.archiveSha256 = consumer.manifestSha256 = manifestSha256;
+  const { subject, expected, bytes } = example(
+    measured ? "measured" : "correctness",
+    version,
+    undefined,
+    {
+      engine: manifest.engine,
+      source,
+      platform: consumer.platform.split("-")[0],
+      python: "3.15.2",
+      reference: node,
+      archiveSha256: core.sha256,
+      resolver: resolverDigest(inputs),
+    },
+  );
+  host.runtime = subject.runtime;
+  host.python = subject.python;
+  consumer[measured ? "performance" : "corpusCorrectness"] = expected;
+  for (const layout of consumer.records.filter((record) => record.layout)) {
+    layout.installedQualification.manifestSha256 = manifestSha256;
+    if (layout.layout === "root")
+      Object.assign(layout, { runtime: host.runtime, python: host.python });
+    const { evidence, ...result } = layout;
+    evidence.sha256 = digest(
+      encodeConsumerLayoutReport(result, {
+        version,
+        source: source.head,
+        node,
+      }),
+    );
+  }
+  const report = { ...consumer };
+  delete report.archiveSha256;
+  const name = "candidate-" + os + "-" + node + ".json";
+  const data = encode(report);
+  await writeFile(join(directory, name), data);
+  const qualified = {
+    schemaVersion: 4,
+    version,
+    archives: manifest.archives,
+    source: source.head,
+    manifestSha256,
+    candidate: { matrix, runtimePolicy: policy },
+    reports: {
+      [name]: {
+        node,
+        platform: report.platform,
+        qualification: report.qualification,
+        sha256: digest(data),
+      },
+    },
+    evidence: {},
+  };
+  if (measured)
+    for (const [file, original] of Object.entries({
+      "qualification.json": bytes,
+      ...samples(bytes),
+    })) {
+      const filename = "performance-" + os + "-" + file;
+      await writeFile(join(directory, filename), original);
+      qualified.evidence[filename] = digest(original);
+    }
+  verifyArchivedConsumerReports(qualified, directory, manifest);
+  verifyArchivedConsumerReports(
+    { ...qualified, promotion: { buildManifestSha256: manifestSha256 } },
+    directory,
+    manifest,
+    { lanes: [lane] },
+  );
+}
+
+// Exercise the report boundary with the exact bytes admitted by reuse. Direct
+// qualification uses the original manifest and has no PR receipt.
+async function checkArchivedReferenceReports(directory) {
+  const read = (...path) => readFile(join(directory, ...path));
+  const build = await read("build-manifest.json");
+  const manifest = JSON.parse(build);
+  const {
+    version,
+    archives,
+    qualificationMatrix: matrix,
+    runtimePolicy,
+  } = manifest;
+  const node = runtimePolicy.reference;
+  const qualified = {
+    schemaVersion: 4,
+    version,
+    archives,
+    source: manifest.source.head,
+    manifestSha256: digest(build),
+    candidate: { matrix, runtimePolicy },
+    reports: {},
+    evidence: {},
+  };
+  const measured = version === "5.0.0";
+  const slots = [];
+  for (const os of matrix.os) {
+    const name = `candidate-${os}-${node}.json`;
+    const bytes = await read(
+      "qualification-evidence",
+      "candidate-" + os,
+      "candidate-qualification.json",
+    );
+    const descriptor = {
+      node,
+      platform: os === windows ? "win32-x64" : "linux-x64",
+      qualification: "transported candidate archives",
+    };
+    qualified.reports[name] = descriptor;
+    const write = async (data) => {
+      await writeFile(join(directory, name), data);
+      descriptor.sha256 = digest(data);
+    };
+    await write(bytes);
+    const original = `performance-${os}-qualification.json`;
+    if (measured) {
+      const source = ["qualification-evidence", "performance-" + os];
+      for (const file of await readdir(join(directory, ...source))) {
+        const data = await read(...source, file);
+        const archived = "performance-" + os + "-" + file;
+        await writeFile(join(directory, archived), data);
+        qualified.evidence[archived] = digest(data);
+      }
+    }
+    slots.push({ bytes, write, original });
+  }
+  const direct = () =>
+    verifyArchivedConsumerReports(qualified, directory, manifest);
+  direct();
+  const release = await read("release-manifest.json");
+  const promoted = JSON.parse(release);
+  const receipt = verifyBuildEvidence(promoted, directory);
+  const promote = () =>
+    verifyArchivedConsumerReports(
+      {
+        ...qualified,
+        promotion: promoted.promotion,
+        manifestSha256: digest(release),
+      },
+      directory,
+      promoted,
+      receipt,
+    );
+  promote();
+  const lane = receipt.lanes.find(({ lane }) => lane.node === node);
+  lane.host.python = "3.99.0";
+  assert.throws(promote, /Generated Python differs from original lane/u);
+
+  const [first, second] = slots;
+  await first.write(second.bytes);
+  await second.write(first.bytes);
+  assert.throws(direct, /win32-x64|linux-x64/u);
+  await second.write(second.bytes);
+  const stale = JSON.parse(first.bytes);
+  const evidence = measured ? stale.performance : stale.corpusCorrectness;
+  evidence.schemaVersion = 1;
+  await first.write(encode(stale));
+  assert.throws(
+    direct,
+    /Invalid generated (receipt against original|correctness header)/u,
+  );
+  await first.write(first.bytes);
+  const changedSource = structuredClone(manifest);
+  changedSource.source.tree = "f".repeat(40);
+  assert.throws(
+    () => verifyArchivedConsumerReports(qualified, directory, changedSource),
+    /Invalid generated (original|correctness) header/u,
+  );
+  if (measured) {
+    const { original } = first;
+    const sample = original.replace(
+      "qualification.json",
+      "linked-tree-6.process.json",
+    );
+    const pin = qualified.evidence[sample];
+    delete qualified.evidence[sample];
+    assert.throws(direct, /sample/u);
+    qualified.evidence[sample] = "0".repeat(64);
+    assert.throws(direct, /sample/u);
+    qualified.evidence[sample] = pin;
+    const bytes = await read(original);
+    qualified.evidence[original] = "0".repeat(64);
+    assert.throws(
+      direct,
+      /Release evidence differs from the original runner report digest/u,
+    );
+    qualified.evidence[original] = digest(bytes);
+    await writeFile(
+      join(directory, original),
+      Buffer.concat([bytes, Buffer.from("\n")]),
+    );
+    assert.throws(direct, /Invalid generated receipt against original/u);
+  }
+  await checkFrozenReference(directory, manifest, receipt);
+}
+
+test("v5 redirected proof and archive admit generated evidence only from the matching original job", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "generated-proof-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [name, options, reason] of [
+    ["measured", {}],
+    ["untimed", { candidateVersion: "5.0.1" }],
+    ["stale", { measurementFault: "different bytes" }, /generated/u],
+    ["missing", { measurementFault: "missing" }, /qualification.json/u],
+    [
+      "missing sample",
+      { measurementFault: "missing sample" },
+      /linked-tree-6.process.json/u,
+    ],
+    ["attempt", {}, /attempt|acknowledgement/u],
+    [
+      "candidate",
+      {
+        changeCandidate: (report, { reference }) => {
+          if (reference)
+            report.performance.corpora["linked-tree"].policySha256 = "e".repeat(
+              64,
+            );
+          return report;
+        },
+      },
+      /differs from the original CI lane/u,
+    ],
+  ]) {
+    const q = await redirectedCoreQualification(t, 4, {
+      candidateVersion: "5.0.0",
+      ...options,
+    });
+    const target = join(root, name);
+    if (name === "attempt") {
+      const row = [...q.provider.annotations.values()]
+        .flat()
+        .find(
+          (row) =>
+            row.message &&
+            JSON.parse(row.message).role === "performance-" + q.f.matrix.os[0],
+        );
+      row.message = JSON.stringify({ ...JSON.parse(row.message), attempt: 2 });
+    }
+    const result = await reuseRedirectedQualification(q, target);
+    if (reason) {
+      assert.equal(result.reused, "false", name);
+      assert.match(result.reason, reason);
+      await assert.rejects(access(target), { code: "ENOENT" });
+    } else {
+      assert.equal(result.reused, "true", result.reason);
+      assert.equal(result.originalAttempt, 1);
+      await t.test(name + " archive admission", () =>
+        checkArchivedReferenceReports(target),
+      );
+      assert.ok(
+        q.provider.requests.length <=
+          qualificationRequestLimit("reuse", q.dimensions),
+      );
+      for (const os of q.f.matrix.os) {
+        const path = join(
+          target,
+          "qualification-evidence",
+          "performance-" + os,
+          "qualification.json",
+        );
+        if (name === "untimed")
+          await assert.rejects(access(path), { code: "ENOENT" });
+        else {
+          const receipt = q.receipt.lanes.find(
+            ({ lane }) => lane.os === os && lane.node === nodeSupport.reference,
+          );
+          assert.equal(
+            digest(await readFile(path)),
+            receipt.consumer.performance.reportSha256,
+          );
+        }
+      }
+    }
+  }
+});
 
 test("manual reuse opens every predecessor of a 2×4 v4 qualification through a bounded redirected provider", async (t) => {
   const qualification = await redirectedCoreQualification(t, 4);
@@ -1314,6 +2178,51 @@ test("release reuse binds correctness-only candidates to their original CI repor
       );
     });
   }
+});
+
+test("fresh acceptance and reuse require matching installed originals", async (t) => {
+  const windowExit = /Installed window sample exit code must be zero/u;
+  const receiptExit = /Installed checker receipt exit code must be zero/u;
+  for (const [name, reason, installationFault = name] of [
+    ["placeholder", /installed\.json/u],
+    ["missing sample", /sample-6[/\\]receipt\.json/u],
+    ["changed observation", /Installed observations differ/u],
+    ["missing sample exit", windowExit, { receiptExit: 0 }],
+    ["missing receipt exit", receiptExit, { sampleExit: 0 }],
+    ["failed sample", windowExit, { sampleExit: 1, receiptExit: 0 }],
+    ["failed receipt", receiptExit, { sampleExit: 0, receiptExit: 1 }],
+    ["matching failures", windowExit, { sampleExit: 1, receiptExit: 1 }],
+  ])
+    await t.test(name, async (t) => {
+      const q = await redirectedCoreQualification(t, 1, {
+        candidateVersion: "5.0.0",
+        installationFault,
+      });
+      const { f, provider, dimensions } = q;
+      const target = join(temporaryDirectory(t), "promoted");
+      const result = await reuseRedirectedQualification(q, target);
+      assert.equal(result.reused, "false");
+      assert.match(result.reason, reason);
+      await assert.rejects(access(target), { code: "ENOENT" });
+      const read = createQualificationEvidenceReader(
+        "fixture-token",
+        "record",
+        dimensions,
+        { fetchImpl: provider.fetchImpl },
+      );
+      await assert.rejects(
+        create({
+          ctx: f.ctx,
+          matrix: f.matrix,
+          records: f.records,
+          needs: f.needs,
+          read,
+          now: f.now,
+          sleep: noWait,
+        }),
+        reason,
+      );
+    });
 });
 
 test("CI recording rechecks registration before opening the acknowledged 2×4 proofs", async (t) => {
@@ -1607,10 +2516,14 @@ test("measured admission binds each reviewed addition to its candidate identity"
   const incorrect = structuredClone(original);
   incorrect.corpora.webvowl.reviewedDiagnosticAdditionsSha256 =
     review.corpora.owlapi;
-  for (const [report, identity] of [
-    [missing, subject],
-    [incorrect, subject],
-    [original, { ...subject, wasmSha256: "3".repeat(64) }],
+  for (const [report, identity, message] of [
+    [missing, subject, /owlapi reviewed diagnostic additions/u],
+    [incorrect, subject, /webvowl reviewed diagnostic additions/u],
+    [
+      original,
+      { ...subject, wasmSha256: "3".repeat(64) },
+      /owlapi unexpected diagnostic additions/u,
+    ],
   ])
     assert.throws(
       () =>
@@ -1619,7 +2532,7 @@ test("measured admission binds each reviewed addition to its candidate identity"
           identity,
           consumer.performance.python,
         ),
-      /corpus evidence differs from the reviewed diagnostic additions/u,
+      message,
     );
 });
 
@@ -1791,7 +2704,14 @@ test("patch qualification binds corpus correctness to the named pins and referen
     sleep: noWait,
     readRelease: async (...args) => {
       const inputs = await readRelease(...args);
-      return { ...inputs, release: { ...inputs.release, version: patch } };
+      return {
+        ...inputs,
+        release: {
+          ...inputs.release,
+          version: patch,
+          engine: wasmEngine(patch),
+        },
+      };
     },
   };
   assert.equal((await createReceipt(inputs)).mode, "FULL");

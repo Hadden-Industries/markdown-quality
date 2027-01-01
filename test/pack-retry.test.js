@@ -62,7 +62,9 @@ test(
 test(
   "the core packer reuses an intact generation and preserves conflicting evidence",
   {
-    skip: missingOriginals,
+    skip:
+      !process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
+      "Requires an exact clean producer revision",
   },
   async (t) => {
     const root = consumer(t);

@@ -23,7 +23,7 @@ import {
   readQualificationFile,
   writeQualificationFile,
 } from "./qualification-files.js";
-import { readExecutionProfile } from "./execution-profile.js";
+import { readProfileWithCheckpoint } from "./execution-profile.js";
 import { executionEnvironment } from "./execution.js";
 import {
   admitKeys,
@@ -35,19 +35,59 @@ import {
   packageRoot,
 } from "./contracts.js";
 import {
-  manifest,
-  resolveSnapperTool,
-  snapperEngineIdentity,
-} from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+  engineIdentity,
+  resolveEngineTool,
+  verifyEngineSources,
+} from "./engine-identity.js";
 import { admitCheckEvidence } from "./result-validation.js";
-import { inspectCandidateData } from "./candidate-staging.js";
+import { runtimeIdentity } from "./result-construction.js";
+import {
+  inspectCandidateData,
+  resolveTrustedPolicy,
+  stagedDataManifest,
+  stagedPolicyPath,
+} from "./candidate-staging.js";
 import { matchesTrustedProducer } from "./qualification-producer.js";
+import { synchronousTimeout } from "./execution-deadline.js";
+import { createPathDecision } from "./documents.js";
+import { isCanonicalRelativePath } from "./canonical-path.js";
+import { effectivePolicy } from "./preset.js";
+import {
+  operationalDirectories,
+  eligibleQualificationDependency,
+  trustedStagingDirectory,
+} from "./operational-boundaries.js";
+import {
+  defaultConfigurationPath,
+  effectiveConfigurationSha256,
+} from "./configuration.js";
+
+// As in JSON Quality v2.0.0 repository-discovery.js, sample the same
+// invocation clock at both boundaries of each synchronous host read.
+function hostRead(path, args, timeout, maxBuffer, checkpoint, input) {
+  try {
+    return execFileSync(path, args, {
+      input,
+      env: executionEnvironment(),
+      timeout: synchronousTimeout(timeout, checkpoint),
+      maxBuffer: maxBuffer ?? Infinity,
+      windowsHide: true,
+    });
+  } finally {
+    checkpoint?.();
+  }
+}
 
 /** Native metadata-only Git reads; verify committed regular-file bytes without
  * status/diff filters, hooks or any candidate program. Linked trees fail closed.
  */
-export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
+export function checkoutIdentity(
+  root,
+  gitExecutablePath,
+  expected,
+  profile,
+  checkpoint,
+) {
   if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(expected ?? ""))
     fail(
       "REVISION_IDENTITY",
@@ -56,7 +96,7 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
   root = resolve(root);
   const rootIdentity = directoryIdentity(root);
   const read = (...args) =>
-    execFileSync(
+    hostRead(
       gitExecutablePath,
       [
         "--no-optional-locks",
@@ -67,12 +107,9 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
         root,
         ...args,
       ],
-      {
-        env: executionEnvironment(),
-        timeout: profile.gitTimeoutMs ?? 0,
-        maxBuffer: profile.maxGitTreeOutputBytes ?? Infinity,
-        windowsHide: true,
-      },
+      profile.gitTimeoutMs,
+      profile.maxGitTreeOutputBytes,
+      checkpoint,
     );
   const commitId = decode(read("rev-parse", "--verify", "HEAD")).trim();
   if (commitId !== expected)
@@ -90,12 +127,15 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
   if (exceeds(records.length, profile.maxStagedEntries))
     fail("STAGING_LIMIT", "Tracked checkout exceeds its admission bound.");
   const trackedPaths = [],
+    stagedRecords = new Map(),
     hash = createHash("sha256"),
     chunk = Buffer.alloc(65536);
-  let total = 0;
+  let total = 0,
+    candidateFileBytes = 0;
   for (const record of records) {
+    checkpoint?.();
     const match = /^(100644|100755) blob ([a-f0-9]+)\t([\s\S]+)$/u.exec(record);
-    if (!match)
+    if (!match || !isCanonicalRelativePath(match[3]))
       fail(
         "UNSAFE_STAGING",
         "Qualification requires regular committed files without submodules or links.",
@@ -109,6 +149,7 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
           "STAGING_LIMIT",
           "Committed checkout exceeds bounded regular-file admission.",
         );
+      const content = createHash("sha256");
       const blob = createHash(format).update("blob " + stat.size + "\0");
       let size,
         consumed = 0;
@@ -121,16 +162,38 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
           null,
         )) > 0
       ) {
+        checkpoint?.();
         consumed += size;
         if (consumed > stat.size)
           fail("CHECKOUT_CHANGED", "Checkout file grew while being read.");
         blob.update(chunk.subarray(0, size));
+        content.update(chunk.subarray(0, size));
       }
       if (consumed !== stat.size || blob.digest("hex") !== match[2])
         fail(
           "CHECKOUT_CHANGED",
           "Checkout file bytes differ from the expected commit.",
         );
+      // Staging prunes operational directories only. Keep ordinary parents
+      // even when all descendants are stripped, and keep same-named files.
+      const parts = match[3].split("/");
+      let stripped = false;
+      for (let end = 1; end < parts.length; end++) {
+        checkpoint?.();
+        if (operationalDirectories.has(parts[end - 1])) {
+          stripped = true;
+          break;
+        }
+        stagedRecords.set(parts.slice(0, end).join("/"), { type: "directory" });
+      }
+      if (!stripped) {
+        candidateFileBytes += consumed;
+        stagedRecords.set(match[3], {
+          type: "file",
+          size: consumed,
+          sha256: content.digest("hex"),
+        });
+      }
     } finally {
       closeSync(fd);
     }
@@ -138,34 +201,39 @@ export function checkoutIdentity(root, gitExecutablePath, expected, profile) {
     trackedPaths.push(match[3]);
   }
   // The index and ignore rules cannot conceal added data or link targets.
-  const committedPaths = new Set(
-    records.map((record) => record.slice(record.indexOf("\t") + 1)),
-  );
-  const parents = new Set();
-  for (const path of committedPaths) {
-    const parts = path.split("/");
-    for (let end = 1; end < parts.length; end++)
-      parents.add(parts.slice(0, end).join("/"));
-  }
-  const actual = inspectCandidateData(root, profile);
-  if (directoryIdentity(root) !== rootIdentity)
-    fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
+  const actual = inspectCandidateData(root, profile, checkpoint);
   if (
-    actual.records.some(
-      (record) =>
-        !(record.type === "file" ? committedPaths : parents).has(record.path),
-    )
+    directoryIdentity(root) !== rootIdentity ||
+    actual.records.length !== stagedRecords.size
   )
-    fail(
-      "CHECKOUT_CHANGED",
-      "Qualification checkout has data outside the requested commit.",
-    );
+    fail("CHECKOUT_CHANGED", "Checkout directory changed during admission.");
+  const seen = new Set();
+  for (const record of actual.records) {
+    checkpoint?.();
+    const expected = stagedRecords.get(record.path);
+    if (
+      seen.has(record.path) ||
+      expected?.type !== record.type ||
+      expected.size !== record.size
+    )
+      fail(
+        "CHECKOUT_CHANGED",
+        "Qualification checkout has data outside the requested commit.",
+      );
+    seen.add(record.path);
+  }
   // trackedTreeRecordsSha256 hashes the ordered Git tree records plus their NUL
   // separators after blob verification; it is not a digest of file contents.
   return {
     commitId,
     treeId,
     trackedTreeRecordsSha256: hash.digest("hex"),
+    configurationSourceSha256:
+      stagedRecords.get(defaultConfigurationPath)?.sha256 ?? null,
+    // Private verification state, excluded from both recorded Git inventories.
+    stagedRecords,
+    candidateFileBytes,
+    candidateEntryCount: actual.entries,
     // Every committed regular file; the runner applies the trusted policy's
     // include scope to derive the Markdown reconciliation inventory.
     trackedPaths: trackedPaths.sort(),
@@ -196,7 +264,12 @@ function boundExecutable(path, roots) {
  * Runtime/profile input is trusted; candidate requests cannot relax its limits. A
  * trusted owner may disable ceilings, and the receipt then records that exact policy.
  */
-export async function qualifyGitMarkdown(options, internal = {}) {
+export function qualifyGitMarkdown(options) {
+  return runGitQualification(options);
+}
+
+/** Only the executable supplies admitted analyzer controls and observes delivery limits. */
+export async function runGitQualification(options, internal = {}) {
   admitKeys(
     options,
     [
@@ -221,7 +294,11 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       python: "pythonExecutablePath",
     },
   );
+  const { checkpoint } = internal;
+  checkpoint?.();
   const invocation = resourceInvocation(options);
+  if (internal.analyzerLimits !== undefined)
+    invocation.analyzerLimits = internal.analyzerLimits;
   let {
     candidateRoot,
     trustedRoot,
@@ -257,14 +334,26 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     realpathSync(resolve(outputRoot, "..")) !== resolve(outputRoot, "..")
   )
     fail("UNSAFE_ROOT", "Qualification roots require no linked parents.");
-  const profile = readExecutionProfile({
-    root: trustedRoot,
-    profile: profilePath,
-    purpose: "qualification",
-    invocation,
-  });
+  checkpoint?.();
+  const profile = readProfileWithCheckpoint(
+    {
+      root: trustedRoot,
+      profile: profilePath,
+      purpose: "qualification",
+      invocation,
+    },
+    checkpoint,
+  );
   // The CLI observes admitted scalar controls, never an unread profile's claims.
   internal.profileObserved?.(structuredClone(profile));
+  if (
+    internal.evidenceObserved &&
+    workflow?.producerCommitId !== profile.trustedProducer.sourceCommitId
+  )
+    fail(
+      "PRODUCER_IDENTITY",
+      "Workflow revision must identify the trusted producer.",
+    );
   if (profile.runtimes.node !== process.versions.node)
     fail(
       "RUNTIME_MISMATCH",
@@ -273,12 +362,13 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   gitExecutablePath = boundExecutable(gitExecutablePath, roots);
   pythonExecutablePath = boundExecutable(pythonExecutablePath, roots);
   const pythonVersion = decode(
-    execFileSync(pythonExecutablePath, ["--version"], {
-      env: executionEnvironment(),
-      timeout: profile.runtimeProbeTimeoutMs ?? 0,
-      maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
-      windowsHide: true,
-    }),
+    hostRead(
+      pythonExecutablePath,
+      ["--version"],
+      profile.runtimeProbeTimeoutMs,
+      profile.maxRuntimeProbeOutputBytes,
+      checkpoint,
+    ),
   )
     .trim()
     .replace(/^Python /u, "");
@@ -300,11 +390,11 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     producer.sourceCommitId !== expected.sourceCommitId ||
     producer.coreArchiveSha256 !== expected.coreArchiveSha256 ||
     metadata.version !== expected.packageVersion ||
-    !isDeepStrictEqual(snapperEngineIdentity, expected.engine)
+    !isDeepStrictEqual(engineIdentity, expected.engine)
   )
     fail(
       "PRODUCER_IDENTITY",
-      "Qualification requires the trusted source, core archive and WASM engine tuple.",
+      "Qualification requires the trusted source, core archive and first-party engine tuple.",
     );
   const installedRoot = resolve(fileURLToPath(packageRoot));
   const installedAsset = (path) =>
@@ -314,15 +404,15 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       profile.maxStagedDataBytes,
       "PRODUCER_IDENTITY",
       "Packaged capability metadata exceeds its admission bound.",
+      { checkpoint },
     ).bytes;
   let installed;
-  let toolManifest;
   try {
     installed = JSON.parse(
       decode(installedAsset("assets/source-identity.json")),
     );
-    toolManifest = installedAsset("assets/tool-manifest.json");
   } catch {
+    checkpoint?.();
     fail(
       "PRODUCER_IDENTITY",
       "Qualification requires an installed source-bound packed capability.",
@@ -340,9 +430,11 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       profile.maxStagedDataBytes,
       "STAGING_LIMIT",
       "Trusted archive graph exceeds its admission bound.",
+      { checkpoint },
     ).bytes;
   const coreBytes = acquire(profile.toolchain.coreArchive);
   const lockBytes = acquire(profile.toolchain.lockFile);
+  checkpoint?.();
   const lock = JSON.parse(decode(lockBytes));
   const coreRecord = lock.packages?.["node_modules/" + metadata.name];
   const packageIdentity = { name: metadata.name, version: metadata.version };
@@ -364,11 +456,12 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Trusted lock and actual archive bytes disagree with the requested installed tuple.",
     );
-  checkoutIdentity(
+  const candidate = checkoutIdentity(
     candidateRoot,
     gitExecutablePath,
     candidateCommitId,
     profile,
+    checkpoint,
   );
   const observer = fileURLToPath(
     new URL("../assets/qualification/observe.py", import.meta.url),
@@ -377,7 +470,7 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   try {
     packed = JSON.parse(
       decode(
-        execFileSync(
+        hostRead(
           pythonExecutablePath,
           [
             "-I",
@@ -387,17 +480,15 @@ export async function qualifyGitMarkdown(options, internal = {}) {
             String(profile.maxStagedDataBytes),
             String(profile.maxStagedEntries),
           ],
-          {
-            input: coreBytes,
-            env: executionEnvironment(),
-            windowsHide: true,
-            timeout: profile.runtimeProbeTimeoutMs ?? 0,
-            maxBuffer: profile.maxRuntimeProbeOutputBytes ?? Infinity,
-          },
+          profile.runtimeProbeTimeoutMs,
+          profile.maxRuntimeProbeOutputBytes,
+          checkpoint,
+          coreBytes,
         ),
       ),
     );
   } catch {
+    checkpoint?.();
     fail(
       "PRODUCER_IDENTITY",
       "Trusted core archive does not expose a complete packaged capability.",
@@ -406,18 +497,22 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   if (
     !isDeepStrictEqual(packed.package, packageIdentity) ||
     !isDeepStrictEqual(packed.source, installed) ||
-    packed.toolManifestSha256 !== digest(toolManifest) ||
-    !isDeepStrictEqual(JSON.parse(decode(toolManifest)), manifest) ||
-    !isDeepStrictEqual(packed.wasm, manifest.engine.wasm) ||
-    !isDeepStrictEqual(packed.glue, manifest.engine.glue)
+    packed.sourceSha256 !== engineIdentity.sourceSha256
   )
     fail(
       "PRODUCER_IDENTITY",
-      "Installed capability and exact core archive contain different WASM identities.",
+      "Installed capability and exact core archive contain different first-party engine identities.",
     );
-  resolveSnapperTool();
-  verifySnapperAssets();
-  checkoutIdentity(trustedRoot, gitExecutablePath, trustedCommitId, profile);
+  checkpoint?.();
+  resolveEngineTool();
+  verifyEngineSources();
+  const trusted = checkoutIdentity(
+    trustedRoot,
+    gitExecutablePath,
+    trustedCommitId,
+    profile,
+    checkpoint,
+  );
   const verifiedProducer = {
     ...expected,
     package: packageIdentity,
@@ -428,14 +523,17 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       "PRODUCER_IDENTITY",
       "Installed producer source identity is incomplete.",
     );
+  internal.checkpoint?.();
   const outputIdentity = createPrivateDirectory(
     outputRoot,
     profile.analyzerLimits,
+    checkpoint,
   );
+  checkpoint?.();
   const requestPath = join(outputRoot, "request.json");
   const requestBytes = Buffer.from(
     JSON.stringify({
-      schemaVersion: 3,
+      schemaVersion: 4,
       engine: profile.engine,
       candidateRoot,
       trustedRoot,
@@ -451,11 +549,19 @@ export async function qualifyGitMarkdown(options, internal = {}) {
   );
   if (exceeds(requestBytes.length, profile.maxRequestBytes))
     fail("REQUEST_LIMIT", "Qualification request exceeds its admission bound.");
+  // Bind the receipt to the JSON representation the runner actually receives,
+  // even when an SDK caller supplies optional values or changes them later.
+  const {
+    workflow: serializedWorkflow,
+    resourceInvocation: serializedInvocation,
+  } = JSON.parse(decode(requestBytes));
+  checkpoint?.();
   writeQualificationFile(outputRoot, "request.json", requestBytes);
   const runner = fileURLToPath(
     new URL("./qualification-runner.js", import.meta.url),
   );
-  const child = spawn(
+  internal.checkpoint?.();
+  const status = await observeQualification(
     pythonExecutablePath,
     [
       "-I",
@@ -467,45 +573,311 @@ export async function qualifyGitMarkdown(options, internal = {}) {
       outputRoot,
       String(profile.maxRequestBytes),
     ],
-    {
-      env: executionEnvironment(),
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    },
+    profile.maxOutputBytes,
+    internal,
   );
+  return readObservedWindow(
+    {
+      outputRoot,
+      outputIdentity,
+      status,
+      profile,
+      verifiedProducer,
+      candidate,
+      trusted,
+      trustedRoot,
+      resourceInvocation: serializedInvocation,
+      workflow: serializedWorkflow,
+      checkpoint,
+      observer,
+      gitExecutablePath,
+    },
+    internal.evidenceObserved,
+  );
+}
+
+export async function observeQualification(
+  executable,
+  args,
+  maxOutputBytes,
+  internal,
+) {
+  const child = spawn(executable, args, {
+    env: executionEnvironment(),
+    windowsHide: true,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  // SIGTERM lets Linux reap its group. Windows closes the owning Job on exit.
+  // Wait for close, including stderr, before publishing any result.
   let errorBytes = 0;
+  const cancel = () => child.kill();
+  internal.signal?.addEventListener("abort", cancel, { once: true });
+  child.once("spawn", () => internal.analysisStarted?.());
   child.stderr.on("data", (bytes) => {
     errorBytes += bytes.length;
-    if (exceeds(errorBytes, profile.maxOutputBytes)) child.kill();
+    if (exceeds(errorBytes, maxOutputBytes)) cancel();
   });
-  const status = await new Promise((done, reject) => {
-    child.on("error", reject);
-    child.on("close", done);
+  let status;
+  try {
+    status = await new Promise((done, reject) => {
+      child.on("error", reject);
+      child.on("close", done);
+    });
+  } finally {
+    internal.signal?.removeEventListener("abort", cancel);
+  }
+  internal.checkpoint?.();
+  if (exceeds(errorBytes, maxOutputBytes))
+    fail("REPORT_LIMIT", "Observer stderr exceeded its bound.");
+  return status;
+}
+
+/** Derive both inventories from verified Git paths and the independently
+ * resolved policy. Checkout paths already use the SDK's code-unit order. */
+export function qualificationSelection(
+  { snapshot, config, configurationSource, resourcePolicy },
+  candidate,
+  trusted,
+  checkpoint,
+) {
+  if (
+    !isDeepStrictEqual(configurationSource, {
+      kind:
+        trusted.configurationSourceSha256 === null ? "default-absent" : "file",
+      path: defaultConfigurationPath,
+      bytesSha256: trusted.configurationSourceSha256,
+    })
+  )
+    fail(
+      "CHECKOUT_CHANGED",
+      "Trusted policy differs from the verified Git source.",
+    );
+  const decide = createPathDecision(config);
+  const recorded = ({
+    trackedPaths,
+    commitId,
+    treeId,
+    trackedTreeRecordsSha256,
+  }) => ({
+    commitId,
+    treeId,
+    trackedTreeRecordsSha256,
+    markdownPaths: trackedPaths.filter((path) => {
+      checkpoint?.();
+      return decide.markdownPath(path);
+    }),
   });
+  const inventory = recorded(candidate);
+  const files = [],
+    eligibleDependencies = new Set(),
+    omissions = [],
+    reconciliationDecisions = [];
+  for (const path of inventory.markdownPaths) {
+    checkpoint?.();
+    const item = decide(path);
+    reconciliationDecisions.push(item);
+    const { decision, ...details } = item;
+    if (eligibleQualificationDependency(path, decision))
+      eligibleDependencies.add(path);
+    if (decision === "selected") files.push(path);
+    else omissions.push({ ...details, reason: decision });
+  }
+  return {
+    candidate: inventory,
+    eligibleDependencies,
+    trusted: recorded(trusted),
+    configurationSource,
+    files,
+    omissions,
+    reconciliationDecisions,
+    config,
+    policy: effectivePolicy(config),
+    resourcePolicy,
+    snapshot,
+    configurationBytesSha256: digest(snapshot),
+    effectiveConfigurationSha256: effectiveConfigurationSha256(config),
+  };
+}
+
+/** Enforce the separate configuration ceiling before reading the whole stage. */
+export function verifyStagedPolicy(root, profile, expected, checkpoint) {
+  const { bytes } = readQualificationFile(
+    root,
+    stagedPolicyPath,
+    profile.analyzerLimits.maxConfigurationBytes,
+    { limitCode: "CONFIG_LIMIT", checkpoint },
+  );
+  if (!bytes.equals(expected.snapshot))
+    fail(
+      "STAGED_DATA_CHANGED",
+      "Staged policy differs from the verified trusted configuration.",
+    );
+}
+
+/** Compare every staged member with the verified checkout plus trusted overlay.
+ * The manifest traverses each filesystem entry once, including empty directories. */
+export function verifyStagedData(
+  root,
+  profile,
+  candidate,
+  staging,
+  expected,
+  checkpoint,
+) {
+  const manifest = stagedDataManifest(root, profile, checkpoint);
+  if (
+    manifest.stagedDataSha256 !== staging.stagedDataSha256 ||
+    manifest.records.length !== candidate.stagedRecords.size + 2 ||
+    staging.candidateFileBytes !== candidate.candidateFileBytes ||
+    staging.candidateEntryCount !== candidate.candidateEntryCount
+  )
+    fail(
+      "STAGED_DATA_CHANGED",
+      "Staged inventory differs from the verified checkout or receipt.",
+    );
+  const seen = new Set();
+  for (const { path, type, size, sha256 } of manifest.records) {
+    checkpoint?.();
+    const member =
+      path === stagedPolicyPath
+        ? {
+            type: "file",
+            size: expected.snapshot.length,
+            sha256: expected.configurationBytesSha256,
+          }
+        : path === trustedStagingDirectory
+          ? { type: "directory" }
+          : candidate.stagedRecords.get(path);
+    if (
+      seen.has(path) ||
+      member?.type !== type ||
+      member.size !== size ||
+      member.sha256 !== sha256
+    )
+      fail(
+        "STAGED_DATA_CHANGED",
+        "Staged member differs from the verified checkout or trusted overlay.",
+      );
+    seen.add(path);
+  }
+  return manifest;
+}
+
+export function admitQualificationSelection(result, expected, exitCode) {
+  if (
+    !isDeepStrictEqual(result.configuration, expected.config) ||
+    !isDeepStrictEqual(result.policy, expected.policy) ||
+    !isDeepStrictEqual(result.resourcePolicy, expected.resourcePolicy) ||
+    !isDeepStrictEqual(
+      result.selection?.reconciliationDecisions,
+      expected.reconciliationDecisions,
+    ) ||
+    !isDeepStrictEqual(result.selection?.omissions, expected.omissions)
+  )
+    fail(
+      "INVALID_RESULT",
+      "Qualification disagrees with trusted policy or Git reconciliation.",
+    );
+  admitCheckEvidence(result, {
+    ...(exitCode === undefined ? {} : { exitCode }),
+    selectionMode: "full",
+    files: expected.files,
+    configurationBytesSha256: expected.configurationBytesSha256,
+    effectiveConfigurationSha256: expected.effectiveConfigurationSha256,
+  });
+  for (const path of result.selection.readDependencies)
+    if (!expected.eligibleDependencies.has(path))
+      fail(
+        "INVALID_RESULT",
+        "Dependency is outside eligible candidate Markdown omissions.",
+      );
+}
+
+/** Reconcile private window 4 with actual process and checkout identities.
+ * Only the CLI needs document hashes for public events. Keep SDK output intact. */
+export function readObservedWindow(
+  {
+    outputRoot,
+    outputIdentity,
+    status,
+    profile,
+    verifiedProducer,
+    candidate,
+    trusted,
+    trustedRoot,
+    resourceInvocation,
+    workflow,
+    checkpoint,
+    observer,
+    gitExecutablePath,
+  },
+  evidenceObserved,
+) {
   verifyPrivateDirectory(outputRoot, outputIdentity);
   const evidence = (member) =>
     readQualificationFile(outputRoot, member, profile.maxOutputBytes, {
       limitCode: "REPORT_LIMIT",
+      checkpoint,
     }).bytes;
-  const report = JSON.parse(decode(evidence("window.json")));
+  const windowBytes = evidence("window.json");
+  const report = JSON.parse(decode(windowBytes));
+  // The live observer launches process.execPath. An offline verifier may
+  // legitimately run on a different host, so keep this binding here.
+  const runtime = runtimeIdentity();
+  const host = {
+    platform: process.platform,
+    architecture: process.arch,
+    node: process.version,
+  };
+  // The SDK exposes diagnostic windows, even when the observer could not
+  // finish a sample. Such a window never supplies a CLI quality verdict.
+  const diagnostic =
+    !evidenceObserved && status === 2 && typeof report.failure === "string";
   if (
-    report.schemaVersion !== 3 ||
+    (!diagnostic && ![0, 1].includes(status)) ||
+    report.schemaVersion !== 4 ||
+    profile.runtimes?.node !== runtime.node ||
     !isDeepStrictEqual(report.engine, profile.engine) ||
     !isDeepStrictEqual(report.producer, verifiedProducer) ||
+    !isDeepStrictEqual(report.enforcedProfile, profile) ||
+    report.observerSha256 !== digest(readFileSync(observer)) ||
     report.profileSha256 !== profile.profileSha256 ||
     report.passed !== (status === 0) ||
+    (!diagnostic &&
+      (report.failure !== null || report.failureCleanup !== "quiescent")) ||
     report.requiredConsecutiveSamples !== profile.requiredConsecutiveSamples ||
     !Array.isArray(report.samples) ||
     report.samples.length > profile.requiredConsecutiveSamples ||
-    (report.passed &&
-      (report.samples.length !== profile.requiredConsecutiveSamples ||
-        report.samples.some((sample) => sample.activeDescendants !== 0)))
+    (!diagnostic &&
+      report.samples.length !== profile.requiredConsecutiveSamples)
   )
     fail(
       "INVALID_RESULT",
       "Observer exit/profile/completion evidence is inconsistent.",
     );
+  let first,
+    firstManifest,
+    maximum = 0;
+  const gitSha256 = diagnostic
+    ? undefined
+    : digest(readFileSync(gitExecutablePath));
+  const expected = diagnostic
+    ? undefined
+    : qualificationSelection(
+        resolveTrustedPolicy(
+          trustedRoot,
+          profile,
+          resourceInvocation,
+          undefined,
+          checkpoint,
+        ),
+        candidate,
+        trusted,
+        checkpoint,
+      );
+  const natural = (value) => Number.isSafeInteger(value) && value >= 0;
   for (const [offset, sample] of report.samples.entries()) {
+    checkpoint?.();
     const member = qualificationReceiptPath(
       sample,
       offset + 1,
@@ -515,21 +887,113 @@ export async function qualifyGitMarkdown(options, internal = {}) {
     const bytes = evidence(member);
     if (digest(bytes) !== sample.receiptSha256)
       fail("INVALID_RESULT", "Sample receipt identity changed.");
-    const receipt = JSON.parse(decode(bytes));
+    const { checkerElapsedMs, ...receipt } = JSON.parse(decode(bytes));
+    const { result, staging } = receipt;
     if (
-      receipt.schemaVersion !== 3 ||
+      receipt.schemaVersion !== 4 ||
       !isDeepStrictEqual(receipt.engine, profile.engine) ||
       !isDeepStrictEqual(receipt.producer, verifiedProducer) ||
-      !isDeepStrictEqual(receipt.result?.engine, expected.engine)
+      !isDeepStrictEqual(receipt.host, host) ||
+      !isDeepStrictEqual(result?.runtime, runtime) ||
+      !isDeepStrictEqual(result?.engine, profile.engine)
     )
       fail(
         "INVALID_RESULT",
-        "Sample receipt differs from the trusted WASM producer or schema.",
+        "Sample receipt differs from the trusted producer or checker runtime.",
       );
-    // Qualification evidence is a complete check; repair receipts never qualify.
-    admitCheckEvidence(receipt.result, {
-      exitCode: sample.exitCode,
-      selectionMode: "full",
+    if (diagnostic) {
+      admitCheckEvidence(result, {
+        exitCode: sample.exitCode,
+        selectionMode: "full",
+      });
+      continue;
+    }
+    if (
+      sample.exitCode !== status ||
+      sample.activeDescendants !== 0 ||
+      !natural(checkerElapsedMs) ||
+      checkerElapsedMs !== sample.checkerElapsedMs ||
+      !natural(sample.outerElapsedMsIncludingStaging) ||
+      !natural(sample.peakObservedMemoryBytes) ||
+      sample.peakObservedMemoryBytes === 0 ||
+      !natural(sample.observationPollCount) ||
+      sample.observationPollCount === 0 ||
+      exceeds(checkerElapsedMs, profile.executionTimeoutMs) ||
+      exceeds(sample.outerElapsedMsIncludingStaging, profile.sampleTimeoutMs) ||
+      exceeds(sample.peakObservedMemoryBytes, profile.maxObservedMemoryBytes) ||
+      !isDeepStrictEqual(receipt.workflow, workflow ?? null) ||
+      !isDeepStrictEqual(receipt.candidate, expected.candidate) ||
+      !isDeepStrictEqual(receipt.trusted, expected.trusted) ||
+      staging?.configPath !== stagedPolicyPath ||
+      !isDeepStrictEqual(
+        staging.configurationSource,
+        expected.configurationSource,
+      ) ||
+      staging.trustedConfigurationSnapshotSha256 !==
+        expected.configurationBytesSha256 ||
+      receipt.gitExecutableSha256 !== gitSha256 ||
+      !isDeepStrictEqual(staging?.profile, profile) ||
+      !isDeepStrictEqual(result.configurationOrigin, {
+        kind: "trusted-snapshot",
+        path: staging.configPath,
+        source: staging.configurationSource,
+      }) ||
+      (first && !isDeepStrictEqual(receipt, first))
+    )
+      fail(
+        "INVALID_RESULT",
+        "Sample receipt differs from the trusted observation.",
+      );
+    admitQualificationSelection(result, expected, status);
+    const data = safePath(outputRoot, `sample-${offset + 1}/data`);
+    verifyStagedPolicy(data, profile, expected, checkpoint);
+    const manifest = verifyStagedData(
+      data,
+      profile,
+      candidate,
+      staging,
+      expected,
+      checkpoint,
+    );
+    firstManifest ??= manifest;
+    first ??= receipt;
+    maximum = Math.max(maximum, checkerElapsedMs);
+  }
+  if (!diagnostic && report.maxObservedCheckDurationMs !== maximum)
+    fail("INVALID_RESULT", "Sample durations differ from the observed window.");
+  if (evidenceObserved) {
+    const { result } = first;
+    const manifest = firstManifest;
+    const inputs = [];
+    for (const { type, path, size, sha256 } of manifest.records) {
+      checkpoint?.();
+      if (type === "file") inputs.push({ path, byteLength: size, sha256 });
+    }
+    const qualification = {
+      candidateCommitId: candidate.commitId,
+      trustedCommitId: trusted.commitId,
+      candidateTreeId: candidate.treeId,
+      trustedTreeId: trusted.treeId,
+      producerCommitId: verifiedProducer.sourceCommitId,
+      coreArchiveSha256: verifiedProducer.coreArchiveSha256,
+      workflowCommitId: workflow.producerCommitId,
+      engineSha256: profile.engine.sourceSha256,
+      profileSha256: profile.profileSha256,
+      stagedDataSha256: manifest.stagedDataSha256,
+      observerSha256: report.observerSha256,
+      windowSha256: digest(windowBytes),
+      requiredConsecutiveSamples: String(profile.requiredConsecutiveSamples),
+      receiptSha256: report.samples.map((sample) => sample.receiptSha256),
+      exitCode: status,
+    };
+    checkpoint?.();
+    evidenceObserved({
+      result,
+      trusted: {
+        inputs,
+        qualification,
+        profileSnapshot: { origin: result.resourcePolicy.executionProfile },
+      },
     });
   }
   return report;

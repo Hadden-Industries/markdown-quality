@@ -47,6 +47,14 @@ test("the actual repository satisfies architecture and shipped closure", () => {
   const result = checkArchitecture();
   assert.ok(result.runtime.includes("src/quality.js"));
   assert.ok(result.runtime.includes("src/document-worker.js"));
+  assert.ok(result.runtime.includes("src/engine-identity.js"));
+  assert.ok(result.runtime.includes("src/markdown-printer.js"));
+  assert.ok(result.runtime.includes("src/sentence-layout.js"));
+  assert.ok(
+    result.runtime.every(
+      (path) => path.startsWith("src/") && !/(?:wasm|snapper)/u.test(path),
+    ),
+  );
   assert.ok(
     result.files.some(({ path }) => path === "schemas/result.schema.json"),
   );
@@ -290,6 +298,7 @@ for (const origin of [
   "preset",
   "document-analysis-pool",
   "snapper-tool",
+  "engine-identity",
 ])
   test(`foundation ${origin} rejects an indirect orchestration dependency`, (t) => {
     const fixture = impactFixture(t, {

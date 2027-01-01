@@ -332,7 +332,10 @@ export async function runReleaseController({
   assert.equal(hash(qualifiedBytes), env.QUALIFICATION_SHA);
   const qualified = JSON.parse(qualifiedBytes);
   const contract = releaseContract(qualified.version);
-  assert.equal(qualified.schemaVersion, contract.kind === "core-only" ? 3 : 2);
+  assert.equal(
+    qualified.schemaVersion,
+    contract.qualificationSchemaVersions.at(-1),
+  );
   const { operation, bytes: decisionBytes } = readReleaseOperation(
     env,
     qualified,

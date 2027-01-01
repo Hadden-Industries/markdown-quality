@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -132,17 +133,22 @@ test("CLI/configuration unlimited settings expose resolved values and reject mal
   );
   const command = spawnSync(
     process.execPath,
-    [cli, "check", "--root", root, "--json", "--no-analyzer-limits"],
-    { encoding: "utf8", timeout: 30000 },
+    [
+      cli,
+      "check",
+      "a.md",
+      "--root",
+      root,
+      "--ndjson",
+      "--no-capacity-limits",
+      "--no-runtime-controls",
+    ],
+    { encoding: "buffer", timeout: 30000 },
   );
   assert.equal(command.status, 0, command.stdout + command.stderr);
-  const report = JSON.parse(command.stdout);
-  assert.ok(validate(report), JSON.stringify(validate.errors));
-  assert.ok(
-    Object.values(report.configuration.analyzerLimits).every(
-      (value) => value === null,
-    ),
-  );
+  const { limits } = readEvents(command)[0];
+  assert.ok(limits.length >= Object.keys(defaults).length);
+  assert.ok(limits.every(({ value }) => value === null));
   const configured = consumer(t, {}, { analyzerLimits: false });
   const inspected = await runQuality({ root: configured, mode: "inspect" });
   assert.equal(inspected.exitCode, 0);
@@ -214,7 +220,7 @@ test("Snapper output and document time budgets propagate through real analysis",
 
 test("unlimited native lint and whitespace producers retain more than a thousand findings", async (t) => {
   for (const [input, source, mode] of [
-    ["```\nx\n```\n\n".repeat(1001), "eslint", "format"],
+    ["```\nx\n```\n\n".repeat(1001), "markdown", "format"],
     ["Alpha. \n\n".repeat(1001), "formatter", "check"],
   ]) {
     const root = consumer(t, { "a.md": input });
@@ -391,7 +397,7 @@ test("private-directory budgets and worker memory reach actual runtime calls wit
   const modules = Object.fromEntries(
     [
       "configuration",
-      "snapper-tool",
+      "engine-identity",
       "private-directory",
       "document-analysis",
     ].map((name) => [name, new URL(`../src/${name}.js`, import.meta.url).href]),
@@ -419,11 +425,11 @@ test("private-directory budgets and worker memory reach actual runtime calls wit
       }
     } } });
     const { loadConfiguration } = await import(${JSON.stringify(modules.configuration)});
-    const { resolveSnapperTool } = await import(${JSON.stringify(modules["snapper-tool"])});
+    const { resolveEngineTool } = await import(${JSON.stringify(modules["engine-identity"])});
     const { createPrivateDirectory } = await import(${JSON.stringify(modules["private-directory"])});
     const { createDocumentAnalyzer } = await import(${JSON.stringify(modules["document-analysis"])});
     const { join } = await import("node:path");
-    const tool = resolveSnapperTool();
+    const tool = resolveEngineTool();
     for (const selected of [{ sentenceFormatterTimeoutMs: 60000, maxSentenceFormatterOutputBytes: 16777216, privateDirectoryAccessTimeoutMs: 10000, maxPrivateDirectoryCommandOutputBytes: 131072, maxWorkerOldGenerationMiB: 64, workerStackMiB: 8 }, false]) {
       const context = loadConfiguration({ root: ${JSON.stringify(root)}, analyzerLimits: selected });
       const start = calls.length;

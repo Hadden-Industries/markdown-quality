@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -14,6 +15,17 @@ export const moduleMockExportOption =
   nodeMajor === 22 || (nodeMajor === 24 && nodeMinor < 15)
     ? "namedExports"
     : "exports";
+
+/** Replace the first occurrence of a part that the text must contain. */
+export function replaceFirst(text, part, replacement) {
+  const at = text.indexOf(part);
+  assert.notEqual(
+    at,
+    -1,
+    `No ${JSON.stringify(part)} in ${JSON.stringify(text)}`,
+  );
+  return text.slice(0, at) + replacement + text.slice(at + part.length);
+}
 
 export function measuredCorpusOriginal(
   performance,

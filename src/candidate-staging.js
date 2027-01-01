@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import {
-  readdirSync,
   lstatSync,
   realpathSync,
   existsSync,
@@ -12,9 +11,12 @@ import {
   closeSync,
   fstatSync,
 } from "node:fs";
-import { resolve, dirname, join, relative } from "node:path";
+import { resolve, dirname, join, relative, sep } from "node:path";
+import { isCanonicalRelativePath } from "./canonical-path.js";
+import { visitDirectoryEntries } from "./directory-entries.js";
 import { safePath } from "./consumer-root.js";
 import { loadConfiguration } from "./configuration.js";
+import { reportedResourcePolicy } from "./resource-controls.js";
 import { readExecutionProfile } from "./execution-profile.js";
 import {
   admitKeys,
@@ -27,7 +29,6 @@ import {
   operationalDirectories as operational,
   trustedStagingDirectory as reserved,
 } from "./operational-boundaries.js";
-const slash = (name) => name.replaceAll("\\", "/");
 import { fingerprint } from "./stat-fingerprint.js";
 import { openRegularFile, statRegularFile } from "./regular-file.js";
 import {
@@ -37,17 +38,28 @@ import {
 } from "./private-directory.js";
 import { writeQualificationFile } from "./qualification-files.js";
 
-function tree(root, profile, strip = false) {
+export const stagedPolicyPath = reserved + "/policy.json";
+
+function tree(root, profile, strip = false, checkpoint) {
   const records = [];
   let bytes = 0,
     entries = 0;
   function visit(directory) {
-    for (const name of readdirSync(directory).sort()) {
+    const names = [];
+    visitDirectoryEntries(directory, checkpoint, ({ name }) => {
       if (exceeds(++entries, profile.maxStagedEntries))
         fail("STAGING_LIMIT", "Candidate exceeds the staged entry bound.");
+      names.push(name);
+    });
+    for (const name of names.sort()) {
+      checkpoint?.();
+      // Check physical components before converting native separators. A
+      // literal backslash on POSIX must never alias a nested directory.
+      if (!isCanonicalRelativePath(name) || !name.isWellFormed())
+        fail("UNSAFE_STAGING", "Candidate entry has a noncanonical name.");
       const path = join(directory, name),
         stat = lstatSync(path),
-        logical = slash(relative(root, path));
+        logical = relative(root, path).split(sep).join("/");
       if (strip && logical === reserved)
         fail(
           "RESERVED_PATH",
@@ -94,8 +106,8 @@ function tree(root, profile, strip = false) {
 }
 
 /** Metadata admission shared by exact checkout verification and staging. */
-export function inspectCandidateData(root, profile) {
-  return tree(root, profile, true);
+export function inspectCandidateData(root, profile, checkpoint) {
+  return tree(root, profile, true, checkpoint);
 }
 
 /** Stream a bounded exact staged-data identity; includes non-Markdown link targets. */
@@ -106,16 +118,17 @@ export function stagedDataDigest(root, profile) {
 /** Complete upload inventory including hidden paths and empty directories.
  * Uses qualification's streamed identity without retaining payload bytes.
  */
-export function stagedDataManifest(root, profile) {
-  return stagedIdentity(root, profile, true);
+export function stagedDataManifest(root, profile, checkpoint) {
+  return stagedIdentity(root, profile, true, checkpoint);
 }
 
-function stagedIdentity(root, profile, includeManifest) {
-  const inventory = tree(root, profile);
+function stagedIdentity(root, profile, includeManifest, checkpoint) {
+  const inventory = tree(root, profile, false, checkpoint);
   const hash = createHash("sha256"),
     chunk = Buffer.alloc(65536);
   const records = [];
   for (const record of inventory.records) {
+    checkpoint?.();
     hash.update(
       // json-identity-contract: digest; owner: candidate staging; reason: Existing ordered record encoding binds staged bytes and remains unchanged.
       JSON.stringify([record.type, record.path, record.size ?? null]) + "\n",
@@ -142,6 +155,7 @@ function stagedIdentity(root, profile, includeManifest) {
           offset,
         )) > 0
       ) {
+        checkpoint?.();
         if (size > record.size - offset)
           fail("STAGED_DATA_CHANGED", "Data grew during identity capture.");
         hash.update(chunk.subarray(0, size));
@@ -172,6 +186,62 @@ function stagedIdentity(root, profile, includeManifest) {
   };
 }
 
+/** Resolve from the trusted checkout and the admitted profile, independently
+ * of any staged files or observer receipts. */
+export function resolveTrustedPolicy(
+  trustedRoot,
+  profile,
+  invocation,
+  config,
+  checkpoint,
+) {
+  checkpoint?.();
+  // The trusted profile owns analyzer resources; candidate data has no authority.
+  const trusted = loadConfiguration(
+    {
+      root: trustedRoot,
+      config,
+      analyzerLimits: invocation.analyzerLimits,
+      resourceLimitMode: invocation.resourceLimitMode,
+      executionLimits: invocation.executionLimits,
+    },
+    {
+      checkpoint,
+      profileSnapshot: {
+        origin: {
+          kind: "file",
+          path: profile.profilePath,
+          bytesSha256: profile.profileSha256,
+        },
+        value: profile.sparseProfile,
+        observation: null,
+      },
+    },
+  );
+  const { kind, path } = trusted.provenance.configurationOrigin;
+  const configurationSource = {
+    kind,
+    path,
+    bytesSha256: trusted.provenance.configurationBytesSha256,
+  };
+  const snapshot = Buffer.from(canonicalJson(trusted.config) + "\n");
+  if (exceeds(snapshot.length, profile.analyzerLimits.maxConfigurationBytes))
+    fail(
+      "CONFIG_LIMIT",
+      "Trusted policy snapshot exceeds its admission bound.",
+    );
+  checkpoint?.();
+  const resourcePolicy = reportedResourcePolicy(trusted.resources);
+  resourcePolicy.executionProfile.kind = "trusted-request";
+  return {
+    configurationSource,
+    snapshot,
+    resourcePolicy,
+    authored: trusted.authored,
+    config: trusted.config,
+  };
+}
+
 /** Stage candidate data under an independently read trusted profile and policy.
  * Trusted absence of a configuration resolves package defaults in the trusted checkout,
  * never in the candidate; the effective result is materialized as an owned snapshot
@@ -180,6 +250,12 @@ function stagedIdentity(root, profile, includeManifest) {
  * dependency graphs and candidate policy are never executed.
  */
 export function stageCandidateData(options) {
+  return stageTrustedCandidate(options).staging;
+}
+/** Keep authored policy facts private to the observer and its bounded worker.
+ * The public staging record binds the source and expanded snapshot separately.
+ */
+export function stageTrustedCandidate(options, analyzerLimits) {
   admitKeys(
     options,
     [
@@ -194,6 +270,7 @@ export function stageCandidateData(options) {
     { sourceRoot: "candidateRoot" },
   );
   const invocation = resourceInvocation(options);
+  if (analyzerLimits !== undefined) invocation.analyzerLimits = analyzerLimits;
   let { candidateRoot, trustedRoot, outputRoot } = options;
   const { profile: profilePath, config } = options;
   candidateRoot = resolve(candidateRoot);
@@ -231,38 +308,8 @@ export function stageCandidateData(options) {
     purpose: "qualification",
     invocation,
   });
-  // The trusted profile owns analyzer resources; candidate data has no authority.
-  const trusted = loadConfiguration(
-    {
-      root: trustedRoot,
-      config,
-      resourceLimitMode: options.resourceLimitMode,
-      executionLimits: options.executionLimits,
-    },
-    {
-      profileSnapshot: {
-        origin: {
-          kind: "file",
-          path: profile.profilePath,
-          bytesSha256: profile.profileSha256,
-        },
-        value: profile.sparseProfile,
-        observation: null,
-      },
-    },
-  );
-  const { kind, path } = trusted.provenance.configurationOrigin;
-  const configurationSource = {
-    kind,
-    path,
-    bytesSha256: trusted.provenance.configurationBytesSha256,
-  };
-  const snapshot = Buffer.from(canonicalJson(trusted.config) + "\n");
-  if (exceeds(snapshot.length, profile.analyzerLimits.maxConfigurationBytes))
-    fail(
-      "CONFIG_LIMIT",
-      "Trusted policy snapshot exceeds its admission bound.",
-    );
+  const policy = resolveTrustedPolicy(trustedRoot, profile, invocation, config);
+  const { configurationSource, snapshot } = policy;
   const inventory = tree(candidateRoot, profile, true);
   if (
     exceeds(inventory.bytes + snapshot.length, profile.maxStagedDataBytes) ||
@@ -324,9 +371,9 @@ export function stageCandidateData(options) {
   }
   verifyPrivateDirectory(outputRoot, outputIdentity);
   mkdirSync(join(outputRoot, reserved), { mode: 0o700 });
-  const configPath = reserved + "/policy.json";
+  const configPath = stagedPolicyPath;
   writeQualificationFile(outputRoot, configPath, snapshot);
-  return {
+  const staging = {
     configPath,
     configurationSource,
     profile,
@@ -335,6 +382,15 @@ export function stageCandidateData(options) {
     candidateEntryCount: inventory.entries,
     candidateFileBytes: inventory.bytes,
     stagedDataSha256: stagedDataDigest(outputRoot, profile),
+  };
+  return {
+    staging,
+    policy,
+    trustedPolicy: {
+      source: configurationSource,
+      sha256: staging.trustedConfigurationSnapshotSha256,
+      authored: policy.authored,
+    },
   };
 }
 

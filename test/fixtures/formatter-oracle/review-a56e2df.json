@@ -1,0 +1,187 @@
+{
+  "commit": "2eff8ae56fd566d85e56083b971c2397d10156fa",
+  "status": "open",
+  "cases": [
+    {
+      "id": "review-a56e2df/01",
+      "input": "Compute $2  (3x - 4y). Case 2$.\n",
+      "expected": {
+        "output": "Compute $2  (3x - 4y). Case 2$.\n",
+        "sentenceDiagnostics": []
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/02",
+      "input": "Price: $10/month, minimum = 3 months. Alpha!Beta. Use (1)$x  +  y$.\n",
+      "expected": {
+        "output": "Price: $10/month, minimum = 3 months. Alpha!Beta. Use (1)$x  +  y$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/03",
+      "input": "Compute $2  (x),  x ∈ (0, 1)$cm for 5$.\n",
+      "expected": {
+        "output": "Compute $2  (x),  x ∈ (0, 1)$cm for 5$.\n",
+        "sentenceDiagnostics": []
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/04a",
+      "input": "Compute $2  /  n! modulo 5$.\n",
+      "expected": {
+        "output": "Compute $2  /  n! modulo 5$.\n",
+        "sentenceDiagnostics": []
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/04b",
+      "input": "Compute $2  /  n! sin 2x  =  0. Case 2$.\n",
+      "expected": {
+        "output": "Compute $2  /  n! sin 2x  =  0. Case 2$.\n",
+        "sentenceDiagnostics": []
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/05",
+      "input": "Compute $2  (n)!-1. Case 2$.\n",
+      "expected": {
+        "output": "Compute $2  (n)!-1. Case 2$.\n",
+        "sentenceDiagnostics": []
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/06",
+      "input": "Offer: $10 + free ½kg + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
+      "expected": {
+        "output": "Offer: $10 + free ½kg + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/07",
+      "input": "Price: $10 each (tax included), cash only. Alpha!Beta. Prices in US$.\n",
+      "expected": {
+        "output": "Price: $10 each (tax included), cash only. Alpha!Beta. Prices in US$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/08",
+      "input": "Price: $10 T-shirt → Buy now. Alpha!Beta. Use (1)$x  +  y$.\n",
+      "expected": {
+        "output": "Price: $10 T-shirt → Buy now. Alpha!Beta. Use (1)$x  +  y$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/09",
+      "input": "Only $10k! + sales tax. Alpha!Beta. Use (1)$x  +  y$.\n",
+      "expected": {
+        "output": "Only $10k! + sales tax. Alpha!Beta. Use (1)$x  +  y$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/10a",
+      "input": "Price: $10 (includes a drink (12oz)). Alpha!Beta. I paid 5$.\n",
+      "expected": {
+        "output": "Price: $10 (includes a drink (12oz)). Alpha!Beta. I paid 5$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/10b",
+      "input": "Price: $10 + delivery (48hrs). Alpha!Beta. I paid 5$.\n",
+      "expected": {
+        "output": "Price: $10 + delivery (48hrs). Alpha!Beta. I paid 5$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/11",
+      "input": "Price: $10 ［税込］. Alpha!Beta. I paid 5$.\n",
+      "expected": {
+        "output": "Price: $10 ［税込］. Alpha!Beta. I paid 5$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/12",
+      "input": "Price: $10 (tax + fees) + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
+      "expected": {
+        "output": "Price: $10 (tax + fees) + \\$5 shipping. Alpha!Beta. I paid 5$.\n",
+        "sentenceDiagnostics": [
+          [
+            "fused",
+            1
+          ]
+        ]
+      },
+      "status": "open"
+    },
+    {
+      "id": "review-a56e2df/13",
+      "input": "Compute $2  +  f (sin x + 1)  +  \\$5. Case 2$.\n",
+      "expected": {
+        "output": "Compute $2  +  f (sin x + 1)  +  \\$5. Case 2$.\n",
+        "sentenceDiagnostics": []
+      },
+      "status": "open"
+    }
+  ],
+  "provenance": "Exact input examples from the native review of the signed checkpoint"
+}

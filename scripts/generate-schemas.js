@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultAnalyzerLimits } from "../src/analyzer-limits.js";
 import { executionLimitKeys } from "../src/resource-controls.js";
-import { snapperEngineIdentitySchema } from "../src/snapper-tool.js";
+import { engineIdentitySchema } from "../src/engine-identity.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sourceNames = ["configuration", "result", "execution"];
@@ -71,7 +71,7 @@ export function projectSchemas(
       effective.properties[key].properties,
     );
   effective.properties.analyzerLimits = closed(analyzerKeys, ceiling);
-  result.properties.engine = structuredClone(snapperEngineIdentitySchema);
+  result.properties.engine = structuredClone(engineIdentitySchema);
   result.properties.configuration = {
     anyOf: [{ type: "null" }, structuredClone(effective)],
   };
@@ -88,10 +88,10 @@ export function projectSchemas(
     { type: "string", minLength: 1 },
   );
   execution.properties.analyzerLimits = structuredClone(sparseAnalyzer);
-  execution.properties.engine = structuredClone(snapperEngineIdentitySchema);
+  execution.properties.engine = structuredClone(engineIdentitySchema);
   const trustedProducer = execution.properties.trustedProducer.properties;
   assert.ok(!Object.hasOwn(trustedProducer, "engine"));
-  trustedProducer.engine = structuredClone(snapperEngineIdentitySchema);
+  trustedProducer.engine = structuredClone(engineIdentitySchema);
   for (const key of executionKeys)
     execution.properties[key] = structuredClone(ceiling);
   return {

@@ -38,7 +38,7 @@ import {
   nativeReleasePackages,
 } from "../scripts/release-identity.js";
 import { pairedReleaseFixture } from "./paired-release-fixture.js";
-import corpusOracles from "./fixtures/performance-oracles.json" with { type: "json" };
+import corpusOracles from "../scripts/performance-oracles.json" with { type: "json" };
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 

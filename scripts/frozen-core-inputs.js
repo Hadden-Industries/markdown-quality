@@ -3,7 +3,11 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { validateFrozenMatrix } from "./node-matrix.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
+import {
+  releaseContract,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
 import { nativeReleasePackages } from "./release-identity.js";
 import {
   hash as digest,
@@ -33,6 +37,8 @@ export function readFrozenCoreArchive(archives) {
   );
   const archive = releaseBytes(join(archives, core.filename), 20_000_000);
   verifyArchiveBytes(archive, core);
+  if (contract.backend === "first-party")
+    verifyFirstPartyArchiveInventory(release, core.files);
   assert.equal(
     digest(boundedBytes(join(archives, "build-package-lock.json"))),
     release.source.lockSha256,
@@ -47,10 +53,41 @@ export const consumerPackage = (core) => ({
   dependencies: { [core.package]: `file:archives/${core.filename}` },
 });
 
+/** Dedicated v5 consumers resolve only the public root and the exact core. */
+export function verifyFirstPartyConsumerLock(lock, corePackage) {
+  const corePath = `node_modules/${corePackage}`;
+  assert.deepEqual(
+    Object.keys(lock.packages).sort(),
+    ["", corePath],
+    "Unexpected first-party consumer lock graph",
+  );
+  const entry = lock.packages[corePath];
+  for (const field of [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "bundleDependencies",
+    "bundledDependencies",
+  ]) {
+    assert.equal(
+      Object.keys(entry[field] ?? {}).length,
+      0,
+      "Unexpected first-party core lock " + field,
+    );
+  }
+}
+
 export function receiptFor(input, pkg, lock, projected) {
   const { release, core, manifestSha256 } = input;
   assert.deepEqual(JSON.parse(pkg), projected?.pkg ?? consumerPackage(core));
   const consumerLock = JSON.parse(lock);
+  if (releaseContract(release.version).backend === "first-party") {
+    assert.ok(
+      !projected,
+      "First-party consumers require their own frozen lock",
+    );
+    verifyFirstPartyConsumerLock(consumerLock, core.package);
+  }
   const corePath = `node_modules/${core.package}`;
   const entry = consumerLock.packages[corePath];
   assert.equal(consumerLock.lockfileVersion, 3);
@@ -100,6 +137,11 @@ export function readFrozenCoreInputs(archives, fixture) {
   );
   let projected;
   if (recorded.comparison) {
+    assert.notEqual(
+      releaseContract(release.version).backend,
+      "first-party",
+      "First-party consumers require their own frozen lock",
+    );
     const { baselineLockSha256, appendixLockSha256 } = recorded.comparison;
     projected = projectComparisonConsumer({
       archive: core,

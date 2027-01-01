@@ -5,6 +5,11 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hash, releaseBytes } from "./release-bytes.js";
 import {
+  releaseContract,
+  releaseSemver,
+  releaseVersion,
+} from "./release-coordinates.js";
+import {
   corePackage,
   nativeReleasePackages,
   nativeReleasePlatforms,
@@ -107,6 +112,78 @@ export function verifyRestoreReadiness(restore, artifact, acceptedAt) {
     assert.equal(result.checkAndFormat, true);
     assert.match(result.originalsSha256, /^[a-f0-9]{64}$/u);
   }
+}
+
+/** A first-party release rehearses the preceding qualified core installed
+ * under its original lock. Keep historical native restore validation separate. */
+export function verifyFirstPartyRestoreReadiness(
+  restore,
+  artifact,
+  acceptedAt,
+  priorVersion,
+) {
+  assert.deepEqual(Object.keys(restore).sort(), [
+    "artifact",
+    "kind",
+    "observedAssignments",
+    "observedAssignmentsSha256",
+    "platforms",
+  ]);
+  assert.equal(restore.kind, "measured-core-restore");
+  const prior = restore.artifact;
+  assert.deepEqual(Object.keys(prior).sort(), [
+    "coreIntegrity",
+    "coreSha256",
+    "manifestSha256",
+    "source",
+    "version",
+  ]);
+  releaseVersion(prior.version, { stable: true });
+  assert.equal(prior.version, priorVersion);
+  assert.equal(releaseContract(prior.version).kind, "core-only");
+  assert.ok(releaseSemver.lt(prior.version, artifact.version));
+  assert.match(prior.source, /^[a-f0-9]{40}$/u);
+  for (const key of ["manifestSha256", "coreSha256"])
+    assert.match(prior[key], /^[a-f0-9]{64}$/u);
+  assert.match(prior.coreIntegrity, /^sha512-[A-Za-z0-9+/]{86}==$/u);
+
+  assert.deepEqual(Object.keys(restore.platforms).sort(), [
+    "linux-x64",
+    "win32-x64",
+  ]);
+  for (const result of Object.values(restore.platforms)) {
+    assert.deepEqual(Object.keys(result).sort(), [
+      "checkAndFormat",
+      "freshInstall",
+      "offlineLockReplay",
+      "originalsSha256",
+    ]);
+    assert.equal(result.freshInstall, true);
+    assert.equal(result.offlineLockReplay, true);
+    assert.equal(result.checkAndFormat, true);
+    assert.match(result.originalsSha256, /^[a-f0-9]{64}$/u);
+  }
+  assert.notEqual(
+    restore.platforms["linux-x64"].originalsSha256,
+    restore.platforms["win32-x64"].originalsSha256,
+  );
+  assert.equal(typeof restore.observedAssignments, "string");
+  const bytes = Buffer.from(restore.observedAssignments);
+  assert.ok(bytes.length <= 65_536);
+  assert.match(restore.observedAssignmentsSha256, /^[a-f0-9]{64}$/u);
+  assert.equal(hash(bytes), restore.observedAssignmentsSha256);
+  const readback = JSON.parse(bytes);
+  const observed = Date.parse(readback.observedAt);
+  assert.ok(Number.isFinite(observed) && observed <= Date.parse(acceptedAt));
+  assert.deepEqual(readback, {
+    schemaVersion: 2,
+    kind: "pre-stage-core-restore-readback",
+    observedAt: readback.observedAt,
+    candidate: artifact,
+    restore: prior,
+    assignments: { [corePackage]: prior.version },
+  });
+  return prior;
 }
 
 if (

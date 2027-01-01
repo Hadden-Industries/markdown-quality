@@ -4,8 +4,9 @@
 // 58a306013d3701f59dfe34341e96fac5a011e3ed. Copyright 2026 Hadden Industries Ltd.
 // Original MIT terms retained in LICENSES/MIT-universal-ontology.txt.
 import { parse } from "./analysis.js";
+import { diagnosticPosition } from "./markdown-inlines.js";
 import { digest } from "./contracts.js";
-/** Snapper prose policy does not own lines consisting entirely of literal content. */
+/** Sentence policy does not own lines consisting entirely of literal content. */
 function literalOnlyLines(text, syntax, memo) {
   const literal = new Set(),
     prose = new Set();
@@ -22,12 +23,20 @@ function literalOnlyLines(text, syntax, memo) {
       return;
     }
     if (node.type === "text" && node.value.trim()) {
-      for (
-        let line = node.position.start.line;
-        line <= node.position.end.line;
-        line++
-      )
-        prose.add(line);
+      const range = diagnosticPosition(node);
+      if (!range) return;
+      if (range.start.line === range.end.line) prose.add(range.start.line);
+      else {
+        // A text node can start with the newline after a multiline literal.
+        // Count only nonempty parts on each physical row, independently
+        // of any newline introduced by decoding a character reference.
+        const rows = text
+          .slice(range.start.offset, range.end.offset)
+          .split(/\r\n|\r|\n/u);
+        for (let i = 0; i < rows.length; i++)
+          if (i === 0 ? rows[i].trim() : /[^>\s]/u.test(rows[i]))
+            prose.add(range.start.line + i);
+      }
     }
     for (const child of node.children ?? []) visit(child);
   }
@@ -57,7 +66,7 @@ function admittedLiteralLines(text, syntax, snapshot) {
     return new Set(snapshot.lines);
   return literalOnlyLines(text, syntax);
 }
-// Requalified against 0.11.9. Owner approval: this chat, 2026-10-05.
+// Keep the narrow historical list-continuation check independent of formatting.
 // Mirrors OwlAPI's narrow container boundary and continuation recheck approach.
 function listItem(line = "") {
   let offset = 0,
@@ -103,7 +112,7 @@ export async function checkProseGroup(
     const uniqueOwners = [...new Set(owners)];
     observer?.start(uniqueOwners);
     const started = performance.now();
-    let snapperMilliseconds = 0;
+    let sentenceMilliseconds = 0;
     try {
       return await engine.checkGroup(
         inputs.map((input) => input.text),
@@ -111,7 +120,7 @@ export async function checkProseGroup(
           start: (indices) =>
             observer.start([...new Set(indices.map((index) => owners[index]))]),
           finish: (indices, elapsed) => {
-            snapperMilliseconds += elapsed;
+            sentenceMilliseconds += elapsed;
             observer.finish(
               [...new Set(indices.map((index) => owners[index]))],
               elapsed,
@@ -125,7 +134,7 @@ export async function checkProseGroup(
       checkMilliseconds += elapsed;
       observer?.finish(
         uniqueOwners,
-        Math.max(0, elapsed - snapperMilliseconds),
+        Math.max(0, elapsed - sentenceMilliseconds),
       );
     }
   }
@@ -181,7 +190,7 @@ export async function checkProseGroup(
         pendingBytes += bytes;
       }
     } finally {
-      // Snapper groups already charge their participants. Attribute owned snippet
+      // Sentence check groups already charge their participants. Attribute owned snippet
       // extraction separately, including time between successive rechecks.
       observer?.finish(
         [owner],

@@ -39,7 +39,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 6
+      "const": 7
     },
     "package": {
       "type": "object",
@@ -64,25 +64,20 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "prettier",
-        "eslint",
-        "eslintMarkdown",
-        "snapper"
+        "markdownLayout",
+        "markdownLint",
+        "sentenceLayout"
       ],
       "properties": {
-        "prettier": {
+        "markdownLayout": {
           "type": "string",
           "minLength": 1
         },
-        "eslint": {
+        "markdownLint": {
           "type": "string",
           "minLength": 1
         },
-        "eslintMarkdown": {
-          "type": "string",
-          "minLength": 1
-        },
-        "snapper": {
+        "sentenceLayout": {
           "type": "string",
           "minLength": 1
         }
@@ -240,7 +235,7 @@
       "required": [
         "dialect",
         "frontmatter",
-        "eslintRules",
+        "markdownRules",
         "formatter",
         "sentenceLayout",
         "analyzerLimits"
@@ -257,7 +252,7 @@
             "json"
           ]
         },
-        "eslintRules": {
+        "markdownRules": {
           "type": "object"
         },
         "formatter": {
@@ -508,8 +503,8 @@
           "source": {
             "enum": [
               "formatter",
-              "snapper",
-              "eslint",
+              "sentence",
+              "markdown",
               "links",
               "quality",
               "normalize"
@@ -894,5 +889,5 @@
       }
     }
   },
-  "$id": "urn:hadden-industries:markdown-quality:result:6"
+  "$id": "urn:hadden-industries:markdown-quality:result:7"
 }

@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { hash } from "./release-bytes.js";
 import { native } from "./commands.js";
 import {
+  ownerDecisionSchemaVersions,
   verifyReleaseAcceptance,
   verifyReviewedCandidate,
 } from "./release-acceptance.js";
 import { releaseCommit } from "./release-qualification.js";
-import { releaseContract, releaseStageChannel } from "./release-coordinates.js";
+import { releaseStageChannel } from "./release-coordinates.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -127,7 +128,7 @@ export function admitOwnerDispatch(
   );
   assert.equal(
     decision.schemaVersion,
-    releaseContract(release.version).kind === "core-only" ? 3 : 2,
+    ownerDecisionSchemaVersions(release.version).at(-1),
     "New staging requires the current owner decision",
   );
   if (!env.RECOVERY_RUN || decision.channel !== undefined)

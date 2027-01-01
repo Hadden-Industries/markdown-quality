@@ -31,6 +31,18 @@ export function spawnSync(executable, args, options = {}) {
     stderr: "",
   });
   const name = basename(executable).replace(/\.exe$/u, "");
+  const historical = state.historicalController;
+  // The cold v4 witness models the original controller's package version
+  // independently of the current checkout. Git ancestry and delta stay real.
+  if (
+    historical &&
+    name === "git" &&
+    args.length === 3 &&
+    args[0] === "--no-replace-objects" &&
+    args[1] === "show" &&
+    args[2] === `${historical.source}:package.json`
+  )
+    return ok({ version: historical.version });
   if (
     name === "git" &&
     ["archive", "show", "rev-list", "diff"].includes(

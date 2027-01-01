@@ -1,11 +1,11 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:hadden-industries:markdown-quality:execution:3",
+  "$id": "urn:hadden-industries:markdown-quality:execution:4",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 3
+      "const": 4
     },
     "resourceLimitMode": {
       "enum": [
@@ -50,7 +50,7 @@
       "properties": {
         "packageVersion": {
           "type": "string",
-          "pattern": "^4\\."
+          "pattern": "^5\\."
         },
         "sourceCommitId": {
           "type": "string",

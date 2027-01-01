@@ -70,7 +70,7 @@ test("official normalization fixtures are the unchanged Unicode data files", () 
   }
 });
 
-// Supported Node lines bundle different ICU releases: 22.13.0 has Unicode 16.0, and
+// Supported Node lines bundle different ICU releases: the minimum has Unicode 16.0, and
 // the latest 22.x, 24.x and 26.x have Unicode 17.0. A runtime must match a fixture.
 const runtimeUnicode = process.versions.unicode;
 const entry = manifest.find(

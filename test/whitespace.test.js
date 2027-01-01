@@ -193,14 +193,19 @@ test("trimming beside an escaped slash must not manufacture a new hard break", a
   const input = "Alpha.\\ \nBeta.\n";
   const root = consumer(t, { "a.md": input });
   const result = await runQuality({ root, mode: "format" });
-  assert.equal(result.exitCode, 1, JSON.stringify(result));
+  assert.equal(result.exitCode, 0, JSON.stringify(result));
   assert.deepEqual(result.errors, []);
-  assert.ok(result.diagnostics.some((d) => d.rule === "trailing-whitespace"));
+  assert.deepEqual(
+    result.diagnostics
+      .filter((d) => d.rule === "trailing-whitespace")
+      .map((d) => [d.source, d.line, d.column, d.severity]),
+    [["formatter", 1, 8, "info"]],
+  );
   assert.deepEqual(result.writtenPaths, []);
-  assert.equal(result.operationStatus, "refused");
+  assert.equal(result.operationStatus, "completed");
   assert.deepEqual(
     result.documentResults.map((record) => record.writeStatus),
-    ["refused"],
+    ["unchanged"],
   );
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), input);
 });

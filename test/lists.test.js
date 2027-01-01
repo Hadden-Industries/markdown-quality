@@ -5,7 +5,7 @@ import { runQuality } from "../src/quality.js";
 import { consumer } from "./helpers.js";
 import { createDocumentAnalyzer } from "../src/document-analysis.js";
 import { loadConfiguration } from "../src/configuration.js";
-import { resolveSnapperTool } from "../src/snapper-tool.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
 test("adjacent, quoted ordered and continued task items preserve valid prose", async (t) => {
   for (const text of [
     "- First.\n- Second.\n",
@@ -20,7 +20,7 @@ test("adjacent, quoted ordered and continued task items preserve valid prose", a
 test("quoted item exceptions retain genuine fused item and continuation prose", async (t) => {
   const analyzer = createDocumentAnalyzer(
     loadConfiguration({ root: consumer(t) }),
-    resolveSnapperTool(),
+    resolveEngineTool(),
   );
   t.after(() => analyzer.close());
   const check = async (text) =>

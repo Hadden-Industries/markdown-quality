@@ -33,8 +33,9 @@ export function qualificationRequestLimit(mode, { platforms, runtimes }) {
   // and after the ZIP, plus the ZIP endpoint and its possible storage redirect.
   const transfer = 5;
   // The reference job binds the archive and seed; every lane binds its
-  // installed proof. Package/seed bytes are opened once per CI admission.
-  const ciOriginals = (lanes + 2) * transfer + (lanes + 1) * checks;
+  // installed proof. Each reference lane also owns a measured ZIP; its ACK
+  // shares the same completed check.
+  const ciOriginals = (lanes + platforms + 2) * transfer + (lanes + 1) * checks;
   switch (mode) {
     case "archive": {
       const artifacts = 2 * lanes + 3 * platforms + 4;

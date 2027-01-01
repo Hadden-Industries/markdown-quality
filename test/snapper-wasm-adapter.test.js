@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  cpSync,
-  mkdirSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -60,35 +54,36 @@ test("the same Snapper adapter refuses all work after a benign runtime error", a
   }
 });
 
-test("missing and conflicting declared versions return the same structured SDK and CLI failure", (t) => {
+test("the historical v4 adapter still rejects conflicting or missing declarations independently of v5", (t) => {
   const checkout = fileURLToPath(new URL("../", import.meta.url));
-  const text = "One sentence. Another sentence.\n";
-  const root = consumer(t, { "a.md": text });
+  const root = consumer(t);
   const packageRoot = join(root, "core");
   mkdirSync(packageRoot);
-  for (const name of ["src", "schemas", "assets", "package.json"])
+  for (const name of ["src", "assets", "package.json"])
     cpSync(join(checkout, name), join(packageRoot, name), { recursive: true });
-  symlinkSync(
-    join(checkout, "node_modules"),
-    join(packageRoot, "node_modules"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
   const path = join(packageRoot, "assets", "tool-manifest.json");
   const original = JSON.parse(readFileSync(path, "utf8"));
   const sdk = join(root, "version-sdk.mjs");
-  const quality = pathToFileURL(join(packageRoot, "src", "quality.js")).href;
+  const tool = pathToFileURL(join(packageRoot, "src", "snapper-tool.js")).href;
   writeFileSync(
     sdk,
     [
-      "import { runQuality, validateQualityResult } from " +
-        JSON.stringify(quality) +
+      "import {admitSnapperVersion,provisionalSnapperVersion} from " +
+        JSON.stringify(tool) +
         ";",
-      'const result = await runQuality({ root:process.argv[2], mode:"format", files:["a.md"] });',
-      "validateQualityResult(result);",
-      "console.log(JSON.stringify(result));",
-      "process.exitCode = result.exitCode;",
+      "try {console.log(JSON.stringify({version:admitSnapperVersion()}));} catch(error){console.log(JSON.stringify({version:provisionalSnapperVersion,code:error.code}));process.exitCode=2;}",
     ].join("\n"),
   );
+  function readVersion(status) {
+    const run = spawnSync(process.execPath, [sdk], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: fixtureCommandTimeoutMs,
+    });
+    assert.ifError(run.error);
+    assert.equal(run.status, status, run.stdout + run.stderr);
+    return JSON.parse(run.stdout);
+  }
   const versions = [
     [
       "unavailable-absent",
@@ -160,48 +155,17 @@ test("missing and conflicting declared versions return the same structured SDK a
     const manifest = structuredClone(original);
     change(manifest);
     writeFileSync(path, JSON.stringify(manifest));
-    const output = [];
-    for (const args of [
-      [sdk, root],
-      [
-        join(packageRoot, "src", "cli.js"),
-        "format",
-        "--write",
-        "--root",
-        root,
-        "--json",
-        "--",
-        "a.md",
-      ],
-    ]) {
-      const outcome = spawnSync(process.execPath, args, {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: fixtureCommandTimeoutMs,
-      });
-      assert.ifError(outcome.error);
-      assert.equal(outcome.status, 2, name + ": " + outcome.stderr);
-      const report = JSON.parse(outcome.stdout);
-      assert.equal(report.errors[0].code, "TOOL_VERSION", name);
-      assert.equal(
-        report.tools.snapper,
-        name.startsWith("unavailable-")
+    assert.deepEqual(
+      readVersion(2),
+      {
+        code: "TOOL_VERSION",
+        version: name.startsWith("unavailable-")
           ? "unavailable"
           : original.engine.version,
-      );
-      assert.deepEqual(report.writtenPaths, []);
-      assert.equal(readFileSync(join(root, "a.md"), "utf8"), text);
-      output.push(report);
-    }
-    assert.deepEqual(output[0], output[1], name);
+      },
+      name,
+    );
   }
   writeFileSync(path, JSON.stringify(original));
-  const valid = spawnSync(process.execPath, [sdk, root], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: fixtureCommandTimeoutMs,
-  });
-  assert.ifError(valid.error);
-  assert.equal(valid.status, 0, valid.stderr);
-  assert.equal(JSON.parse(valid.stdout).tools.snapper, original.engine.version);
+  assert.deepEqual(readVersion(0), { version: original.engine.version });
 });

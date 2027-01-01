@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { opendirSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, relative, sep, dirname } from "node:path";
-import picomatch from "picomatch";
 import { readBoundedFile, safePath } from "./consumer-root.js";
 import { fail, exceeds, decode } from "./contracts.js";
+import { compilePathPattern, exclusionMatch } from "./path-pattern.js";
+import {
+  isCanonicalRelativePath,
+  hasUnsupportedDialect,
+} from "./canonical-path.js";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { defaultExecutionLimits } from "./resource-controls.js";
-import {
-  packageConfigurationDefaults,
-  refusedDialectExtensions,
-} from "./preset.js";
+import { packageConfigurationDefaults } from "./preset.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
 import {
-  isOperationalEntry,
+  createOperationalObserver,
   operationalBoundary,
 } from "./operational-boundaries.js";
 export { bindGitExecutable } from "./host-git.js";
@@ -31,9 +32,14 @@ export function defaultReconciliationInventory(root, files, inventory) {
   }
 }
 
-function selectedPath(root, file) {
+function selectedPath(root, file, admitDirectory, operationalObserver) {
   try {
-    return safePath(root, file, { file: true, document: true });
+    return safePath(root, file, {
+      file: true,
+      document: true,
+      admitDirectory,
+      operationalObserver,
+    });
   } catch (error) {
     if (error.code === "ENOENT")
       fail("MISSING_DOCUMENT", "Selected document is missing: " + file);
@@ -43,21 +49,31 @@ function selectedPath(root, file) {
 
 /** Canonical repository-relative spelling shared by selection and link targets. */
 export function canonicalRelativePath(path) {
-  if (
-    typeof path !== "string" ||
-    path.startsWith("/") ||
-    path.includes("\\") ||
-    path
-      .split("/")
-      .some((part) => part === ".." || part === "." || part === "") ||
-    path.includes(":") ||
-    path.includes("\0")
-  )
+  if (!isCanonicalRelativePath(path))
     fail("UNSAFE_PATH", "Expected a canonical repository-relative path.");
   return path;
 }
 
-const markdownPaths = new WeakMap();
+const includePolicies = new WeakMap();
+
+function includePolicy(include) {
+  if (!includePolicies.has(include)) {
+    const patterns = include.map((pattern, index) =>
+      compilePathPattern(pattern, `include[${index}]`),
+    );
+    const includes = (path) => patterns.some((matches) => matches(path));
+    const markdownPath = (path) => {
+      if (path.endsWith(".md")) return true;
+      const slash = path.lastIndexOf("/") + 1;
+      const dot = path.lastIndexOf(".");
+      // NUL never occurs in an admitted pattern, so only a wildcard matches the probe.
+      const probe = (dot > slash ? path.slice(0, dot) : path) + ".\0";
+      return patterns.some((matches) => matches(path) && !matches(probe));
+    };
+    includePolicies.set(include, { includes, markdownPath });
+  }
+  return includePolicies.get(include);
+}
 
 /** Whether discovery treats a root-relative path as Markdown: every `.md` path, plus a
  * path an include pattern names specifically. A pattern opts in another extension or
@@ -69,20 +85,17 @@ const markdownPaths = new WeakMap();
 export function markdownPathPredicate(
   include = packageConfigurationDefaults.include,
 ) {
-  if (!markdownPaths.has(include)) {
-    const patterns = include.map((pattern) =>
-      picomatch(pattern, { dot: true }),
+  return includePolicy(include).markdownPath;
+}
+
+/** Dependencies can bypass ordinary exclusions, but the parser still requires GFM. */
+function assertSupportedDialect(path) {
+  if (hasUnsupportedDialect(path))
+    fail(
+      "UNSUPPORTED_DIALECT",
+      "Selected file uses a Markdown dialect that is not GitHub Flavored Markdown: " +
+        path,
     );
-    markdownPaths.set(include, (path) => {
-      if (path.endsWith(".md")) return true;
-      const slash = path.lastIndexOf("/") + 1;
-      const dot = path.lastIndexOf(".");
-      // NUL never occurs in an admitted pattern, so only a wildcard matches the probe.
-      const probe = (dot > slash ? path.slice(0, dot) : path) + ".\0";
-      return patterns.some((matches) => matches(path) && !matches(probe));
-    });
-  }
-  return markdownPaths.get(include);
 }
 
 /** One path decision, including ancestor exclusions previously applied only by walking.
@@ -92,16 +105,15 @@ export function markdownPathPredicate(
  * checked as Markdown whatever its extension unless an exclusion omits it, and a named
  * or specifically included non-GFM dialect such as MDX is refused, never omitted.
  */
-export function createPathDecision(config) {
-  const included = picomatch(config.include, { dot: true });
-  const markdownPath = markdownPathPredicate(config.include);
-  const exclusions = config.exclude.map((pattern) => ({
+export function createPathDecision(config, platform = process.platform) {
+  const { includes, markdownPath } = includePolicy(config.include);
+  const exclusions = config.exclude.map((pattern, index) => ({
     pattern,
-    matches: picomatch(pattern, { dot: true }),
+    matches: compilePathPattern(pattern, `exclude[${index}]`),
   }));
   const decide = (path, { explicit = false } = {}) => {
     canonicalRelativePath(path);
-    const boundary = operationalBoundary(path);
+    const boundary = operationalBoundary(path, platform);
     if (boundary !== undefined) {
       if (explicit)
         fail(
@@ -115,31 +127,19 @@ export function createPathDecision(config) {
         matchedPath: boundary,
       };
     }
-    const parts = path.split("/");
-    const subjects = [
-      path,
-      ...parts
-        .slice(0, -1)
-        .map((_, index) => parts.slice(0, index + 1).join("/") + "/"),
-    ];
-    for (const { pattern, matches } of exclusions)
-      for (const subject of subjects)
-        if (matches(subject))
-          return { path, decision: "excluded", pattern, matchedPath: subject };
-    if (!explicit && (!markdownPath(path) || !included(path)))
+    for (const { pattern, matches } of exclusions) {
+      const matchedPath = exclusionMatch(path, matches);
+      if (matchedPath !== undefined)
+        return { path, decision: "excluded", pattern, matchedPath };
+    }
+    if (!explicit && (!markdownPath(path) || !includes(path)))
       return {
         path,
         decision: "not-included",
         pattern: null,
         matchedPath: null,
       };
-    const name = parts.at(-1).toLowerCase();
-    if (refusedDialectExtensions.some((extension) => name.endsWith(extension)))
-      fail(
-        "UNSUPPORTED_DIALECT",
-        "Selected file uses a Markdown dialect that is not GitHub Flavored Markdown: " +
-          path,
-      );
+    assertSupportedDialect(path);
     return { path, decision: "selected", pattern: null, matchedPath: null };
   };
   decide.markdownPath = markdownPath;
@@ -153,31 +153,33 @@ export function readGitInventory(
   gitExecutablePath,
   decide,
   executionLimits = defaultExecutionLimits,
+  trackedStages,
 ) {
   gitExecutablePath = bindGitExecutable(root, gitExecutablePath);
-  let bytes;
-  try {
-    bytes = readGit(
-      gitExecutablePath,
-      root,
-      ["ls-files", "--cached", "--stage", "-z"],
-      {
-        timeoutMs: executionLimits.gitTimeoutMs,
-        maxOutputBytes:
-          executionLimits.maxGitInventoryOutputBytes === undefined
-            ? budgets.maxInventoryBytes
-            : executionLimits.maxGitInventoryOutputBytes,
-      },
-    );
-  } catch {
-    fail("INVENTORY_FAILED", "Cannot read bounded native Git inventory.");
-  }
+  const bytes = readGit(
+    gitExecutablePath,
+    root,
+    ["ls-files", "--cached", "--stage", "-z"],
+    {
+      timeoutMs: executionLimits.gitTimeoutMs,
+      checkpoint: executionLimits.checkpoint,
+      maxOutputBytes:
+        executionLimits.maxGitInventoryOutputBytes === undefined
+          ? budgets.maxInventoryBytes
+          : executionLimits.maxGitInventoryOutputBytes,
+    },
+  );
   const paths = [];
   for (const record of decode(bytes).split("\0").filter(Boolean)) {
+    executionLimits.checkpoint?.();
     const match = /^(\d+) ([a-f0-9]+) ([0-3])\t([\s\S]+)$/u.exec(record);
     if (!match || match[3] !== "0")
       fail("INVENTORY_FAILED", "Conflicted or invalid Git inventory.");
     if ((decide?.markdownPath ?? markdownPathPredicate())(match[4])) {
+      // Private reverse snapshots also bind mode and index object, neither of
+      // which belongs in the public path-decision report.
+      if (trackedStages && decide(match[4]).decision === "selected")
+        trackedStages.push(record);
       paths.push(match[4]);
       if (exceeds(paths.length, budgets.maxPathsPerSelectionStage))
         fail(
@@ -198,12 +200,26 @@ export function readGitInventory(
   return [...new Set(paths)].sort();
 }
 
-export async function selectDocuments(
+/** Snapshot physical discovery synchronously so guarded writers can verify it before publication. */
+export function selectDocuments(
   context,
   files,
-  { reconciliationInventory, gitExecutablePath } = {},
+  {
+    reconciliationInventory,
+    gitExecutablePath,
+    gitLimits,
+    explicitRead = false,
+    utf8Order = false,
+    admitDirectory,
+    discovery,
+    stagedPath,
+    trackedStages,
+    operationalObserver,
+  } = {},
 ) {
   const { root, config } = context;
+  const checkpoint = gitLimits?.checkpoint;
+  checkpoint?.();
   let inventory = defaultReconciliationInventory(
     root,
     files,
@@ -226,8 +242,14 @@ export async function selectDocuments(
     !Array.isArray(inventory)
   )
     fail("INVALID_INVENTORY", "Inventory must be Git or canonical path data.");
-  const decide = createPathDecision(config);
-  let visited = 0;
+  const decide =
+    discovery ??
+    createPathDecision(explicitRead ? { ...config, exclude: [] } : config);
+  operationalObserver ??= createOperationalObserver(
+    budgets,
+    checkpoint,
+    stagedPath,
+  );
   const candidates = [];
   let candidateBytes = 0;
   function addCandidate(path) {
@@ -237,34 +259,29 @@ export async function selectDocuments(
     candidates.push(path);
   }
   function walk(dir) {
-    const directory = opendirSync(dir);
-    try {
-      for (let entry; (entry = directory.readSync()) !== null;) {
-        if (exceeds(++visited, budgets.maxEnumeratedEntries))
-          fail("SELECTION_LIMIT", "Directory entry limit exceeded.");
-        if (isOperationalEntry(dir, entry.name)) continue;
-        const path = join(dir, entry.name);
-        const markdown = () =>
-          decide.markdownPath(relative(root, path).split(sep).join("/"));
-        if (entry.isSymbolicLink()) {
-          if (markdown()) addCandidate(path);
-          continue;
-        }
-        if (entry.isDirectory()) {
-          // Enumerate names (never excluded file bytes) so omission provenance is complete.
-          walk(path);
-        } else if (entry.isFile() && markdown()) addCandidate(path);
+    operationalObserver.visit(dir, (entry) => {
+      const path = join(dir, entry.name);
+      const markdown = () =>
+        decide.markdownPath(relative(root, path).split(sep).join("/"));
+      if (entry.isSymbolicLink()) {
+        if (markdown()) addCandidate(path);
+        return;
       }
-    } finally {
-      directory.closeSync();
-    }
+      if (entry.isDirectory()) {
+        // Enumerate names (never excluded file bytes) so omission provenance is complete.
+        admitDirectory?.(path);
+        walk(path);
+      } else if (entry.isFile() && markdown()) addCandidate(path);
+    });
   }
   if (files === undefined) walk(root);
   else
     for (const file of files) {
+      checkpoint?.();
       decide(file, { explicit: true });
       addCandidate(join(root, file));
     }
+  checkpoint?.();
   const tracked =
     inventory === "git"
       ? readGitInventory(
@@ -272,7 +289,8 @@ export async function selectDocuments(
           budgets,
           gitExecutablePath,
           decide,
-          context.resources?.executionLimits,
+          gitLimits ?? context.resources?.executionLimits,
+          trackedStages,
         )
       : inventory;
   if (
@@ -287,22 +305,29 @@ export async function selectDocuments(
       "INVALID_INVENTORY",
       "Inventory reconciliation requires a full bounded request.",
     );
-  const accounting = (tracked ?? []).map((path) => decide(path));
+  const accounting = (tracked ?? []).map((path) => {
+    checkpoint?.();
+    return decide(path);
+  });
   for (const item of accounting) {
+    checkpoint?.();
     if (item.decision === "operational-boundary") continue;
-    if (item.decision === "selected") selectedPath(root, item.path);
+    if (item.decision === "selected" && item.path !== context.logicalPath)
+      selectedPath(root, item.path, admitDirectory, operationalObserver);
     addCandidate(join(root, item.path));
   }
   const selected = [],
     omissions = [];
   for (const path of [...new Set(candidates)].sort()) {
+    checkpoint?.();
     const rel = relative(root, path).split(sep).join("/");
     const decision = decide(rel, { explicit: files !== undefined });
     if (decision.decision !== "selected") {
       const { decision: reason, ...details } = decision;
       omissions.push({ ...details, reason });
     } else {
-      selectedPath(root, rel);
+      if (rel !== context.logicalPath)
+        selectedPath(root, rel, admitDirectory, operationalObserver);
       selected.push(rel);
     }
   }
@@ -312,6 +337,12 @@ export async function selectDocuments(
       omissions.push({ ...details, reason });
     }
   omissions.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  // The CLI commits and acknowledges physical identities in UTF-8 byte order.
+  if (utf8Order)
+    selected.sort((a, b) => {
+      checkpoint?.();
+      return Buffer.compare(Buffer.from(a), Buffer.from(b));
+    });
   if (exceeds(selected.length, budgets.maxPathsPerSelectionStage))
     fail("SELECTION_LIMIT", "Document count limit exceeded.");
   return {
@@ -328,16 +359,35 @@ export function readDocument(
   root,
   file,
   budgets = defaultAnalyzerLimits,
-  { allowHardLinks = true } = {},
+  {
+    allowHardLinks = true,
+    admitDirectory,
+    maximumSourceBytes = null,
+    checkpoint,
+    operationalObserver = createOperationalObserver(budgets, checkpoint),
+  } = {},
 ) {
+  assertSupportedDialect(file);
+  const transformBound =
+    maximumSourceBytes !== null &&
+    (budgets.maxDocumentBytes === null ||
+      maximumSourceBytes < budgets.maxDocumentBytes);
   try {
     const admitted = readBoundedFile(
       root,
       file,
-      budgets.maxDocumentBytes,
-      "DOCUMENT_LIMIT",
-      "Document exceeds the size limit.",
-      { allowHardLinks, document: true },
+      transformBound ? maximumSourceBytes : budgets.maxDocumentBytes,
+      transformBound ? "TRANSFORM_LIMIT" : "DOCUMENT_LIMIT",
+      transformBound
+        ? "Transform exceeds maximumSourceBytes."
+        : "Document exceeds the size limit.",
+      {
+        allowHardLinks,
+        document: true,
+        admitDirectory,
+        checkpoint,
+        operationalObserver,
+      },
     );
     return {
       ...admitted,

@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { defaultAnalyzerLimits } from "./analyzer-limits.js";
 import { fail } from "./contracts.js";
+import { synchronousTimeout } from "./execution-deadline.js";
 import { fileIdentity } from "./regular-file.js";
 
 /** Observe a real directory without restricting intentionally mounted storage. */
@@ -37,10 +38,15 @@ export function verifyPrivateDirectory(path, identity) {
 }
 
 /** Establish private, inheritable access while an exclusively created directory is empty. */
-export function protectEmptyDirectory(path, budgets = defaultAnalyzerLimits) {
+export function protectEmptyDirectory(
+  path,
+  budgets = defaultAnalyzerLimits,
+  checkpoint,
+) {
   const identity = directoryIdentity(path);
   if (readdirSync(path).length) throw Error("Private directory must be empty.");
-  if (process.platform === "win32") restrictWindowsAccess(path, budgets);
+  if (process.platform === "win32")
+    restrictWindowsAccess(path, budgets, checkpoint);
   else chmodSync(path, 0o700);
   verifyPrivateDirectory(path, identity);
   if (readdirSync(path).length)
@@ -49,16 +55,17 @@ export function protectEmptyDirectory(path, budgets = defaultAnalyzerLimits) {
 }
 
 /** Create a fresh private output without changing access to the existing parent. */
-export function createPrivateDirectory(path, budgets) {
+export function createPrivateDirectory(path, budgets, checkpoint) {
   const parent = dirname(path);
   const parentIdentity = directoryIdentity(parent);
+  checkpoint?.();
   mkdirSync(path, { mode: 0o700 });
   if (directoryIdentity(parent) !== parentIdentity)
     throw Error("Private directory parent changed.");
-  return protectEmptyDirectory(path, budgets);
+  return protectEmptyDirectory(path, budgets, checkpoint);
 }
 
-function restrictWindowsAccess(path, budgets) {
+function restrictWindowsAccess(path, budgets, checkpoint) {
   const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
   if (!systemRoot || !isAbsolute(systemRoot))
     throw Error("No system directory.");
@@ -90,10 +97,14 @@ function restrictWindowsAccess(path, budgets) {
       },
       shell: false,
       windowsHide: true,
-      timeout: budgets.privateDirectoryAccessTimeoutMs ?? 0,
+      timeout: synchronousTimeout(
+        budgets.privateDirectoryAccessTimeoutMs,
+        checkpoint,
+      ),
       maxBuffer: budgets.maxPrivateDirectoryCommandOutputBytes ?? Infinity,
     },
   );
+  checkpoint?.();
   if (result.error?.code === "ETIMEDOUT")
     throw Error("Private access deadline exceeded.");
   if (result.error || result.signal || result.status !== 0) {

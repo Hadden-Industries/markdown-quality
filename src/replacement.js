@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createOperationalObserver } from "./operational-boundaries.js";
 import {
   openSync,
   closeSync,
@@ -18,7 +19,20 @@ import { directoryIdentity } from "./private-directory.js";
 import { fail } from "./contracts.js";
 import { fileIdentity } from "./regular-file.js";
 
-function unchanged(root, item, code = "PREIMAGE_CHANGED") {
+function unchanged(
+  root,
+  item,
+  checkpoint,
+  operationalObserver,
+  code = "PREIMAGE_CHANGED",
+) {
+  // Only failures of the preimage check imply a changed destination.
+  let inCheckpoint = false;
+  function checkRead() {
+    inCheckpoint = true;
+    checkpoint();
+    inCheckpoint = false;
+  }
   try {
     readBoundedFile(
       root,
@@ -26,9 +40,15 @@ function unchanged(root, item, code = "PREIMAGE_CHANGED") {
       item.observation.maxBytes,
       code,
       "File size changed before replacement.",
-      { document: true, expected: item.observation },
+      {
+        document: true,
+        operationalObserver,
+        expected: item.observation,
+        checkpoint: checkpoint && checkRead,
+      },
     );
-  } catch {
+  } catch (error) {
+    if (inCheckpoint || error.code === "SELECTION_LIMIT") throw error;
     fail(
       code,
       "File identity, permissions, or bytes changed before replacement.",
@@ -36,8 +56,14 @@ function unchanged(root, item, code = "PREIMAGE_CHANGED") {
   }
 }
 /** Admit only an unchanged single-link preimage using the original observation. */
-export function assertReplacementPreimage(root, item, changeCode) {
-  unchanged(root, item, changeCode);
+export function assertReplacementPreimage(
+  root,
+  item,
+  changeCode,
+  checkpoint,
+  operationalObserver,
+) {
+  unchanged(root, item, checkpoint, operationalObserver, changeCode);
   if (
     typeof process.getuid === "function" &&
     item.stat.uid !== BigInt(process.getuid())
@@ -63,19 +89,35 @@ function verifyTemporary(path, parentIdentity, temporaryIdentity) {
     );
 }
 
-function assertActive(signal) {
-  if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
-}
-
-/** Write the replacement privately, then revalidate the objects at the rename boundary. */
+/** Write privately, then revalidate at the rename boundary. Notify onPublished
+ * synchronously once the rename succeeds, even if observation or close then
+ * fails. Return the published identity and mode from the same open handle.
+ */
 export async function replaceDocument(
   root,
   item,
   output,
-  { signal, validateCommit } = {},
+  {
+    signal,
+    checkpoint,
+    budgets,
+    validateCommit,
+    onPublished,
+    onUncertain,
+  } = {},
 ) {
-  assertActive(signal);
-  assertReplacementPreimage(root, item);
+  function assertActive() {
+    checkpoint?.();
+    if (signal?.aborted) fail("CANCELLED", "Repair was cancelled.");
+  }
+  assertActive();
+  assertReplacementPreimage(
+    root,
+    item,
+    undefined,
+    assertActive,
+    createOperationalObserver(budgets, assertActive),
+  );
   const parent = dirname(item.path);
   const { parentIdentity } = item.observation;
   const temp = join(parent, `.markdown-quality-${randomUUID()}.tmp`);
@@ -85,6 +127,7 @@ export async function replaceDocument(
     temporaryIdentity,
     created = false;
   try {
+    assertActive();
     fd = openSync(temp, "wx", Number(item.stat.mode & 0o777n));
     created = true;
     const handle = fstatSync(fd, { bigint: true });
@@ -102,21 +145,60 @@ export async function replaceDocument(
         "The replacement pathname lost its opened file.",
       );
     temporaryIdentity = fileIdentity(named);
+    assertActive();
     writeFileSync(fd, output, "utf8");
+    assertActive();
     fchmodSync(fd, Number(item.stat.mode & 0o777n));
+    assertActive();
     fsyncSync(fd);
-    closeSync(fd);
-    fd = undefined;
+    const staged = fstatSync(fd, { bigint: true });
     if (signal) await yieldTurn();
-    assertActive(signal);
+    assertActive();
     // The preparation checkpoint can admit an already scheduled policy change.
     // Check observed dependencies on the same turn as the guarded rename.
-    validateCommit?.();
-    unchanged(root, item);
     verifyTemporary(temp, parentIdentity, temporaryIdentity);
-    assertActive(signal);
-    renameSync(temp, item.path);
+    const operationalObserver = createOperationalObserver(
+      budgets,
+      assertActive,
+      temp,
+    );
+    validateCommit?.(temp, operationalObserver);
+    assertActive();
+    unchanged(root, item, assertActive, operationalObserver);
+    verifyTemporary(temp, parentIdentity, temporaryIdentity);
+    assertActive();
+    try {
+      renameSync(temp, item.path);
+    } catch (error) {
+      // An intact staged name proves the move did not consume it. A lost
+      // rename response with no such proof leaves the destination uncertain.
+      try {
+        verifyTemporary(temp, parentIdentity, temporaryIdentity);
+      } catch {
+        created = false;
+        onUncertain?.();
+      }
+      throw error;
+    }
     created = false;
+    onPublished?.();
+    // NTFS can inherit a recently deleted destination's creation time on
+    // rename. Observe it on the held file, never on a possibly swapped path.
+    const published = fstatSync(fd, { bigint: true });
+    if (
+      published.dev !== staged.dev ||
+      published.ino !== staged.ino ||
+      published.size !== staged.size ||
+      published.mode !== staged.mode ||
+      published.nlink !== 1n ||
+      (process.platform !== "win32" &&
+        published.birthtimeNs !== staged.birthtimeNs)
+    )
+      fail("REPLACEMENT_CHANGED", "The published replacement changed.");
+    return {
+      identity: fileIdentity(published),
+      mode: String(published.mode),
+    };
   } finally {
     if (fd !== undefined) closeSync(fd);
     if (created) {

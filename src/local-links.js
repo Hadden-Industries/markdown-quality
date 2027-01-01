@@ -2,15 +2,30 @@
 // Repository-local link targets: containment, existence, exact path spelling and
 // fragment references. Nothing is fetched; site routes, directory index files and
 // extensionless targets are never inferred.
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import {
+  posix,
+  basename,
+  dirname,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { directoryIdentity } from "./private-directory.js";
+import { visitDirectoryEntries } from "./directory-entries.js";
+import { fileIdentity } from "./regular-file.js";
 import { contained } from "./path-containment.js";
 import {
   isOperationalEntry,
   operationalBoundary,
 } from "./operational-boundaries.js";
-import { exceeds, fail, diagnosticExcerpt } from "./contracts.js";
+import {
+  exceeds,
+  fail,
+  diagnosticExcerpt,
+  OperationError,
+} from "./contracts.js";
 import { collectAnchors, createFragmentResolver } from "./anchors.js";
 import { qualityRuleDefaults } from "./preset.js";
 import { markdownPathPredicate } from "./documents.js";
@@ -60,34 +75,46 @@ export function resolveLocalPath(root, from, rawPath, policy) {
 }
 
 /** Index each observed directory once, retaining live lstat checks per component. */
-export function createSpellingObserver(root, budgets) {
+export function createSpellingObserver(
+  root,
+  budgets,
+  admitDirectory,
+  stagedPath,
+  checkpoint,
+) {
   const entries = new Map();
   let observed = 0;
   function list(directory) {
     if (!entries.has(directory)) {
-      const names = readdirSync(directory);
-      observed += names.length;
-      if (exceeds(observed, budgets.maxEnumeratedEntries))
-        fail(
-          "LINK_LIMIT",
-          "Link target spelling observation exceeds the entry limit.",
-        );
+      // Match repository discovery's exclusion of our own pending replacement.
+      const stagedName =
+        stagedPath && dirname(stagedPath) === directory
+          ? basename(stagedPath)
+          : undefined;
+      const exact = new Set();
       const folded = new Map();
-      for (const name of names) {
+      visitDirectoryEntries(directory, checkpoint, ({ name }) => {
+        if (name === stagedName) return;
+        if (exceeds(++observed, budgets.maxEnumeratedEntries))
+          fail(
+            "LINK_LIMIT",
+            "Link target spelling observation exceeds the entry limit.",
+          );
+        exact.add(name);
         const key = name.toLowerCase();
         // A folded collision is ambiguous; exact spelling still takes precedence.
         folded.set(key, folded.has(key) ? null : name);
-      }
-      entries.set(directory, { exact: new Set(names), folded });
+      });
+      entries.set(directory, { exact, folded });
     }
     return entries.get(directory);
   }
   /** Return null for exact spelling, the expected root-relative spelling for a
    * unique case-insensitive match, or undefined when no entry matches.
    */
-  return function spelling(relativePath) {
+  return function spelling(relativePath, observe) {
     if (operationalBoundary(relativePath)) return undefined;
-    directoryIdentity(root);
+    let identity = directoryIdentity(root);
     const parts = relativePath.split("/").filter(Boolean);
     let directory = root;
     const expected = [];
@@ -106,15 +133,77 @@ export function createSpellingObserver(root, budgets) {
       directory = join(directory, name);
       // Never observe through a linked or non-directory component, even when it
       // was reached by a case-insensitive match the literal path check skipped.
-      const stat = lstatSync(directory);
+      const leaf = observe && index === parts.length - 1;
+      const stat = lstatSync(directory, leaf ? { bigint: true } : undefined);
       if (
         stat.isSymbolicLink() ||
         (index < parts.length - 1 && !stat.isDirectory())
       )
         return undefined;
       if (!contained(root, realpathSync(directory))) return undefined;
+      if (stat.isDirectory()) admitDirectory?.(directory);
+      if (leaf) identity = fileIdentity(stat);
     }
-    return mismatch ? expected.join("/") : null;
+    const actual = mismatch ? expected.join("/") : relativePath;
+    observe?.(actual, identity);
+    return mismatch ? actual : null;
+  };
+}
+
+// A conflicting observation stays invalid even if the original name returns.
+export function retainLinkTarget(targets, path, actual, identity) {
+  const previous = targets.get(path);
+  if (!previous) targets.set(path, { actual, identity });
+  else if (previous.actual !== actual || previous.identity !== identity)
+    previous.identity = null;
+}
+
+// An unsafe path is a target verdict. Other operation failures leave the
+// observation incomplete and must reach the caller unchanged.
+function propagateObservationFailure(error) {
+  if (error instanceof OperationError && error.code !== "UNSAFE_PATH")
+    throw error;
+}
+
+/** Recheck the original link spelling and leaf identity without opening assets.
+ * Already published documents have a stronger, handle-based output observation.
+ */
+export function createLinkTargetGuard(
+  root,
+  budgets,
+  { admitDirectory, checkpoint, published },
+) {
+  const targets = new Map();
+  return {
+    add(observations) {
+      for (const [path, { actual, identity }] of observations) {
+        checkpoint();
+        retainLinkTarget(targets, path, actual, identity);
+      }
+    },
+    recheck(stagedPath) {
+      const spelling = createSpellingObserver(
+        root,
+        budgets,
+        admitDirectory,
+        stagedPath,
+        checkpoint,
+      );
+      for (const [path, target] of targets) {
+        checkpoint();
+        let valid = false;
+        try {
+          spelling(path, (actual, identity) => {
+            valid =
+              target.actual === actual &&
+              (target.identity === identity || published(actual));
+          });
+        } catch (error) {
+          propagateObservationFailure(error);
+        }
+        if (!valid) fail("DEPENDENCY_CHANGED", "A local link target changed.");
+      }
+    },
   };
 }
 
@@ -192,6 +281,33 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
                 );
             }
           }
+        } else if (context.raw) {
+          // A relative URL can name the buffer itself even without a root.
+          let decoded;
+          try {
+            decoded = decodeURIComponent(target.rawPath);
+          } catch {
+            return;
+          }
+          if (
+            links &&
+            file !== null &&
+            !decoded.startsWith("/") &&
+            posix.join(posix.dirname(file), decoded) === file &&
+            target.rawFragment !== null
+          ) {
+            const verdict = target.malformedFragment
+              ? "missing"
+              : resolveFragment(target.fragment);
+            if (verdict !== "resolved")
+              fragmentFinding(
+                node,
+                file,
+                target.fragment ?? target.rawFragment,
+                verdict,
+                node.position.start,
+              );
+          }
         } else if (filesystem) checkTarget(node, target, links);
       }
     }
@@ -247,7 +363,9 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
         links &&
         target.rawFragment !== null &&
         stat.isFile() &&
-        markdownPathPredicate(config.include)(relativePath)
+        markdownPathPredicate(context.cliInclude ?? config.include)(
+          relativePath,
+        )
       ) {
         if (target.malformedFragment)
           push(
@@ -264,7 +382,8 @@ export function checkLocalLinks(context, tree, file, collector, spelling) {
             column: node.position.start.column,
           });
       }
-    } catch {
+    } catch (error) {
+      propagateObservationFailure(error);
       push(
         "links/local-target",
         "error",

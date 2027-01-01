@@ -93,7 +93,7 @@ export function acquireIndexedRelease(
   release,
   directory,
   gh = (args) => native("gh", args),
-  { materialize = true, retainedQualification } = {},
+  { materialize = true, retainedQualification, historical = false } = {},
 ) {
   assert.equal(release.draft, false);
   assert.equal(release.immutable, true);
@@ -149,12 +149,14 @@ export function acquireIndexedRelease(
     "Historical flat recovery requires the signed original qualification separately",
   );
   assert.equal(release.tag_name, `v${qualified.version}`);
+  if (historical) assert.deepEqual(qualified, retainedQualification);
   const verified = materialize
     ? materializeReleaseBundle(
         qualified,
         assets,
         logical,
         gitSource(qualified, process.cwd()),
+        { historical },
       )
     : outer;
   return { qualified, directory: assets, logical, assets: verified };

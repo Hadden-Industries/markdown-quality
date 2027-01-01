@@ -77,14 +77,45 @@ function assertCoreOnlyDependencies(metadata) {
       );
 }
 
+/** A first-party package must not ask npm to acquire any runtime provider. */
+export function assertFirstPartyDependencies(metadata) {
+  for (const section of [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
+  ]) {
+    const declared = metadata[section];
+    assert.ok(
+      declared === undefined ||
+        (declared !== null &&
+          typeof declared === "object" &&
+          !Array.isArray(declared) &&
+          Object.keys(declared).length === 0),
+      `Unexpected first-party package ${section}`,
+    );
+  }
+  for (const field of ["bundleDependencies", "bundledDependencies"]) {
+    assert.equal(
+      metadata[field],
+      undefined,
+      `Unexpected first-party package ${field}`,
+    );
+  }
+}
+
 /** Construct the same core consumed by npm packing and shipment inspection. */
 export function stageCore(root, core) {
   const metadata = JSON.parse(readOwned(root, "package.json"));
-  const manifest = JSON.parse(readOwned(root, "assets/tool-manifest.json"));
   const contract = releaseContract(metadata.version);
+  const manifest =
+    contract.backend === "first-party"
+      ? undefined
+      : JSON.parse(readOwned(root, "assets/tool-manifest.json"));
   if (contract.kind === "core-only") {
     assert.equal(metadata.name, corePackage);
-    assertCoreOnlyDependencies(metadata);
+    if (contract.backend === "first-party")
+      assertFirstPartyDependencies(metadata);
+    else assertCoreOnlyDependencies(metadata);
   }
   let entries = 0,
     bytes = 0;
@@ -119,7 +150,7 @@ export function stageCore(root, core) {
   mkdirSync(core);
   for (const path of metadata.files)
     cpSync(join(root, path), join(core, path), { recursive: true });
-  if (contract.kind === "core-only") verifyWasmAssets(core, manifest);
+  if (contract.backend === "wasm") verifyWasmAssets(core, manifest);
   // Preserve unknown-on-failure identity semantics while sharing host Git binding.
   const observeGit = (args) => {
     try {

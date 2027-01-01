@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Private operation owner shared by the public SDK, the CLI and the bounded transport.
-import { join } from "node:path";
+import { createOperationalObserver } from "./operational-boundaries.js";
 import { setImmediate as yieldTurn } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { parse } from "./analysis.js";
 import { loadConfiguration, recheckObservations } from "./configuration.js";
+import { cliAuthority } from "./cli-scope.js";
 import { safePath } from "./consumer-root.js";
 import {
   selectDocuments,
   readDocument,
   createPathDecision,
 } from "./documents.js";
-import { admitSnapperVersion, resolveSnapperTool } from "./snapper-tool.js";
-import { verifySnapperAssets } from "./snapper-assets.js";
+import { resolveEngineTool, verifyEngineSources } from "./engine-identity.js";
 import { createDocumentAnalyzer } from "./document-analysis.js";
 import { createDocumentAnalyzerPool } from "./document-analysis-pool.js";
 import { replaceDocument, assertReplacementPreimage } from "./replacement.js";
 import { effectivePolicy } from "./preset.js";
-import { createLinter } from "./analysis.js";
+import { reportedResourcePolicy } from "./resource-controls.js";
+import { heldDiagnostics } from "./formatting.js";
 import { createLinkGraph } from "./link-graph.js";
+import { createLinkTargetGuard } from "./local-links.js";
 import { prepareNormalizeBatch } from "./normalize-batch.js";
 import { changeRecords } from "./normalization.js";
 import { createInitialQualityResult } from "./result-construction.js";
@@ -26,10 +30,12 @@ import {
   fail,
   OperationError,
   diagnosticBudget,
+  residualAllowed,
   diagnosticCollector,
   exceeds,
 } from "./contracts.js";
 
+const utf8Signature = Buffer.from("\uFEFF");
 const operationKeys = [
   "mode",
   "root",
@@ -122,42 +128,64 @@ const sortDiagnostics = (a, b) =>
         a.column - b.column ||
         a.rule.localeCompare(b.rule, "en");
 
-/** Format may leave only ordinary NFC findings on prose whose Unicode it preserves;
- * normalize may leave only canonical-presentation drift that format repairs.
- */
-export function residualAllowed(mode, diagnostic) {
-  if (mode === "format")
-    return (
-      diagnostic.source === "quality" &&
-      diagnostic.rule === "quality/non-nfc-prose"
-    );
-  return (
-    mode === "normalize" &&
-    (diagnostic.source === "formatter" || diagnostic.source === "snapper")
-  );
-}
-
 /** All supported Markdown under the root outside hard operational boundaries, including
  * tracked and ordinarily excluded files and every `.md` file whatever the include
  * scope: a read scope, never a write selection.
  */
-async function listReverseInventory(context, options) {
-  const inventory = await selectDocuments(
-    {
-      ...context,
-      config: {
-        ...context.config,
-        include: ["**/*.md", ...context.config.include],
-        exclude: [],
-      },
+function reverseInventory(
+  context,
+  options,
+  admitDirectory,
+  members,
+  gitLimits,
+) {
+  const search = {
+    ...context,
+    config: {
+      ...context.config,
+      include: ["**/*.md", ...(context.cliInclude ?? context.config.include)],
+      exclude: [],
     },
-    undefined,
-    {
+  };
+  function snapshot(stagedPath) {
+    const trackedStages = [];
+    const inventory = selectDocuments(search, undefined, {
+      trackedStages,
+      gitLimits,
+      stagedPath,
+      admitDirectory,
       reconciliationInventory: options.reconciliationInventory,
       gitExecutablePath: options.gitExecutablePath,
+    });
+    // Include explicit and virtual members even when ordinary patterns miss them.
+    const paths = new Set(inventory.files);
+    for (const path of members.keys()) {
+      gitLimits?.checkpoint?.();
+      paths.add(path);
+    }
+    if (
+      exceeds(
+        paths.size,
+        context.config.analyzerLimits.maxPathsPerSelectionStage,
+      )
+    )
+      fail(
+        "SELECTION_LIMIT",
+        "Reverse inventory exceeds the document count limit.",
+      );
+    return { files: [...paths].sort(), trackedStages };
+  }
+  const original = snapshot();
+  return {
+    files: original.files,
+    recheck(stagedPath) {
+      if (!isDeepStrictEqual(original, snapshot(stagedPath)))
+        fail(
+          "DEPENDENCY_CHANGED",
+          "The reverse-reference inventory changed during normalization.",
+        );
     },
-  );
-  return inventory.files;
+  };
 }
 
 function reportedError(error) {
@@ -182,7 +210,8 @@ export async function analyzeOperation(
     options?.concurrency === undefined ? 1 : options.concurrency;
   const result = createInitialQualityResult(
     mode,
-    options?.files !== undefined,
+    Boolean(internal.cliScope?.virtual) ||
+      (options?.files !== undefined && !internal.cliScope?.preflight),
     options ?? {},
   );
   const repair = mode === "format" || mode === "normalize";
@@ -191,15 +220,29 @@ export async function analyzeOperation(
   const allowHardLinks =
     mode === "check" && options?.allowHardLinkedDocumentReads !== false;
   const { signal } = internal;
+  // The CLI owns its deadline. Preserve that typed cause through analyzer
+  // shutdown without exposing arbitrary AbortSignal reasons in SDK reports.
   const cancellation = () =>
-    new OperationError("CANCELLED", "Markdown operation was cancelled.");
+    signal?.aborted &&
+    signal.reason instanceof OperationError &&
+    signal.reason.code === "EXECUTION_TIMEOUT"
+      ? signal.reason
+      : new OperationError("CANCELLED", "Markdown operation was cancelled.");
   function assertActive() {
+    internal.checkpoint?.();
     if (signal?.aborted) throw cancellation();
   }
   let analyzer,
     analysisClose,
     analysisRequested = false;
   const records = new Map();
+  // Keep the actual descriptor reads across worker shutdown. A later path
+  // read could already refer to a replacement, including our own write.
+  if (internal.cliScope) {
+    internal.inputs = [];
+    internal.selectionComplete = false;
+  }
+  let peers = new Set();
   async function closeAnalysis(reason) {
     if (analyzer) await (analysisClose ??= analyzer.close(reason));
   }
@@ -222,7 +265,6 @@ export async function analyzeOperation(
   }
   try {
     assertActive();
-    admitSnapperVersion();
     admitOperationOptions(options, document ? ["mode"] : []);
     if (options.strict !== undefined && typeof options.strict !== "boolean")
       fail("INVALID_STRICT", "Strict must be a boolean.");
@@ -234,23 +276,26 @@ export async function analyzeOperation(
         "INVALID_CONCURRENCY",
         "Concurrency must be an integer of at least 1.",
       );
-    const context = loadConfiguration(options, internal);
-    result.policy = effectivePolicy(context.config);
-    result.resourcePolicy = {
-      resourceLimitMode: context.resources.resourceLimitMode,
-      resourceLimitModeOrigin: context.resources.resourceLimitModeOrigin,
-      executionProfile: { ...context.resources.executionProfile },
-      executionLimits: { ...context.resources.executionLimits },
-      origins: { ...context.resources.origins },
-      externalConstraints: context.resources.externalConstraints,
-    };
-    await createLinter(context).calculateConfigForFile(
-      join(context.root, "document.md"),
+    const context = loadConfiguration(
+      options,
+      internal,
+      internal.policyObservations?.[0],
     );
+    assertActive();
+    result.policy = effectivePolicy(context.config);
+    result.resourcePolicy = reportedResourcePolicy(context.resources);
     Object.assign(result, context.provenance);
     result.configuration = context.config;
     if (mode === "inspect") result.root = context.root;
     const budgets = context.config.analyzerLimits;
+    const gitLimits = {
+      ...context.resources.executionLimits,
+      checkpoint: assertActive,
+    };
+    const authority = internal.cliScope
+      ? cliAuthority(context, options, internal)
+      : undefined;
+    const selectionObserver = createOperationalObserver(budgets, assertActive);
     if (document) {
       if (
         !Buffer.isBuffer(document.content) ||
@@ -271,9 +316,12 @@ export async function analyzeOperation(
           "DOCUMENT_LIMIT",
           "Logical content exceeds the selected input bound.",
         );
-      const decision = createPathDecision(context.config)(document.path, {
-        explicit: true,
-      });
+      const decision =
+        internal.raw || internal.cliScope?.virtual
+          ? { decision: "selected", path: document.path }
+          : createPathDecision(context.config)(document.path, {
+              explicit: true,
+            });
       result.document = {
         path: document.path,
         requestId: document.requestId,
@@ -288,26 +336,81 @@ export async function analyzeOperation(
         reconciliationDecisions: [],
         readDependencies: [],
       };
-      if (reason === "selected")
+      if (reason === "selected" && !internal.raw && !authority)
         safePath(context.root, document.path, {
           missing: true,
+          operationalObserver: selectionObserver,
           file: true,
           document: true,
         });
       context.logicalPath = document.path;
     } else
-      result.selection = await selectDocuments(context, options.files, {
-        reconciliationInventory: options.reconciliationInventory,
-        gitExecutablePath: options.gitExecutablePath,
-      });
+      result.selection = selectDocuments(
+        context,
+        internal.cliScope?.preflight ? undefined : options.files,
+        {
+          operationalObserver: selectionObserver,
+          gitLimits,
+          reconciliationInventory: options.reconciliationInventory,
+          gitExecutablePath: options.gitExecutablePath,
+          ...authority?.selectionOptions,
+        },
+      );
+
+    // Explicit omissions are observed facts even if policy refuses the batch.
+    // A full repair still needs admission to separate targets and peers.
+    if (authority && !internal.cliScope.full) {
+      internal.selectionComplete = true;
+      if (result.selection.omissions.length)
+        fail("UNSAFE_SELECTION", "Every named repair must be eligible.");
+    }
+    const recheckAuthority = authority?.admit(
+      result.selection,
+      selectionObserver,
+    );
+    selectionObserver.clearEvidence();
+    if (internal.cliScope) internal.selectionComplete = true;
+    const admitDirectory = authority?.selectionOptions.admitDirectory;
+    peers = new Set(internal.peers?.map((item) => item.path));
+    // Both selected files and check-only peers rely on local target metadata
+    // that must remain current through preview and publication.
+    const linkTargets =
+      authority && repair && !document
+        ? createLinkTargetGuard(context.root, budgets, {
+            admitDirectory,
+            checkpoint: assertActive,
+            published: (path) => records.get(path)?.writeStatus === "written",
+          })
+        : undefined;
+    if (linkTargets) context.observeLinkTargets = true;
+    const memberMode = (file) => (peers.has(file) ? "check" : mode);
     setRecords(result.selection.files);
+    assertActive();
+    // Existing raised and null Markdown limits carry through to transforms.
+    // These are additional bounds. Never let them enlarge analyzer authority.
+    const transform = internal.transformControls && {
+      maximumSourceBytes: budgets.maxDocumentBytes,
+      maximumOutputBytes: budgets.maxDocumentBytes,
+      maximumWritePaths: budgets.maxPathsPerSelectionStage,
+      ...internal.transformControls,
+    };
+    function admitTransform(field, count) {
+      if (transform && exceeds(count, transform[field]))
+        fail("TRANSFORM_LIMIT", "Transform exceeds " + field + ".");
+    }
+    if (!document)
+      admitTransform(
+        "maximumWritePaths",
+        result.selection.files.length - peers.size,
+      );
     // A zero selection needs no tool resolution.
     if (result.selection.files.length === 0 || mode === "inspect") {
       if (result.selection.files.length) {
-        resolveSnapperTool();
-        verifySnapperAssets();
+        resolveEngineTool();
+        verifyEngineSources();
       }
-      recheckObservations(context.observations);
+      recheckAuthority?.();
+      recheckObservations(context.observations, undefined, assertActive);
       result.operationStatus = dryRun ? "previewed" : "completed";
       result.qualityStatus = mode === "inspect" ? "not-checked" : "clean";
       result.qualityBasis =
@@ -324,9 +427,11 @@ export async function analyzeOperation(
     // An intentional NFC exemption is not silently re-enabled by a repair request.
     if (
       mode === "normalize" &&
-      context.config.lint["quality/non-nfc-prose"] === "off"
+      (authority?.normalizationDisabled ??
+        context.config.lint["quality/non-nfc-prose"] === "off")
     ) {
-      recheckObservations(context.observations);
+      recheckAuthority?.();
+      recheckObservations(context.observations, undefined, assertActive);
       result.refusals.push({
         code: "NFC_RULE_DISABLED",
         message:
@@ -337,19 +442,19 @@ export async function analyzeOperation(
       });
       if (physicalWrite)
         for (const record of result.documentResults)
-          record.writeStatus = "refused";
+          if (!peers.has(record.path)) record.writeStatus = "refused";
       result.operationStatus = "refused";
       result.exitCode = 1;
       return result;
     }
     assertActive();
-    const tool = resolveSnapperTool();
+    const tool = resolveEngineTool();
     analysisRequested = true;
     analyzer =
       concurrency === 1
-        ? createDocumentAnalyzer(context, tool)
+        ? createDocumentAnalyzer(context, tool, assertActive)
         : createDocumentAnalyzerPool(
-            () => createDocumentAnalyzer(context, tool),
+            () => createDocumentAnalyzer(context, tool, assertActive),
             concurrency,
           );
     const candidates = [];
@@ -358,8 +463,35 @@ export async function analyzeOperation(
     result.diagnostics = collector.diagnostics;
     let total = 0,
       outputTotal = 0;
-    // Unique selected and dependency inputs share one retained-byte account.
-    const admitBytes = (bytes) => {
+    // The NFC batch and the analysis formatter each produce a distinct output
+    // population. Neither can borrow room from the other or the source budget.
+    function admitOutput(batchBytes, bytes) {
+      if (exceeds(bytes, budgets.maxDocumentBytes))
+        fail("DOCUMENT_LIMIT", "Output document exceeds the size limit.");
+      const next = batchBytes + bytes;
+      if (exceeds(next, budgets.maxTotalDocumentBytes))
+        fail("BATCH_LIMIT", "Total output document bytes exceed the limit.");
+      return next;
+    }
+    // A single-link file may still be exposed by competing bind mounts. Check
+    // handle identities across both roles before treating them as distinct inputs.
+    const identities = new Set();
+    const admitBytes = (bytes, observation) => {
+      if (internal.cliScope)
+        internal.inputs.push({
+          path: observation?.member ?? document.path,
+          sha256: observation?.sha256 ?? digest(document.content),
+          byteLength: bytes,
+        });
+      if (authority && repair && observation) {
+        if (identities.has(observation.identity))
+          fail(
+            "UNSAFE_SELECTION",
+            "Multiple document paths identify the same file: " +
+              observation.member,
+          );
+        identities.add(observation.identity);
+      }
       total += bytes;
       if (exceeds(total, budgets.maxTotalDocumentBytes))
         fail(
@@ -367,7 +499,13 @@ export async function analyzeOperation(
           "Total document and link-dependency bytes exceed the limit.",
         );
     };
-    const graph = createLinkGraph(context, { admitBytes, allowHardLinks });
+    const graph = createLinkGraph(context, {
+      checkpoint: assertActive,
+      admitBytes,
+      reportReverseReads: Boolean(authority),
+      allowHardLinks,
+      admitDirectory,
+    });
     const strictReadObservations = [];
     let prepared = [],
       preparedBytes = 0;
@@ -375,6 +513,7 @@ export async function analyzeOperation(
       inputBytes = 0;
     async function flushPrepared() {
       if (!prepared.length) return;
+      assertActive();
       const group = prepared;
       prepared = [];
       preparedBytes = 0;
@@ -387,28 +526,35 @@ export async function analyzeOperation(
         })),
       );
       for (const [index, { file, item, formatted }] of group.entries()) {
+        assertActive();
         if (formatted.deferredError)
           fail(formatted.deferredError.code, formatted.deferredError.message);
         const outputBytes = Buffer.byteLength(formatted.output);
-        if (exceeds(outputBytes, budgets.maxDocumentBytes))
-          fail("DOCUMENT_LIMIT", "Formatted document exceeds the size limit.");
-        outputTotal += outputBytes;
-        if (exceeds(outputTotal, budgets.maxTotalDocumentBytes))
-          fail(
-            "BATCH_LIMIT",
-            "Total formatted document bytes exceed the limit.",
-          );
+        outputTotal = admitOutput(outputTotal, outputBytes);
+        let prose = heldDiagnostics(
+          verified.diagnostics[index],
+          formatted.held,
+        );
+        // Verification checks the formatted bytes. Check and normalize report
+        // their own input coordinates, before any earlier paragraph split.
+        if (formatted.inputInfo) {
+          prose = [
+            ...prose.filter((d) => d.severity !== "info"),
+            ...formatted.inputInfo,
+          ];
+        }
         const diagnostics = [
           ...formatted.diagnostics.slice(0, formatted.whitespaceCount),
-          ...verified.diagnostics[index],
+          ...prose,
           ...formatted.diagnostics.slice(formatted.whitespaceCount),
         ];
         // Check reports input drift; normalize reports its candidate's remaining
         // presentation drift, which only format repairs.
         if (
-          (mode === "check" &&
+          (memberMode(file) === "check" &&
             !item.bytes.equals(Buffer.from(formatted.output))) ||
-          (mode === "normalize" && normalized.get(file) !== formatted.output)
+          (memberMode(file) === "normalize" &&
+            normalized.get(file) !== formatted.output)
         )
           diagnostics.push({
             source: "formatter",
@@ -426,6 +572,10 @@ export async function analyzeOperation(
           formatted.links.references,
         );
         records.get(file).analysisStatus = "completed";
+        linkTargets?.add(formatted.links.targets);
+        if (peers.has(file)) continue;
+        if (mode === "format")
+          admitTransform("maximumOutputBytes", outputBytes);
         if (mode === "format")
           candidates.push({ file, item, output: formatted.output });
         // Normalization writes its own source-edited candidate, never a printer pass.
@@ -435,6 +585,7 @@ export async function analyzeOperation(
     }
     async function flushInputs() {
       if (!inputs.length) return;
+      assertActive();
       const group = inputs;
       inputs = [];
       inputBytes = 0;
@@ -442,6 +593,7 @@ export async function analyzeOperation(
       const checks = await analyzer.precheck(
         group.map((record) => record.original),
       );
+      assertActive();
       const overheadMs = Math.max(
         0,
         performance.now() - started - checks.workerMs,
@@ -453,7 +605,7 @@ export async function analyzeOperation(
                 data: {
                   text: original,
                   file,
-                  mode,
+                  mode: memberMode(file),
                   precheck: checks.checks[index],
                 },
                 milliseconds:
@@ -466,6 +618,7 @@ export async function analyzeOperation(
             )
           : undefined;
       for (const [index, { file, item, original }] of group.entries()) {
+        assertActive();
         const precheck = checks.checks[index];
         let elapsedMs = overheadMs + checks.elapsedMs[index];
         let formatted;
@@ -477,7 +630,7 @@ export async function analyzeOperation(
           } else {
             const started = performance.now();
             formatted = await analyzer.prepare(
-              { text: original, file, mode, precheck },
+              { text: original, file, mode: memberMode(file), precheck },
               budgets.documentAnalysisTimeoutMs === null
                 ? null
                 : budgets.documentAnalysisTimeoutMs - elapsedMs,
@@ -508,47 +661,90 @@ export async function analyzeOperation(
       }
       await flushPrepared();
     }
+    const readObserver = createOperationalObserver(budgets, assertActive);
     const readMember = (file) => {
+      assertActive();
       const item = document
         ? { bytes: document.content }
-        : readDocument(context.root, file, budgets, { allowHardLinks });
-      if (mode === "check" && !allowHardLinks && item.observation)
+        : readDocument(context.root, file, budgets, {
+            allowHardLinks,
+            checkpoint: assertActive,
+            operationalObserver: readObserver,
+            maximumSourceBytes: peers.has(file)
+              ? null
+              : transform?.maximumSourceBytes,
+            admitDirectory,
+          });
+      if (
+        (peers.has(file) || (mode === "check" && !allowHardLinks)) &&
+        item.observation
+      )
         strictReadObservations.push(item.observation);
-      total += item.bytes.length;
-      if (exceeds(total, budgets.maxTotalDocumentBytes))
-        fail("BATCH_LIMIT", "Total document bytes exceed the limit.");
+      admitBytes(item.bytes.length, item.observation);
       return { item, text: decode(item.bytes) };
     };
-    let members, batch, reversePaths;
+    let members, batch, reverse;
     if (mode === "normalize") {
       // The complete proposed batch, including dependent fragment edits, is known
       // before any member is analyzed or written.
       members = new Map(
         result.selection.files.map((file) => [file, readMember(file)]),
       );
-      if (options.updateLinks)
-        reversePaths = await listReverseInventory(context, options);
-      if (document && reversePaths !== undefined)
-        reversePaths = [...new Set([...reversePaths, document.path])].sort();
       batch = prepareNormalizeBatch(
         context,
-        [...members].map(([path, { text }]) => ({ path, text })),
+        [...members]
+          .filter(([file]) => !peers.has(file))
+          .map(([path, { text }]) => ({ path, text })),
         {
+          checkpoint: assertActive,
           updateLinks: options.updateLinks === true,
-          admitBytes,
-          listReverseInventory: () => reversePaths ?? [],
+          admitTransform,
+          // Only a proven anchor change authorizes widening the read scope.
+          listReverseInventory() {
+            reverse = reverseInventory(
+              context,
+              options,
+              admitDirectory,
+              members,
+              authority?.selectionOptions.gitLimits ?? gitLimits,
+            );
+            return reverse.files;
+          },
+          readTree: (path) =>
+            members.has(path)
+              ? parse(members.get(path).text, context.config.syntax)
+              : graph.indexDependency(path),
         },
       );
-      for (const [path, plan] of batch.plans) normalized.set(path, plan.output);
-      // Previews and the first replacement require every member to keep its bytes;
-      // later replacements rely on each file's own guarded preimage.
+      let normalizedBytes = 0;
+      for (const [path, plan] of batch.plans) {
+        assertActive();
+        // Decoding removes one UTF-8 signature. NFC edits operate on the body
+        // but must preserve every original byte outside the authorized spans.
+        const member = members.get(path);
+        member.prefixBytes = member.item.bytes
+          .subarray(0, utf8Signature.length)
+          .equals(utf8Signature)
+          ? utf8Signature.length
+          : 0;
+        const output = member.prefixBytes
+          ? "\uFEFF" + plan.output
+          : plan.output;
+        const bytes = Buffer.byteLength(output);
+        admitTransform("maximumOutputBytes", bytes);
+        normalizedBytes = admitOutput(normalizedBytes, bytes);
+        normalized.set(path, output);
+      }
     }
     for (const file of result.selection.files) {
+      assertActive();
       let item, original;
       try {
         if (members) {
           ({ item } = members.get(file));
-          original = normalized.get(file);
+          original = peers.has(file)
+            ? members.get(file).text
+            : batch.plans.get(file).output;
         } else ({ item, text: original } = readMember(file));
       } catch (error) {
         await flushInputs();
@@ -557,8 +753,10 @@ export async function analyzeOperation(
       if (
         inputs.length >= 32 ||
         inputBytes + item.bytes.length > 4 * 1024 * 1024
-      )
+      ) {
         await flushInputs();
+        readObserver.nextBatch();
+      }
       inputs.push({ file, item, original });
       inputBytes += item.bytes.length;
     }
@@ -575,20 +773,27 @@ export async function analyzeOperation(
       ...context.observations,
       ...graph.observations,
       ...strictReadObservations,
-      ...(batch?.observations ?? []),
     ];
     result.diagnostics.sort(sortDiagnostics);
     // Refuse stale success: policy and dependency inputs must still match.
     assertActive();
-    recheckObservations(observations);
+    recheckAuthority?.();
+    const preimages = createOperationalObserver(budgets, assertActive);
+    recheckObservations(observations, admitDirectory, assertActive, preimages);
+    linkTargets?.recheck();
     if (repair && !document)
-      for (const candidate of candidates)
+      for (const candidate of candidates) {
+        assertActive();
         assertReplacementPreimage(
           context.root,
           candidate.item,
           "DEPENDENCY_CHANGED",
+          assertActive,
+          preimages,
         );
+      }
     for (const candidate of candidates) {
+      assertActive();
       const output = Buffer.from(candidate.output);
       records.get(candidate.file).candidate = {
         inputSha256:
@@ -599,23 +804,20 @@ export async function analyzeOperation(
         changed: !candidate.item.bytes.equals(output),
       };
     }
-    if (reversePaths !== undefined) {
-      let current = await listReverseInventory(context, options);
-      if (document) current = [...new Set([...current, document.path])].sort();
-      if (
-        current.length !== reversePaths.length ||
-        current.some((path, index) => path !== reversePaths[index])
-      )
-        fail(
-          "DEPENDENCY_CHANGED",
-          "The reverse-reference inventory changed during normalization.",
-        );
-    }
+    reverse?.recheck();
     if (batch) {
-      for (const [path, plan] of batch.plans)
+      for (const [path, plan] of batch.plans) {
+        assertActive();
         result.proposedChanges.push(
-          ...changeRecords(path, plan.text, plan.edits),
+          ...changeRecords(
+            path,
+            plan.text,
+            plan.edits,
+            "prose-nfc",
+            members.get(path).prefixBytes,
+          ),
         );
+      }
       result.anchorChanges.push(...batch.anchorChanges);
       result.refusals.push(
         ...batch.refusals.map(({ code, message, path, line, column }) => ({
@@ -633,20 +835,21 @@ export async function analyzeOperation(
           externalReferences: "unverified",
         };
     }
+    assertActive();
     const blocked =
       result.refusals.length > 0 ||
       result.diagnostics.some(
         (d) =>
           (d.severity === "error" ||
             (result.strict && d.severity === "warning")) &&
-          !residualAllowed(mode, d),
+          (peers.has(d.path) || !residualAllowed(mode, d)),
       );
     result.qualityStatus = result.diagnostics.length ? "findings" : "clean";
     result.qualityBasis = mode === "check" ? "input" : "candidate";
     if (blocked) {
       if (physicalWrite)
         for (const record of result.documentResults)
-          record.writeStatus = "refused";
+          if (!peers.has(record.path)) record.writeStatus = "refused";
       result.operationStatus = mode === "check" ? "completed" : "refused";
       result.exitCode = 1;
       return result;
@@ -664,7 +867,13 @@ export async function analyzeOperation(
         ).toString("base64");
     } else if (physicalWrite) {
       const changed = [];
+      // A later rename still relies on clean targets, pending originals and
+      // confirmed outputs whenever the proposal spans multiple documents.
+      const targetObservations = new Map();
       for (const candidate of candidates) {
+        assertActive();
+        if (authority)
+          targetObservations.set(candidate.file, candidate.item.observation);
         const record = records.get(candidate.file);
         if (candidate.item.bytes.equals(Buffer.from(candidate.output)))
           record.writeStatus = "unchanged";
@@ -673,22 +882,79 @@ export async function analyzeOperation(
           changed.push(candidate);
         }
       }
+      // Never enter replacement while a preflight or previous publication
+      // acknowledgement is outstanding. The guards below run after each wait.
+      assertActive();
+      if (internal.beforeWrites) await internal.beforeWrites(result);
       for (const candidate of changed) {
         if (signal) await yieldTurn();
         assertActive();
-        await replaceDocument(context.root, candidate.item, candidate.output, {
-          signal,
-          validateCommit: () => recheckObservations(observations),
-        });
-        records.get(candidate.file).writeStatus = "written";
-        result.writtenPaths.push(candidate.file);
+        recheckAuthority?.({ target: candidate.file });
+        if (authority)
+          recheckObservations(context.observations, undefined, assertActive);
+        const published = await replaceDocument(
+          context.root,
+          candidate.item,
+          candidate.output,
+          {
+            signal,
+            checkpoint: assertActive,
+            budgets,
+            validateCommit: (stagedPath, operationalObserver) => {
+              recheckAuthority?.({ target: candidate.file, stagedPath });
+              reverse?.recheck(stagedPath);
+              linkTargets?.recheck(stagedPath);
+              // The replacement owner checks the current destination last.
+              targetObservations.delete(candidate.file);
+              recheckObservations(
+                targetObservations.values(),
+                admitDirectory,
+                assertActive,
+                operationalObserver,
+              );
+              recheckObservations(
+                observations,
+                admitDirectory,
+                assertActive,
+                operationalObserver,
+              );
+            },
+            onUncertain() {
+              if (internal.cliScope) internal.uncertainPath = candidate.file;
+            },
+            onPublished() {
+              // Preserve the receipt even if observing or closing the file fails.
+              records.get(candidate.file).writeStatus = "written";
+              result.writtenPaths.push(candidate.file);
+            },
+          },
+        );
+        if (authority) {
+          const { outputSha256, outputBytes } = records.get(
+            candidate.file,
+          ).candidate;
+          targetObservations.set(candidate.file, {
+            ...candidate.item.observation,
+            ...published,
+            sha256: outputSha256,
+            size: outputBytes,
+          });
+        }
+        if (internal.afterWrite) await internal.afterWrite(candidate.file);
       }
       result.qualityBasis = "applied";
     }
+    assertActive();
     result.operationStatus = "completed";
     result.exitCode = 0;
   } catch (error) {
     result.errors.push(reportedError(error));
+    if (internal.cliScope) {
+      const selected = new Set(result.selection.files);
+      result.selection.readDependencies = internal.inputs
+        .map(({ path }) => path)
+        .filter((path) => !selected.has(path));
+    }
   } finally {
     signal?.removeEventListener("abort", abortAnalysis);
     try {
@@ -706,7 +972,11 @@ export async function analyzeOperation(
     for (const record of result.documentResults) {
       if (analysisRequested && record.analysisStatus === "not-requested")
         record.analysisStatus = "incomplete";
-      if (physicalWrite && record.writeStatus === "not-requested")
+      if (
+        physicalWrite &&
+        !peers.has(record.path) &&
+        record.writeStatus === "not-requested"
+      )
         record.writeStatus = "refused";
     }
   }

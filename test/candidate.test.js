@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
+import fs, {
   existsSync,
   readFileSync,
   writeFileSync,
@@ -12,15 +12,20 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as api from "../src/quality.js";
+import {
+  inspectCandidateData,
+  stagedDataDigest,
+} from "../src/candidate-staging.js";
 import { canonicalJson } from "../src/contracts.js";
 import { consumer } from "./helpers.js";
 import { coreQualificationFixture } from "./qualification-host.js";
 
 const profile = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   requiredConsecutiveSamples: 2,
   executionTimeoutMs: 30000,
   sampleTimeoutMs: 60000,
@@ -36,6 +41,60 @@ const profile = {
     python: { file: ".python-version" },
   },
 };
+
+test("candidate inventory stops at the first excess entry and closes on cancellation", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "candidate-inventory-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of ["z.txt", "B.md", "Alpha.md", "private.tmp", "q.txt"])
+    writeFileSync(join(root, name), name);
+  const open = fs.opendirSync;
+  const streams = [];
+  try {
+    fs.opendirSync = (...args) => {
+      const directory = open(...args);
+      const read = directory.readSync.bind(directory);
+      const close = directory.closeSync.bind(directory);
+      const stream = { reads: 0, closes: 0 };
+      streams.push(stream);
+      directory.readSync = () => {
+        stream.reads++;
+        return read();
+      };
+      directory.closeSync = () => {
+        stream.closes++;
+        return close();
+      };
+      return directory;
+    };
+    syncBuiltinESMExports();
+    const inspect = (maxStagedEntries, checkpoint) =>
+      inspectCandidateData(root, { ...profile, maxStagedEntries }, checkpoint);
+    assert.throws(() => inspect(2), { code: "STAGING_LIMIT" });
+    assert.deepEqual(streams, [{ reads: 3, closes: 1 }]);
+    const expired = new Error("deadline");
+    assert.throws(
+      () =>
+        inspect(null, () => {
+          if (streams[1]?.reads === 1) throw expired;
+        }),
+      (error) => error === expired,
+    );
+    assert.deepEqual(streams[1], { reads: 1, closes: 1 });
+    assert.deepEqual(
+      inspect(5).records.map(({ path }) => path),
+      ["Alpha.md", "B.md", "private.tmp", "q.txt", "z.txt"],
+    );
+    assert.deepEqual(streams[2], { reads: 6, closes: 1 });
+    // SHA-256 of the five ordered file headers and their literal name bytes.
+    assert.equal(
+      stagedDataDigest(root, { ...profile, maxStagedEntries: null }),
+      "a79aa015e03c0565c1220c84ecbbd8fb0c13289af8c8c02a81cda63bce7c6383",
+    );
+  } finally {
+    fs.opendirSync = open;
+    syncBuiltinESMExports();
+  }
+});
 
 test("trusted staging treats candidate code/config as data and binds every staged byte", async (t) => {
   assert.equal(typeof api.stageCandidateData, "function");

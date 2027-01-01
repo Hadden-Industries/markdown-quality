@@ -2,11 +2,12 @@
 import { readFileSync, lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import Ajv from "ajv";
+import { compileSchema } from "./schema-validation.js";
 import { readBoundedFile } from "./consumer-root.js";
 import { directoryIdentity } from "./private-directory.js";
 import { admitKeys, decode, digest, fail } from "./contracts.js";
-import { snapperEngineIdentity } from "./snapper-tool.js";
+import { engineIdentity } from "./engine-identity.js";
+import { defaultExecutionProfilePath } from "./execution-defaults.js";
 import {
   bootstrapCeiling,
   executionLimitKeys,
@@ -21,11 +22,9 @@ const executionProfileSchema = JSON.parse(
     "utf8",
   ),
 );
-const validate = new Ajv({ strict: true, allErrors: true }).compile(
-  executionProfileSchema,
-);
-export const defaultExecutionProfilePath = ".markdown-quality-execution.json";
-export const executionProfileSchemaVersion = 3;
+const validate = compileSchema(executionProfileSchema);
+export { defaultExecutionProfilePath };
+export const executionProfileSchemaVersion = 4;
 
 /** Removed schema-1 spellings fail explicitly instead of silently restoring a default. */
 const removedProfileKeys = Object.freeze({
@@ -54,7 +53,7 @@ function admitProfileValue(value) {
   if (Object.hasOwn(value.toolchain ?? {}, "nativeArchives"))
     fail(
       "INVALID_PROFILE",
-      "Use a core-only toolchain and trustedProducer for WASM qualification.",
+      "Use a core-only toolchain and trustedProducer for first-party qualification.",
     );
   if (
     value.schemaVersion !== undefined &&
@@ -62,12 +61,12 @@ function admitProfileValue(value) {
   )
     fail(
       "UNSUPPORTED_PROFILE_VERSION",
-      "Execution profiles use schemaVersion 3. Migrate legacy archive identities to trustedProducer.",
+      "Execution profiles use schemaVersion 4. Regenerate the trusted producer profile for the installed first-party engine.",
     );
   if (!validate(value))
     fail(
       "INVALID_PROFILE",
-      "Execution profile does not match schema version 3: " +
+      "Execution profile does not match schema version 4: " +
         JSON.stringify(validate.errors),
     );
   const declared = value.engine;
@@ -79,7 +78,7 @@ function admitProfileValue(value) {
     );
   if (
     (declared || trusted) &&
-    !isDeepStrictEqual(declared ?? trusted, snapperEngineIdentity)
+    !isDeepStrictEqual(declared ?? trusted, engineIdentity)
   )
     fail(
       "INVALID_PROFILE",
@@ -105,7 +104,10 @@ export function profileLayer(value, origin = "execution-profile") {
  * the exact default file at the root. Default-file absence keeps finite package
  * defaults; present malformed, unreadable, linked or incompatible input fails.
  */
-export function loadExecutionProfile({ root, profile, invocation }) {
+export function loadExecutionProfile(
+  { root, profile, invocation },
+  checkpoint,
+) {
   if (profile !== null && typeof profile === "object") {
     if (Array.isArray(profile))
       fail("INVALID_PROFILE", "Execution profile must be a JSON object.");
@@ -132,6 +134,7 @@ export function loadExecutionProfile({ root, profile, invocation }) {
       bootstrapCeiling("maxProfileBytes", [invocation]),
       "PROFILE_LIMIT",
       "Execution profile exceeds its bootstrap admission ceiling.",
+      { checkpoint },
     );
   } catch (error) {
     if (error.code === "ENOENT") {
@@ -155,6 +158,7 @@ export function loadExecutionProfile({ root, profile, invocation }) {
     }
     throw error;
   }
+  checkpoint?.();
   const { bytes, observation } = input;
   let value;
   try {
@@ -174,17 +178,20 @@ export function loadExecutionProfile({ root, profile, invocation }) {
   };
 }
 
-function readRuntimeDeclarations(root, runtimes, ceiling) {
+function readRuntimeDeclarations(root, runtimes, ceiling, checkpoint) {
   const declarations = {},
+    observations = [],
     versions = {};
   for (const [name, reference] of Object.entries(runtimes ?? {})) {
-    const { bytes: content } = readBoundedFile(
+    const { bytes: content, observation } = readBoundedFile(
       root,
       reference.file,
       ceiling,
       "PROFILE_LIMIT",
       "Runtime declaration exceeds its admission ceiling.",
+      { checkpoint },
     );
+    checkpoint?.();
     let version = decode(content).trim();
     if (reference.pointer !== undefined) {
       let parsed;
@@ -218,9 +225,10 @@ function readRuntimeDeclarations(root, runtimes, ceiling) {
         "Runtime declarations require exact numeric versions.",
       );
     versions[name] = version;
+    observations.push({ role: "profile", kind: "file", ...observation });
     declarations[name] = { ...reference, sha256: digest(content) };
   }
-  return { versions, declarations };
+  return { versions, declarations, observations };
 }
 
 /** Resolve a profile's complete resource policy and contained data-only runtime
@@ -228,6 +236,10 @@ function readRuntimeDeclarations(root, runtimes, ceiling) {
  * staging/observation declarations; ordinary operations require none of them.
  */
 export function readExecutionProfile(options) {
+  return readProfileWithCheckpoint(options);
+}
+
+export function readProfileWithCheckpoint(options, checkpoint) {
   admitKeys(options, ["root", "profile", "invocation", "purpose"]);
   const {
     root: requestedRoot,
@@ -241,7 +253,23 @@ export function readExecutionProfile(options) {
     fail("UNSAFE_ROOT", "Profile root must have no linked parents.");
   if (!["ordinary", "qualification"].includes(purpose))
     fail("INVALID_PROFILE", "Unknown execution profile purpose.");
-  const loaded = loadExecutionProfile({ root, profile, invocation });
+  const loaded = loadExecutionProfile(
+    { root, profile, invocation },
+    checkpoint,
+  );
+  return resolveLoadedProfile(root, loaded, invocation, purpose, checkpoint);
+}
+
+/** Resolve the already admitted profile and retain its runtime file observations
+ * on the private snapshot for worker and writer freshness checks.
+ */
+export function resolveLoadedProfile(
+  root,
+  loaded,
+  invocation,
+  purpose = "ordinary",
+  checkpoint,
+) {
   const policy = resolveResourcePolicy([
     profileLayer(loaded.value),
     invocation,
@@ -285,14 +313,16 @@ export function readExecutionProfile(options) {
       "INVALID_PROFILE",
       "executionTimeoutMs cannot exceed a finite sampleTimeoutMs.",
     );
-  const { versions, declarations } = readRuntimeDeclarations(
+  const { versions, declarations, observations } = readRuntimeDeclarations(
     root,
     value.runtimes,
     limits.maxRuntimeDeclarationBytes,
+    checkpoint,
   );
+  loaded.runtimeObservations = observations;
   return {
     schemaVersion: executionProfileSchemaVersion,
-    engine: snapperEngineIdentity,
+    engine: engineIdentity,
     resourceLimitMode: policy.resourceLimitMode,
     requiredConsecutiveSamples: value.requiredConsecutiveSamples ?? null,
     ...limits,

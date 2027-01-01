@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 REHEARSAL = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/rehearse-markdown-consumer.py"))
 CORE = REHEARSAL["CORE"]
+REFERENCE_NODE = json.loads((Path(__file__).resolve().parents[1] / "assets/node-support.json").read_bytes())["reference"]
 NATIVE, WASM = "3.0.4", "4.0.0"
 BUILD = {"rustVersion": "1.98.1", "rustCommit": "a" * 40, "wasmBindgenVersion": "0.2.126",
          "cargoAuditableVersion": "0.7.7", "cargoLockSha256": "1" * 64, "profile": "release",
@@ -147,7 +148,7 @@ class ConsumerRehearsalTest(unittest.TestCase):
                                 "outputSha256": sha(proposed), "outputBytes": len(proposed), "changed": True}}
         report = {"schemaVersion": 6, "package": {"name": CORE, "version": WASM},
                   "operation": "format", "dryRun": True, "root": str(self.root),
-                  "runtime": {"node": "26.14.0"}, "tools": {"snapper": "0.11.9"}, "engine": ENGINE,
+                  "runtime": {"node": REFERENCE_NODE}, "tools": {"snapper": "0.11.9"}, "engine": ENGINE,
                   "exitCode": 0, "operationStatus": "previewed",
                   "qualityStatus": "clean", "qualityBasis": "candidate", "writtenPaths": [],
                   "documentResults": [result], "diagnostics": [], "errors": [], "proposedChanges": [],
@@ -170,12 +171,15 @@ class ConsumerRehearsalTest(unittest.TestCase):
         for command, dry_run in [("check", False), ("format", True), ("inspect", False)]:
             report = {"schemaVersion": 6, "package": {"name": CORE, "version": WASM},
                       "operation": command, "dryRun": dry_run, "root": str(self.root),
-                      "runtime": {"node": "26.14.0"}, "tools": {"snapper": "0.11.9"}, "exitCode": 0,
+                      "runtime": {"node": REFERENCE_NODE}, "tools": {"snapper": "0.11.9"}, "exitCode": 0,
                       "writtenPaths": [], "errors": [], "engine": ENGINE}
             verify = REHEARSAL["observed_report"]
             def completed(value):
                 return subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(value).encode())
             self.assertEqual(verify(completed(report), self.root, command, dry_run, WASM, TOOL), report)
+            wrong_node = {**report, "runtime": {"node": "0.0.0"}}
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "installed package"):
+                verify(completed(wrong_node), self.root, command, dry_run, WASM, TOOL)
             substituted = {**report, "engine": {**ENGINE, "wasmSha256": "9" * 64}}
             with self.subTest(command=command), self.assertRaisesRegex(ValueError, "admitted WASM engine"):
                 verify(completed(substituted), self.root, command, dry_run, WASM, TOOL)

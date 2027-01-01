@@ -26,18 +26,20 @@ import {
   releaseQualificationDirectory,
 } from "./release-coordinates.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
+const oracleQualification = process.argv[2] === "--oracle-qualification";
 if (
-  process.argv.length > 3 ||
-  (process.argv[2] &&
-    ![
-      "--product",
-      "--runtime",
-      "--source",
-      "--qualification",
-      "--ci-producer-qualification",
-      "--ci-installed-qualification",
-      "--test",
-    ].includes(process.argv[2]))
+  !oracleQualification &&
+  (process.argv.length > 3 ||
+    (process.argv[2] &&
+      ![
+        "--product",
+        "--runtime",
+        "--source",
+        "--qualification",
+        "--ci-producer-qualification",
+        "--ci-installed-qualification",
+        "--test",
+      ].includes(process.argv[2])))
 )
   throw new Error(
     "Use npm test, check:full, check:product, check:runtime, check:source or check:qualification.",
@@ -77,20 +79,22 @@ function checkMarkdownSource() {
   node([
     "src/cli.js",
     "check",
-    "--reconcile-inventory",
-    "git",
+    "--all",
     "--diagnostic-display-level",
     "warning",
   ]);
 }
+const testRunner = "scripts/test-outcomes.js";
 function node(args, env = process.env) {
   const started = performance.now();
-  const timeout = args[0] === "--test" ? 1_800_000 : 600_000;
+  const suite = args[0] === "--test" || args[0] === testRunner;
+  const timeout = suite ? 1_800_000 : 600_000;
+  const command = suite ? "Node test suite" : args.slice(0, 2).join(" ");
   const observed =
     args[0] === "--check"
       ? () => {}
       : observeCommand(
-          args[0] === "--test" ? "Node test suite" : args.slice(0, 2).join(" "),
+          command,
           // Historical baseline for comparing future instrumented observations.
           600_000,
           timeout,
@@ -107,10 +111,7 @@ function node(args, env = process.env) {
     console.error(
       "Verification command failed: " +
         JSON.stringify({
-          command:
-            args[0] === "--test"
-              ? "Node test suite"
-              : args.slice(0, 2).join(" "),
+          command,
           elapsedMs: Math.round(performance.now() - started),
           status: result.status,
           signal: result.signal,
@@ -123,23 +124,10 @@ function node(args, env = process.env) {
   }
 }
 async function checkFormatter() {
-  const tool = JSON.parse(
-    readFileSync(
-      new URL("../assets/tool-manifest.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  if (tool.schemaVersion !== 3 || tool.engine?.backend !== "wasm")
-    throw new Error("Unrecognized formatter manifest version.");
-  const { resolveSnapperTool } = await import("../src/snapper-tool.js");
-  const { verifySnapperAssets } = await import("../src/snapper-assets.js");
-  resolveSnapperTool();
-  verifySnapperAssets();
-  node([
-    "test/snapper-wasm-bindings.mjs",
-    "assets/wasm/snapper.js",
-    "assets/wasm/snapper_bg.wasm",
-  ]);
+  const { resolveEngineTool, verifyEngineSources } =
+    await import("../src/engine-identity.js");
+  resolveEngineTool();
+  verifyEngineSources();
 }
 function runPackageTests() {
   const partition = producerPartition
@@ -150,11 +138,7 @@ function runPackageTests() {
   const files = partition
     ? qualificationTestPartitions()[partition]
     : testFiles();
-  const tests = [
-    "--test",
-    "--test-reporter=./scripts/test-outcomes.js",
-    ...files,
-  ];
+  const tests = [testRunner, ...files];
   const frozen = process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES;
   const consumer = process.env.MARKDOWN_QUALITY_FROZEN_CONSUMER;
   if (Boolean(frozen) !== Boolean(consumer))
@@ -243,6 +227,20 @@ function runPackageTests() {
 }
 
 async function verify() {
+  if (oracleQualification) {
+    node(
+      [
+        "scripts/formatter-oracle/qualify-comparison.mjs",
+        ...process.argv.slice(3),
+      ],
+      Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([name]) => !/^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$/iu.test(name),
+        ),
+      ),
+    );
+    return;
+  }
   // The source stage needs only the locked Node toolchain. Qualification retains
   // its Python admission and every native/producer check.
   if (process.argv[2] === "--source") {
@@ -270,11 +268,7 @@ async function verify() {
   }
   if (process.argv[2] === "--runtime") {
     await checkFormatter();
-    node([
-      "--test",
-      "--test-reporter=./scripts/test-outcomes.js",
-      ...testFiles(true),
-    ]);
+    node([testRunner, ...testFiles(true)]);
     return;
   }
   if (!qualificationOnly) checkSourceQuality();

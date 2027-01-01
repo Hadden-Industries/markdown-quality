@@ -1,8 +1,9 @@
 # Dependency graph and affected JavaScript tests
 
 Markdown Quality uses the development-only dependency-cruiser declaration in `package.json`, at the exact lockfile resolution, and keeps Node's test runner.
-Full package qualification, the complete JavaScript suite, native checks and Markdown/link inventory remain independent controls.
-The graph describes imports; it does not prove complete behavioral coverage or native/package provenance.
+Full package qualification, the complete JavaScript suite and Markdown/link inventory remain independent controls.
+The graph describes imports.
+Installed-file identity and the empty v5 production dependency graph are checked independently.
 
 ## Generate architecture views
 
@@ -161,7 +162,9 @@ Analysis admits at most 4,096 inventory entries, 8 MiB per source file, 64 MiB o
 Extraction uses a separate Node process with a 256 MiB old-space limit and a 30-second deadline.
 
 These bounds leave room above the current repository inventory while keeping accidental expansion finite.
-Test execution has a ten-minute limit; timeout, cancellation and excess output terminate the owned process tree and remain nonzero.
+Ordinary `check:affected` runs have no default test execution timeout, including when selection falls back to the full suite.
+With `--shadow`, the selected run and the independent full run each have a separate 30-minute deadline from `budgets.suite` in `scripts/qualification-budgets.js`.
+Timeout, cancellation and excess output terminate the owned process tree and return a nonzero status.
 Native cleanup errors return bounded incomplete evidence with the owned harness PID and birth identity where available.
 
 They do not prove child quiescence; retain the workspace for diagnosis until surviving producers are accounted for.

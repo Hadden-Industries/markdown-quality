@@ -6,9 +6,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { resolve } from "node:path";
 import { isMainThread } from "node:worker_threads";
 
-if (isMainThread) {
-  const url = new URL(import.meta.url);
-  const target = url.searchParams.get("target");
+const url = new URL(import.meta.url);
+const target = url.searchParams.get("target");
+if (isMainThread || process.argv[1] === target) {
   const trace = url.searchParams.get("trace");
   const executable = url.searchParams.get("executable");
   const program = realpathSync(process.argv[1]);
@@ -25,7 +25,7 @@ if (isMainThread) {
       trace,
       JSON.stringify({ kind, pid: process.pid, ...fields }) + "\n",
     );
-  event(role, { parent: process.ppid });
+  if (isMainThread) event(role, { parent: process.ppid });
   if (role === "cli") {
     const { spawn } = childProcess;
     childProcess.spawn = function (file, args, options) {
@@ -46,7 +46,9 @@ if (isMainThread) {
       return spawn.apply(this, arguments);
     };
     syncBuiltinESMExports();
-  } else {
+  } else if (!isMainThread || process.argv[3] === undefined) {
+    // Older supervisors own document workers directly. With a separate heap
+    // argument the supervisor relays input and its checker owns those workers.
     process.on("worker", (worker) => {
       const { threadId } = worker;
       event("worker-start", { threadId });

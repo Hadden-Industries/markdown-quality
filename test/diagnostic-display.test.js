@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records } from "./cli-events.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -14,13 +15,13 @@ function run(root, ...args) {
     [
       cli,
       args[0],
-      ...(args[0] === "format" ? ["--write"] : []),
+      ...(args[0] === "format" ? ["--write", "a.md"] : ["a.md"]),
       "--root",
       root,
       ...args.slice(1),
     ],
     {
-      encoding: "utf8",
+      encoding: args.includes("--ndjson") ? "buffer" : "utf8",
       timeout: 30000,
     },
   );
@@ -28,7 +29,41 @@ function run(root, ...args) {
   return child;
 }
 
-test("display thresholds preserve complete JSON results, exit behavior and default output", (t) => {
+for (const [limit, present, status] of [
+  ["1", true, 2],
+  ["2", true, 0],
+  ["2", false, 1],
+]) {
+  test(`named link check with entry limit ${limit} and target present=${present} exits ${status}`, (t) => {
+    const files = {
+      "a.md": "[B](b.md)\n",
+      ...(present && { "b.md": "Plain.\n" }),
+    };
+    const root = consumer(t, files);
+    // Count only the source and its target, without a fixture policy file.
+    unlinkSync(join(root, ".markdown-quality.json"));
+    const args = ["check", "--max-enumerated-entries", limit];
+    const human = run(root, ...args);
+    assert.equal(human.status, status, human.stderr);
+    assert.equal(human.stdout, "");
+    assert.equal(human.stderr.includes("LINK_LIMIT"), status === 2);
+    assert.equal(human.stderr.includes("links/local-target"), status === 1);
+    const child = run(root, ...args, "--ndjson");
+    assert.equal(child.status, status);
+    assert.equal(child.stderr.length, 0);
+    const events = readEvents(child, { operation: "check", files: ["a.md"] });
+    assert.deepEqual(
+      records(events, "diagnostic").map((d) => d.rule),
+      status === 1 ? ["local-target"] : [],
+    );
+    if (status === 2) assert.equal(events.at(-1).code, "LINK_LIMIT");
+    assert.deepEqual(readdirSync(root).sort(), Object.keys(files));
+    for (const [path, bytes] of Object.entries(files))
+      assert.equal(readFileSync(join(root, path), "utf8"), bytes);
+  });
+}
+
+test("human display thresholds preserve verdicts and conflict with NDJSON", (t) => {
   const root = consumer(
     t,
     {
@@ -42,10 +77,10 @@ test("display thresholds preserve complete JSON results, exit behavior and defau
       },
     },
   );
-  const complete = run(root, "check", "--json");
+  const complete = run(root, "check", "--ndjson");
   assert.equal(complete.status, 0, complete.stdout);
-  const report = JSON.parse(complete.stdout);
-  assert.deepEqual(report.diagnostics.map((d) => d.severity).sort(), [
+  const report = records(readEvents(complete), "diagnostic");
+  assert.deepEqual(report.map((d) => d.severity).sort(), [
     "info",
     "info",
     "warning",
@@ -55,12 +90,12 @@ test("display thresholds preserve complete JSON results, exit behavior and defau
     const json = run(
       root,
       "check",
-      "--json",
+      "--ndjson",
       "--diagnostic-display-level",
       level,
     );
-    assert.equal(json.status, complete.status, json.stdout);
-    assert.deepEqual(JSON.parse(json.stdout), report);
+    assert.equal(json.status, 2, json.stdout);
+    assert.equal(readEvents(json).at(-1).code, "CLI_INPUT");
     const text = run(root, "check", "--diagnostic-display-level", level);
     assert.equal(text.status, 0, text.stdout);
     assert.equal(
@@ -118,16 +153,25 @@ test("errors and operational failures remain visible and invalid display levels 
   assert.equal(errors.status, 1, errors.stdout);
   assert.match(errors.stderr, /markdown\/fenced-code-language:/u);
   const invalidRoot = consumer(t, { "a.md": "_text_\n" });
+  const invalidText = run(
+    invalidRoot,
+    "format",
+    "--diagnostic-display-level",
+    "silent",
+  );
+  assert.equal(invalidText.status, 2);
+  assert.match(invalidText.stderr, /CLI_INPUT/u);
   const invalid = run(
     invalidRoot,
     "format",
     "--diagnostic-display-level",
     "silent",
-    "--json",
+    "--ndjson",
   );
   assert.equal(invalid.status, 2, invalid.stdout);
-  assert.equal(JSON.parse(invalid.stdout).errors[0].code, "CLI_INPUT");
-  assert.deepEqual(JSON.parse(invalid.stdout).writtenPaths, []);
+  const failure = readEvents(invalid).at(-1);
+  assert.equal(failure.code, "CLI_INPUT");
+  assert.equal(failure.writtenPathCount, "0");
   assert.equal(readFileSync(join(invalidRoot, "a.md"), "utf8"), "_text_\n");
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), original);
   const limitedRoot = consumer(

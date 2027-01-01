@@ -3,14 +3,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { consumer } from "./helpers.js";
 import { npmCommand } from "../scripts/commands.js";
 import { verifyPublicationArchiveBytes } from "../scripts/prepare-publication-environment.js";
 import { digest, metadata } from "../src/contracts.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 import { packageQualificationEvidence } from "../src/qualification-evidence.js";
 import {
   acceptanceLayouts,
@@ -41,7 +42,7 @@ test(
     const frozen = readAcceptanceCore();
     const { release, core, receipt: input, env } = frozen;
     assert.equal(release.version, metadata.version);
-    const engine = snapperEngineIdentity;
+    const engine = engineIdentity;
     const candidateRoot = consumer(t, {
       ".gitattributes": "* -text\n",
       "README.md": "Alpha.\n",
@@ -72,7 +73,7 @@ test(
         const profileName = ".markdown-quality-execution.json";
         const profileBytes = Buffer.from(
           JSON.stringify({
-            schemaVersion: 3,
+            schemaVersion: 4,
             engine,
             requiredConsecutiveSamples: 6,
             executionTimeoutMs: 30000,
@@ -134,10 +135,15 @@ test(
         assert.deepEqual(profile.engine, engine);
         assert.deepEqual(profile.trustedProducer, trustedProducer);
         assert.equal(profile.profileSha256, digest(profileBytes));
-        assert.ok(
-          readFileSync(join(installedCore, "assets/tool-manifest.json"))
-            .length > profile.maxRuntimeProbeOutputBytes,
+        const inspectorOutputBytes = Buffer.byteLength(
+          JSON.stringify({
+            package: { name: core.package, version: release.version },
+            source: release.source,
+            sourceSha256: engine.sourceSha256,
+          }) + "\n",
         );
+        assert.ok(inspectorOutputBytes <= profile.maxRuntimeProbeOutputBytes);
+        assert.ok(inspectorOutputBytes > 128);
         const request = {
           candidateRoot,
           trustedRoot,
@@ -164,11 +170,21 @@ test(
         function verifyWindow(output, workflowCommitId) {
           const observedRequest = readJson(output, "request.json");
           const window = readJson(output, "window.json");
-          assert.equal(observedRequest.schemaVersion, 3);
+          assert.equal(observedRequest.schemaVersion, 4);
           assert.deepEqual(observedRequest.engine, engine);
           assert.deepEqual(observedRequest.producer, expectedProducer);
           assert.equal(observedRequest.candidateCommitId, candidateCommitId);
           assert.equal(observedRequest.trustedCommitId, trustedCommitId);
+          assert.equal(observedRequest.profile.executionTimeoutMs, 30000);
+          assert.equal(observedRequest.profile.sampleTimeoutMs, 60000);
+          assert.equal(
+            observedRequest.profile.resourceOrigins.executionTimeoutMs,
+            "execution-profile",
+          );
+          assert.equal(
+            observedRequest.profile.resourceOrigins.sampleTimeoutMs,
+            "execution-profile",
+          );
           assert.equal(
             observedRequest.profile.profileSha256,
             digest(profileBytes),
@@ -177,7 +193,7 @@ test(
             observedRequest.workflow?.producerCommitId,
             workflowCommitId,
           );
-          assert.equal(window.schemaVersion, 3);
+          assert.equal(window.schemaVersion, 4);
           assert.equal(window.observerSha256, observerSha256);
           assert.deepEqual(window.engine, engine);
           assert.deepEqual(window.producer, expectedProducer);
@@ -187,7 +203,7 @@ test(
             const bytes = readFileSync(join(output, sample.receiptPath));
             assert.equal(digest(bytes), sample.receiptSha256);
             const receipt = JSON.parse(bytes);
-            assert.equal(receipt.schemaVersion, 3);
+            assert.equal(receipt.schemaVersion, 4);
             assert.equal(receipt.candidate.commitId, candidateCommitId);
             assert.equal(receipt.trusted.commitId, trustedCommitId);
             assert.deepEqual(receipt.producer, expectedProducer);
@@ -206,45 +222,231 @@ test(
         }
         const sdk = await qualifyGitMarkdown(request);
         assert.deepEqual(sdk, verifyWindow(request.outputRoot));
-        const cliOutput = join(scratch, "cli");
-        const cli = JSON.parse(
-          npmCommand(
-            [
-              "exec",
-              "--offline",
-              "--yes=false",
-              "--",
-              "markdown-quality-qualify-git",
-              "--candidate-root",
-              candidateRoot,
-              "--candidate-commit-id",
-              candidateCommitId,
-              "--trusted-root",
-              trustedRoot,
-              "--trusted-commit-id",
-              trustedCommitId,
-              "--git-executable-path",
-              git,
-              "--python-executable-path",
-              python,
-              "--producer-commit-id",
-              trustedProducer.sourceCommitId,
-              "--core-archive-sha256",
-              trustedProducer.coreArchiveSha256,
-              "--workflow-commit-id",
-              release.source.head,
-              "--output-root",
-              cliOutput,
-            ],
-            { cwd: install, env, timeout: 180_000 },
-          ),
+        assert.equal(
+          readJson(request.outputRoot, "request.json").workflow,
+          undefined,
         );
-        assert.deepEqual(cli, {
-          passed: true,
-          failure: null,
-          profileSha256: digest(profileBytes),
+
+        const metadataOutput = join(scratch, "sdk-workflow");
+        const sdkWithWorkflow = await qualifyGitMarkdown({
+          ...request,
+          outputRoot: metadataOutput,
+          workflow: { producerCommitId: release.source.head, job: undefined },
         });
-        verifyWindow(cliOutput, release.source.head);
+        assert.deepEqual(
+          sdkWithWorkflow,
+          verifyWindow(metadataOutput, release.source.head),
+        );
+        assert.deepEqual(readJson(metadataOutput, "request.json").workflow, {
+          producerCommitId: release.source.head,
+        });
+        const cliOutput = join(scratch, "cli");
+        const { validateMarkdownStream } = await import(
+          pathToFileURL(fromInstall.resolve(core.package + "/events"))
+        );
+        const requestId = "installed-observation";
+        const bindings = [
+          "--request-id",
+          requestId,
+          "--git-executable-path",
+          git,
+          "--python-executable-path",
+          python,
+          "--producer-commit-id",
+          trustedProducer.sourceCommitId,
+          "--core-archive-sha256",
+          trustedProducer.coreArchiveSha256,
+          "--workflow-commit-id",
+          release.source.head,
+        ];
+        // Omitted --profile must use the committed default qualification profile.
+        const flags = [
+          "--candidate-root",
+          candidateRoot,
+          "--candidate-commit-id",
+          candidateCommitId,
+          "--trusted-root",
+          trustedRoot,
+          "--trusted-commit-id",
+          trustedCommitId,
+          ...bindings,
+          "--output-root",
+          cliOutput,
+        ];
+        const stdout = npmCommand(
+          [
+            "exec",
+            "--offline",
+            "--yes=false",
+            "--",
+            "markdown-quality-qualify-git",
+            ...flags,
+          ],
+          { cwd: install, env, timeout: 180_000 },
+        );
+        const window = verifyWindow(cliOutput, release.source.head);
+        const expected = {
+          complete: true,
+          requestId,
+          operation: "qualify-git",
+        };
+        const events = validateMarkdownStream(Buffer.from(stdout), {
+          ...expected,
+          status: 0,
+          qualification: {
+            candidateCommitId,
+            trustedCommitId,
+            workflowCommitId: release.source.head,
+            producerCommitId: trustedProducer.sourceCommitId,
+            coreArchiveSha256: trustedProducer.coreArchiveSha256,
+            profileSha256: digest(profileBytes),
+            windowSha256: digest(readFileSync(join(cliOutput, "window.json"))),
+            receiptSha256: window.samples.map((sample) => sample.receiptSha256),
+          },
+        });
+        assert.deepEqual(
+          events[0].limits.find(({ name }) => name === "maxCheckTimeMs"),
+          {
+            name: "maxCheckTimeMs",
+            value: "180000",
+            origin: "package-default",
+          },
+        );
+        assert.equal(events.at(-1).type, "execution-terminal");
+        assert.equal(events.at(-1).qualityPassed, true);
+        assert.equal(events.at(-1).completeRepositoryCheck, false);
+        const bin = join(installedCore, "src", "qualify-git-cli.js");
+        if (layout === acceptanceLayouts[0]) {
+          const failedRoot = consumer(t, {
+            ".gitattributes": "* -text\n",
+            "README.md": "# Heading\n\n# Heading\n",
+          });
+          const failedCommit = freeze(failedRoot);
+          const failureRoot = join(scratch, "quality");
+          const identities = {
+            MARKDOWN_QUALITY_TRUSTED_ROOT: trustedRoot,
+            MARKDOWN_QUALITY_TRUSTED_COMMIT_ID: trustedCommitId,
+            MARKDOWN_QUALITY_CANDIDATE_ROOT: failedRoot,
+            MARKDOWN_QUALITY_CANDIDATE_COMMIT_ID: failedCommit,
+          };
+          const options = {
+            cwd: install,
+            env: { ...env, ...identities },
+            windowsHide: true,
+            timeout: 180000,
+          };
+          const run = (root, extra = []) =>
+            spawnSync(
+              process.execPath,
+              [bin, ...bindings, "--output-root", root, ...extra],
+              options,
+            );
+          const longId = "x".repeat(20000);
+          const limited = spawnSync(
+            process.execPath,
+            [
+              bin,
+              ...flags.map((arg) =>
+                arg === requestId
+                  ? longId
+                  : arg === cliOutput
+                    ? join(scratch, "limited")
+                    : arg,
+              ),
+              "--max-request-id-code-points",
+              "null",
+              "--max-tool-output-bytes",
+              "65536",
+            ],
+            options,
+          );
+          assert.ifError(limited.error);
+          assert.equal(limited.status, 2);
+          const [limitFailure] = validateMarkdownStream(limited.stdout, {
+            ...expected,
+            requestId: longId,
+            status: 2,
+          });
+          assert.equal(limitFailure.code, "OUTPUT_LIMIT");
+          assert.equal(limitFailure.stage, "analysis");
+          const failed = run(failureRoot, ["--max-check-time-ms", "180000"]);
+          assert.ifError(failed.error);
+          assert.equal(failed.status, 1, failed.stderr + " " + failed.stdout);
+          assert.equal(failed.stderr.length, 0);
+          const refusal = validateMarkdownStream(failed.stdout, {
+            ...expected,
+            status: failed.status,
+            qualification: { candidateCommitId: failedCommit, trustedCommitId },
+          });
+          assert.deepEqual(
+            refusal[0].limits.find(({ name }) => name === "maxCheckTimeMs"),
+            {
+              name: "maxCheckTimeMs",
+              value: "180000",
+              origin: "invocation",
+            },
+          );
+          const failedRequest = readJson(failureRoot, "request.json");
+          assert.equal(failedRequest.profile.executionTimeoutMs, 30000);
+          assert.equal(failedRequest.profile.sampleTimeoutMs, 60000);
+          assert.equal(
+            failedRequest.resourceInvocation.executionLimits.executionTimeoutMs,
+            undefined,
+          );
+          assert.equal(refusal.at(-1).qualityPassed, false);
+          assert.equal(refusal.at(-1).type, "execution-terminal");
+          const failedWindow = readJson(failureRoot, "window.json");
+          assert.equal(failedWindow.passed, false);
+          assert.equal(failedWindow.samples.length, 6);
+          for (const sample of failedWindow.samples) {
+            assert.equal(sample.exitCode, 1);
+            assert.equal(sample.activeDescendants, 0);
+            assert.equal(
+              sample.receiptSha256,
+              digest(readFileSync(join(failureRoot, sample.receiptPath))),
+            );
+          }
+          // Force a real pipe failure and cancellation of an active observer.
+          const broken = spawn(
+            process.execPath,
+            [bin, ...bindings, "--output-root", join(scratch, "broken")],
+            options,
+          );
+          const closed = once(broken, "close");
+          broken.stdout.destroy();
+          broken.stderr.resume();
+          assert.deepEqual(await closed, [2, null]);
+          const interrupted = join(scratch, "interrupted");
+          const script =
+            'import {existsSync} from "node:fs"; import {main} from ' +
+            JSON.stringify(pathToFileURL(bin).href) +
+            "; const timer=setInterval(()=>{if(existsSync(" +
+            JSON.stringify(join(interrupted, "sample-1", "stderr.txt")) +
+            ')){clearInterval(timer); process.emit("SIGINT");}},10); try{await main(process.argv.slice(1));}finally{clearInterval(timer);}';
+          const cancelled = spawnSync(
+            process.execPath,
+            [
+              "--input-type=module",
+              "-e",
+              script,
+              ...["--", ...bindings, "--output-root", interrupted],
+            ],
+            options,
+          );
+          assert.ifError(cancelled.error);
+          assert.equal(
+            cancelled.status,
+            2,
+            cancelled.stderr + " " + cancelled.stdout,
+          );
+          const [failure] = validateMarkdownStream(cancelled.stdout, {
+            ...expected,
+            status: cancelled.status,
+          });
+          assert.equal(failure.code, "CANCELLED");
+          assert.equal(failure.stage, "analysis");
+          assert.equal(failure.type, "failure");
+        }
         assert.equal(
           readFileSync(join(candidateRoot, "README.md"), "utf8"),
           "Alpha.\n",

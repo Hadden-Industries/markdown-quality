@@ -1,5 +1,20 @@
 # Implementation decisions and evidence
 
+## V5 first-party core
+
+For current behavior, start with the [documentation](README.md), [release notes](support-and-release.md) or [migration guide](migration-guide.md).
+The sections below record decisions and test results for the versions named in each section.
+
+The v5 core uses JavaScript, Node.js built-ins and shipped data.
+There are no third-party npm runtime dependencies or WebAssembly payloads.
+SDK results use schema 7, CLI events use schema 1, and execution and qualification use schema 4.
+See [contract versions](centralized-contracts.md#contract-versions) and [trusted Git checks](ci-trust.md#check-a-consumer-pull-request).
+
+The [first-party core plan](plans/2026-12-12-first-party-markdown-quality.md) records the parser, lint, layout and sentence policy decisions.
+The [CLI plan](plans/2026-12-28-cli-contract-alignment-implementation-plan.md) covers the command changes.
+The [qualification plan](plans/2026-12-28-repository-owned-qualification-implementation-plan.md) replaces the mandatory consumer checkouts with two generated workloads.
+The [release runbook](release-operations.md) describes the archive, qualification and approval requirements.
+
 ## Cross-realm SDK repair
 
 The [implementation plan](plans/2026-12-07-cross-realm-result-validation-implementation-plan.md) records the result contract and the regression cases for Jest and Node VM contexts.
@@ -12,7 +27,7 @@ The [migration guide](migration-guide.md#from-304-to-400) covers changes for CLI
 Windows qualification exercised the four supported Node versions in both installation layouts.
 The [Windows benchmark record](performance-paired-qualification.md#build-470b2cf) identifies the measured build and its results.
 
-Use the [current release runbook](release-operations.md#core-only-staging-and-restore) for a new release or a fresh rollback of the 4.0.0 cutover.
+Use the [4.0.0 release runbook](https://github.com/Hadden-Industries/markdown-quality/blob/v4.0.0/docs/release-operations.md#core-only-staging-and-restore) for the original WebAssembly cutover and restoration contract.
 The older writer procedures below describe their original releases.
 The [immutable 3.0.4 release](https://github.com/Hadden-Industries/markdown-quality/releases/tag/v3.0.4) retains its approvals, package archives and build evidence.
 

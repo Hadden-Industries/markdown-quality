@@ -23,7 +23,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { native, producerNpmCommand } from "./commands.js";
 import { hash } from "./release-bytes.js";
-import { verifyReleaseAcceptance } from "./release-acceptance.js";
+import {
+  ownerDecisionSchemaVersions,
+  verifyReleaseAcceptance,
+} from "./release-acceptance.js";
 import { verifyReleaseTag } from "./verify-release-tag.js";
 import { verifyReleaseProvenance } from "./provenance.js";
 import { readStagingJournal } from "./release-staging-evidence.js";
@@ -136,6 +139,7 @@ function readUncertainCoreStage(entry) {
     release,
     manifestSha,
     "review",
+    { historical: true },
   );
   assert.equal(priorReview.controller, entry.run.head_sha);
   assert.equal(priorReview.operationId, originals.decision.operationId);
@@ -402,8 +406,12 @@ export async function authenticateStagingRecovery(
     manifest,
     hash(manifestBytes),
     "review",
+    { historical: true },
   );
-  assert.equal(review.schemaVersion, contract.kind === "core-only" ? 3 : 2);
+  assert.equal(
+    review.schemaVersion,
+    ownerDecisionSchemaVersions(manifest.version).at(-1),
+  );
   assert.equal(review.controller, entry.run.head_sha);
   assert.equal(review.operationId, operation.originalOperationId);
   const origins = JSON.parse(file("frozen-release/publication-origins.json"));

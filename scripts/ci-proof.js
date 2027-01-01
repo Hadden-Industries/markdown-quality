@@ -17,16 +17,21 @@ import { artifactLimits } from "./artifact-policy.js";
 import { assertHostedPlatform } from "./ci-host.js";
 import { budgets } from "./qualification-budgets.js";
 import { consumerReleaseIdentity, validateConsumer } from "./ci-consumer.js";
-import { downloadEvidence, readEvidenceBytes } from "./download-evidence.js";
+import { downloadEvidence } from "./download-evidence.js";
+import {
+  installedLayoutContextBuilder,
+  readInstalledLayoutEvidence,
+} from "./installed-layout-evidence.js";
 import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import {
   releaseContract,
   requiresReleasePerformance,
+  requiresCorpusMeasurements,
 } from "./release-coordinates.js";
 import { retainedArchivePerformance } from "./performance-reuse.js";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 
 export { repository };
@@ -44,7 +49,7 @@ export function matrixLanes(matrix) {
   validateFrozenMatrix(matrix, nodeSupport);
   return matrix.os.flatMap((os) => matrix.node.map((node) => ({ os, node })));
 }
-export function jobNames(matrix) {
+export function jobNames(matrix, version) {
   return [
     "Candidate policy",
     "Dependencies",
@@ -56,7 +61,9 @@ export function jobNames(matrix) {
     referenceProducer,
     ...matrixLanes(matrix).map(laneProducer),
     "Product / Complete runtime qualification",
-    "wasm-verifiers / verifiers",
+    ...(releaseContract(version).backend === "wasm"
+      ? ["wasm-verifiers / verifiers"]
+      : []),
     acceptance,
   ];
 }
@@ -318,8 +325,14 @@ async function readOriginalRelease(records, ctx, read) {
     }
     const consumer = join(scratch, "consumer");
     await unpack(input.consumerTransport, consumer);
-    const { receipt } = readFrozenCoreInputs(archives, consumer);
+    const {
+      release: manifestInput,
+      core,
+      receipt,
+    } = readFrozenCoreInputs(archives, consumer);
+    const frozen = { release: manifestInput, core, receipt };
     const missingPerformance =
+      releaseContract(release.version).backend === "wasm" &&
       requiresReleasePerformance(release.version) &&
       records.some(
         ({ lane, consumer }) =>
@@ -329,10 +342,48 @@ async function readOriginalRelease(records, ctx, read) {
     const retainedPerformance = missingPerformance
       ? retainedArchivePerformance(archives, release.core).comparison
       : undefined;
-    return { release, lockSha256: receipt.lockSha256, retainedPerformance };
+    return {
+      release,
+      lockSha256: receipt.lockSha256,
+      retainedPerformance,
+      readInstalled: (transport, lane) =>
+        readOriginalInstallation(transport, lane, frozen),
+    };
   } finally {
     if (realpathSync(scratch) === scratch)
       rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function readOriginalInstallation(transport, { os, node }, frozen) {
+  const directory = mkdtempSync(
+    join(realpathSync(tmpdir()), "markdown-quality-ci-installed-"),
+  );
+  try {
+    await downloadEvidence({ ...transport, destination: directory });
+    const context = installedLayoutContextBuilder(
+      frozen,
+      directory,
+      `v${node}`,
+      os.startsWith("windows") ? "win32-x64" : "linux-x64",
+    );
+    const observations = new Map(
+      ["root", "isolated"].map((layout) => [
+        layout,
+        readInstalledLayoutEvidence(layout, context),
+      ]),
+    );
+    return (layout) => observations.get(layout);
+  } catch (error) {
+    if (error.code === "ENOENT" && error.path)
+      throw new Error(
+        "Missing installed original: " +
+          relative(directory, error.path).replaceAll("\\", "/"),
+      );
+    throw error;
+  } finally {
+    if (realpathSync(directory) === directory)
+      rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -342,6 +393,7 @@ async function verifyOriginalTransports(
   run,
   read,
   acknowledged,
+  { release, lockSha256, retainedPerformance, readInstalled },
 ) {
   const match = async (job, role, transport) => {
     const execution = executions.find((value) => value.job.name === job);
@@ -375,24 +427,87 @@ async function verifyOriginalTransports(
       `installed-${os}-${node}`,
       record.installedTransport,
     );
-    await readEvidenceBytes({
-      id: artifact.id,
-      expectedArtifact: artifact,
+    const origin = {
       read,
       runId: run.id,
       repositoryId: run.repository.id,
       headRepositoryId: run.head_repository.id,
       headSha: run.head_sha,
-    });
+    };
+    const readInstallation = await readInstalled(
+      {
+        ...origin,
+        id: artifact.id,
+        expectedArtifact: artifact,
+      },
+      record.lane,
+    );
+    assert.equal(
+      typeof readInstallation,
+      "function",
+      "Missing installed original reader",
+    );
+    // The full measurement stays in the original job's ZIP, outside the compact proof.
+    const validation = {
+      source: record.snapshot.commit,
+      ...record.lane,
+      release,
+      lockSha256,
+      requireInstalled: true,
+      readInstallation,
+      host: record.host,
+      readRetainedPerformance: () => retainedPerformance,
+    };
+    if (
+      releaseContract(release.version).backend === "first-party" &&
+      node === nodeSupport.reference &&
+      (requiresCorpusMeasurements(release.version) ||
+        record.consumer.performance !== undefined)
+    ) {
+      const execution = executions.find(
+        (item) => item.job.name === laneProducer(record.lane),
+      );
+      assert.equal(
+        execution.runAttempt,
+        record.runAttempt,
+        "Performance upload belongs to another lane attempt",
+      );
+      const role = "performance-" + os;
+      const upload = await acknowledged({
+        execution,
+        role,
+        name: role,
+        workflow: qualificationWorkflow,
+      });
+      const directory = mkdtempSync(
+        join(realpathSync(tmpdir()), "markdown-quality-ci-measurements-"),
+      );
+      try {
+        await downloadEvidence({
+          ...origin,
+          id: upload.id,
+          expectedArtifact: upload,
+          destination: directory,
+        });
+        validateConsumer(record.consumer, {
+          ...validation,
+          readMeasuredCorpusEvidence: () =>
+            releaseBytes(
+              join(directory, "qualification.json"),
+              64 * 1024 * 1024,
+            ),
+          readMeasuredCorpusSampleBytes: (name, maximum) =>
+            releaseBytes(join(directory, name), maximum),
+        });
+      } finally {
+        if (realpathSync(directory) === directory)
+          rmSync(directory, { recursive: true, force: true });
+      }
+    } else validateConsumer(record.consumer, validation);
   }
 }
 
-function lanes(
-  records,
-  ctx,
-  matrix,
-  { release, lockSha256, retainedPerformance },
-) {
+function lanes(records, ctx, matrix, { release, lockSha256 }) {
   assert.equal(
     records.length,
     matrixLanes(matrix).length,
@@ -420,14 +535,15 @@ function lanes(
     assert.equal(record.host.npm, nodeSupport.consumerNpm);
     assertHostedPlatform(record.host, lane.os);
     assert.match(record.consumer.archiveSha256, /^[a-f0-9]{64}$/u);
-    validateConsumer(record.consumer, {
-      source: ctx.sha,
-      ...lane,
-      release,
-      lockSha256,
-      requireInstalled: true,
-      readRetainedPerformance: () => retainedPerformance,
-    });
+    assert.equal(
+      record.consumer.archiveSha256,
+      release.manifestSha256,
+      "CI archive alias differs from the original manifest",
+    );
+    if (releaseContract(release.version).backend === "first-party") {
+      assert.equal(release.buildSource.tree, ctx.snapshot.tree);
+      assert.equal(release.buildSource.head, ctx.sha);
+    }
     if (lane.node === nodeSupport.reference)
       for (const evidence of [
         record.consumer.performance,
@@ -543,7 +659,12 @@ export async function createReceipt({
   let observations = records;
   if (!observations) {
     requireResults(needs, sourceVersion);
-    registeredJobs = await receiptJobs(run, jobNames(matrix), provider, sleep);
+    registeredJobs = await receiptJobs(
+      run,
+      jobNames(matrix, sourceVersion),
+      provider,
+      sleep,
+    );
     observations = await readAcknowledgedLaneRecords({
       run,
       matrix,
@@ -567,7 +688,7 @@ export async function createReceipt({
       "Original archive version differs from the authenticated source",
     );
   requireResults(needs, version);
-  const expected = jobNames(matrix);
+  const expected = jobNames(matrix, version);
   const executed = lanes(observations, ctx, matrix, original);
   assert.equal(executed[0].transport.workflow_run.head_sha, run.head_sha);
   const jobs =
@@ -600,6 +721,7 @@ export async function createReceipt({
     run,
     provider,
     acknowledged,
+    original,
   );
   return {
     schemaVersion: 2,
@@ -752,7 +874,7 @@ export async function verifyProof({
     "Current proof requires a core-only archive",
   );
   if (expectedVersion !== undefined) assert.equal(version, expectedVersion);
-  const expected = jobNames(matrix);
+  const expected = jobNames(matrix, version);
   equal(
     receipt.jobs,
     expected,
@@ -791,6 +913,7 @@ export async function verifyProof({
     run,
     readAttempt,
     acknowledgedArtifactReader(readAttempt, run, { now: () => now }),
+    original,
   );
   assert.equal(hosts.length, matrix.os.length);
   for (const lane of matrix.os) {

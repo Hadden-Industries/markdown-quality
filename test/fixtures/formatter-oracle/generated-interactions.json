@@ -1,0 +1,1617 @@
+{
+  "schemaVersion": 2,
+  "supplierVersion": "5.0.0",
+  "training": {
+    "seed": 1578615006,
+    "sampled": 80,
+    "required": [
+      "sine/$10/month/isolated",
+      "sine/$10/month/adjacent",
+      "sine/$.50/day/isolated",
+      "sine/$.50/day/adjacent",
+      "sine/$10k/year/isolated",
+      "sine/$10k/year/adjacent",
+      "ratio/$10/month/isolated",
+      "ratio/$10/month/adjacent",
+      "ratio/$.50/day/isolated",
+      "ratio/$.50/day/adjacent",
+      "ratio/$10k/year/isolated",
+      "ratio/$10k/year/adjacent",
+      "limit/$10/month/isolated",
+      "limit/$10/month/adjacent",
+      "limit/$.50/day/isolated",
+      "limit/$.50/day/adjacent",
+      "limit/$10k/year/isolated",
+      "limit/$10k/year/adjacent",
+      "conditional/$10/month/isolated",
+      "conditional/$10/month/adjacent",
+      "conditional/$.50/day/isolated",
+      "conditional/$.50/day/adjacent",
+      "conditional/$10k/year/isolated",
+      "conditional/$10k/year/adjacent",
+      "addition/$10/month/isolated",
+      "addition/$10/month/adjacent",
+      "addition/$.50/day/isolated",
+      "addition/$.50/day/adjacent",
+      "addition/$10k/year/isolated",
+      "addition/$10k/year/adjacent"
+    ],
+    "filled": [
+      "sine/$10/month/isolated",
+      "conditional/$10k/year/adjacent"
+    ],
+    "models": [
+      {
+        "family": "sine",
+        "expression": "$sin  x  =  0$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  x  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  x  =  0$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  x  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  x  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  x  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x  ≡  1 mod 5$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x  ≡  1 mod 5$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x  ≡  1 mod 5$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x  ≡  1 mod 5$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x  ≡  1 mod 5$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x  ≡  1 mod 5$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$x→∞$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$x→∞$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$x→∞$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$x→∞$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$x→∞$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$x→∞$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:x|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:x|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:x|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:x|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:x|  =  4. Case 2$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:x|  =  4. Case 2$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x. Case 2$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x. Case 2$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / (\\sqrt{3} + 1)  ≡  1 mod 5$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:(f(x) + 1)!|  =  4. Case 2$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (x + 1)  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (2x + 1)^2. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / f(x)^2  ≡  1 mod 5$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / f(x)!  ≡  1 mod 5$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$f(x)^2→∞$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  \\sqrt{3}^2. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  f(x). Case 2$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (\\sqrt{3} + 1). Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:((\\sqrt{3} + 1)/2)^2|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (x + 1)^2  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  ((f(x) + 1)/2)!. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (2x + 1)!. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (f(x) + 1)!. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / (f(x) + 1)^2  ≡  1 mod 5$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (\\sqrt{3} + 1)!  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$f(x)^2→∞$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$((\\sqrt{3} + 1)/2)^2→∞$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / \\sqrt{3}^2  ≡  1 mod 5$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (\\sqrt{3} + 1). Case 2$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / (2x + 1)!  ≡  1 mod 5$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  f(x)!  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / ((x + 1)/2)  ≡  1 mod 5$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (\\sqrt{3} + 1)^2  =  0$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:((f(x) + 1)/2)^2|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  2x. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  ((f(x) + 1)/2)  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / (2x + 1)  ≡  1 mod 5$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (f(x) + 1)!. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$(\\sqrt{3} + 1)→∞$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / 2x  ≡  1 mod 5$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$f(x)→∞$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (\\sqrt{3} + 1). Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (f(x) + 1)  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$((f(x) + 1)/2)^2→∞$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$(2x + 1)^2→∞$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$((2x + 1)/2)→∞$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  \\sqrt{3}!. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:2x!|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (x + 1)^2. Case 2$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / x!  ≡  1 mod 5$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:2x|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:\\sqrt{3}^2|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$(x + 1)^2→∞$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (f(x) + 1)^2  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:(\\sqrt{3} + 1)^2|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  ((\\sqrt{3} + 1)/2). Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (2x + 1)^2. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  ((\\sqrt{3} + 1)/2)  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  x!. Case 2$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  ((\\sqrt{3} + 1)/2)  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$((x + 1)/2)!→∞$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:(2x + 1)!|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:(x + 1)|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  ((2x + 1)/2)!  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:((x + 1)/2)^2|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$x!→∞$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / (f(x) + 1)!  ≡  1 mod 5$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  ((f(x) + 1)/2)^2  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "ratio",
+        "expression": "$a / 2x^2  ≡  1 mod 5$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (2x + 1)!  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  (x + 1). Case 2$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "sine",
+        "expression": "$sin  (2x + 1)  =  0$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "addition",
+        "expression": "$2 + 3!  +  ((f(x) + 1)/2)^2. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:(f(x) + 1)^2|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:\\sqrt{3}^2|  =  4. Case 2$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$(x + 1)^2→∞$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "limit",
+        "expression": "$\\sqrt{3}^2→∞$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "conditional",
+        "expression": "$2|r:(f(x) + 1)|  =  4. Case 2$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": false
+      },
+      {
+        "family": "limit",
+        "expression": "$2x!→∞$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      }
+    ],
+    "sha256": "6338fc6cf9844da926d8619b0a47b9de76bd00fc3733179db9c523865e7eaeea"
+  },
+  "challenge": {
+    "seed": 1578615008,
+    "sampled": 80,
+    "required": [
+      "radical-balance/$10/month/isolated",
+      "radical-balance/$10/month/adjacent",
+      "radical-balance/$.50/day/isolated",
+      "radical-balance/$.50/day/adjacent",
+      "radical-balance/$10k/year/isolated",
+      "radical-balance/$10k/year/adjacent",
+      "bar-relation/$10/month/isolated",
+      "bar-relation/$10/month/adjacent",
+      "bar-relation/$.50/day/isolated",
+      "bar-relation/$.50/day/adjacent",
+      "bar-relation/$10k/year/isolated",
+      "bar-relation/$10k/year/adjacent"
+    ],
+    "filled": [],
+    "models": [
+      {
+        "family": "radical-balance",
+        "expression": "$g(y)  +  \\sqrt{y^2 + 3}  =  0$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(y)  +  \\sqrt{y^2 + 3}  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(y)  +  \\sqrt{y^2 + 3}  =  0$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(y)  +  \\sqrt{y^2 + 3}  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(y)  +  \\sqrt{y^2 + 3}  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(y)  +  \\sqrt{y^2 + 3}  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((y+1)/2)|  ≠  h(y)$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((y+1)/2)|  ≠  h(y)$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((y+1)/2)|  ≠  h(y)$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((y+1)/2)|  ≠  h(y)$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((y+1)/2)|  ≠  h(y)$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((y+1)/2)|  ≠  h(y)$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(z)  +  \\sqrt{z^2 + 3}  =  0$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((z+1)/2)|  ≠  h(z)$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((t+1)/2)|  ≠  h(t)$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((z+1)/2)|  ≠  h(z)$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(t)  +  \\sqrt{t^2 + 3}  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(t)  +  \\sqrt{t^2 + 3}  =  0$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(z)  +  \\sqrt{z^2 + 3}  =  0$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((z+1)/2)|  ≠  h(z)$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(t)  +  \\sqrt{t^2 + 3}  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(t)  +  \\sqrt{t^2 + 3}  =  0$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(z)  +  \\sqrt{z^2 + 3}  =  0$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((z+1)/2)|  ≠  h(z)$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((t+1)/2)|  ≠  h(t)$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(z)  +  \\sqrt{z^2 + 3}  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((z+1)/2)|  ≠  h(z)$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((z+1)/2)|  ≠  h(z)$",
+        "amount": "$.50/day",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(t)  +  \\sqrt{t^2 + 3}  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(z)  +  \\sqrt{z^2 + 3}  =  0$",
+        "amount": "$10/month",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      {
+        "family": "radical-balance",
+        "expression": "$g(z)  +  \\sqrt{z^2 + 3}  =  0$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((t+1)/2)|  ≠  h(t)$",
+        "amount": "$10k/year",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((t+1)/2)|  ≠  h(t)$",
+        "amount": "$.50/day",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      },
+      {
+        "family": "bar-relation",
+        "expression": "$|g((t+1)/2)|  ≠  h(t)$",
+        "amount": "$10/month",
+        "separator": ".\n",
+        "frame": [
+          "Compute ",
+          "."
+        ],
+        "competing": false
+      }
+    ],
+    "sha256": "663d863856213f6d03c3d995ee1db570879320764ec4827d8a2c470ca3b9a0bd"
+  },
+  "witness": {
+    "schemaVersion": 2,
+    "seed": 1578615006,
+    "path": "0:0",
+    "shrinks": 1,
+    "injectedFault": "formula-endpoint",
+    "original": {
+      "model": {
+        "family": "sine",
+        "expression": "$sin  ((\\sqrt{3} + 1)/2)!  =  0$",
+        "amount": "$10k/year",
+        "separator": ", ",
+        "frame": [
+          "compute (",
+          ")."
+        ],
+        "competing": true
+      },
+      "document": {
+        "input": "Price: $10k/year, compute ($sin  ((\\sqrt{3} + 1)/2)!  =  0$).\n\nAlpha!Beta.\n",
+        "expression": [
+          27,
+          59
+        ],
+        "amount": [
+          7,
+          16
+        ],
+        "mandatory": {
+          "rule": "fused",
+          "line": 3
+        },
+        "target": "Price: $10k/year, compute ($sin  ((\\sqrt{3} + 1)/2)!  =  0$).\n\nAlpha!Beta.\n"
+      }
+    },
+    "model": {
+      "family": "sine",
+      "expression": "$sin  x  =  0$",
+      "amount": "$10/month",
+      "separator": ", ",
+      "frame": [
+        "compute (",
+        ")."
+      ],
+      "competing": true
+    },
+    "document": {
+      "input": "Price: $10/month, compute ($sin  x  =  0$).\n\nAlpha!Beta.\n",
+      "expression": [
+        27,
+        41
+      ],
+      "amount": [
+        7,
+        16
+      ],
+      "mandatory": {
+        "rule": "fused",
+        "line": 3
+      },
+      "target": "Price: $10/month, compute ($sin  x  =  0$).\n\nAlpha!Beta.\n"
+    }
+  }
+}

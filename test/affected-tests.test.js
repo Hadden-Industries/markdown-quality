@@ -25,6 +25,7 @@ import {
   stopPosixTree,
 } from "../scripts/affected-tests.js";
 import { captureGraph, repositoryRoot } from "../scripts/dependency-graph.js";
+import { budgets } from "../scripts/qualification-budgets.js";
 import { impactFixture } from "./dependency-impact-helpers.js";
 
 test("runner settles incomplete evidence when native cleanup fails while its harness lives", async (t) => {
@@ -128,6 +129,254 @@ test("repository formatting consumers include modules and their imported leaves"
       policy.relations,
     );
     assert.ok(report.selected.includes("test/formatting.test.js"), seed);
+  }
+  for (const seed of [
+    "src/sentence-layout.js",
+    "test/external-sentence-benchmark.mjs",
+  ]) {
+    const report = await selectFromGraphs(
+      [graph],
+      [seed],
+      tests,
+      policy.relations,
+    );
+    assert.ok(report.appliedRules.includes("sentence-benchmark-worker"), seed);
+    assert.ok(
+      report.selected.includes("test/external-sentence-corpus.test.js"),
+      seed,
+    );
+  }
+});
+
+test("formatter oracle resources and CLI seeds reach their actual consumers", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suites = [
+    "test/formatter-oracle-contract.test.js",
+    "test/formatter-oracle.test.js",
+    "test/formatter-oracle-import.test.js",
+    "test/formatter-oracle-generated-replay.test.js",
+    "test/formatter-oracle-generation.test.js",
+  ];
+  for (const [seed, rule, consumers] of [
+    [
+      "scripts/formatter-oracle-contract.mjs",
+      null,
+      [suites[0], suites[3], suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/diagnostic.mjs",
+      null,
+      [suites[0], suites[3], suites[4], suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/command-failure.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+    ["test/formatter-oracle-cli-support.js", null, [suites[3], suites[4]]],
+    [
+      "scripts/observe-formatter-quotation.mjs",
+      "formatter-oracle-quotation-cli",
+      [suites[0]],
+    ],
+    [
+      "scripts/reconcile-formatter-inventory.mjs",
+      "formatter-oracle-inventory-cli",
+      [suites[0]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/history.jsonl",
+      "formatter-oracle-history",
+      [suites[0], suites[3], suites[2]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "formatter-oracle-open-review",
+      [suites[0]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/incumbent-wins.json",
+      "formatter-oracle-incumbent-wins",
+      [suites[1]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/snapper-pilot.json",
+      "formatter-oracle-snapper-pilot-fixture",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot.mjs",
+      "formatter-oracle-snapper-pilot-cli",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-sources.mjs",
+      "formatter-oracle-snapper-pilot-sources-cli",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-worker.mjs",
+      "formatter-oracle-snapper-pilot-worker",
+      [suites[2]],
+    ],
+    [
+      "scripts/formatter-oracle/snapper-pilot-run.mjs",
+      "formatter-oracle-snapper-pilot-run-cli",
+      [suites[2]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-pilot.json",
+      "formatter-oracle-generated-fixture",
+      [suites[3]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+      "formatter-oracle-interactions-generation-fixture",
+      [suites[3], suites[4]],
+    ],
+    [
+      "test/fixtures/formatter-oracle/generated-interactions.json",
+      "formatter-oracle-interactions-replay-fixture",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generate-pilot.mjs",
+      "formatter-oracle-generate-cli",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generate-pilot.mjs",
+      "formatter-oracle-generate-replay-cli",
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/generated-case.mjs",
+      "formatter-oracle-generated-replay-cli",
+      [suites[3]],
+    ],
+    [
+      "scripts/formatter-oracle/generated-corpus.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+    [
+      "scripts/formatter-oracle/pilot-generation.mjs",
+      null,
+      [suites[3], suites[4]],
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], suites, relations);
+    assert.deepEqual(report.selected, consumers, seed);
+    if (rule) assert.ok(report.appliedRules.includes(rule), seed);
+  }
+});
+
+test("dollar review selection reaches the approved production repairs", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  for (const [seed, suite, rule] of [
+    [
+      "test/fixtures/formatter-oracle/review-a56e2df.json",
+      "test/formatter-oracle-dollar-repairs.test.js",
+      "formatter-oracle-dollar-repair-fixture",
+    ],
+    [
+      "test/fixtures/formatter-oracle/source-mapped-witnesses.json",
+      "test/formatter-source-mapped.test.js",
+      "formatter-source-mapped-fixture",
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+    assert(report.appliedRules.includes(rule), seed);
+  }
+});
+
+test("the frozen document inventory and its decisions select the gate tests", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/real-documents.test.js";
+  for (const name of ["manifest", "accepted-differences"]) {
+    const report = await selectFromGraphs(
+      [graph],
+      [`test/fixtures/real-documents/${name}.json`],
+      [suite],
+      relations,
+    );
+    assert.deepEqual(report.selected, [suite]);
+    assert(report.appliedRules.includes(`real-documents-${name}`));
+  }
+});
+
+test("Q1 corpus selection reaches the approved quotation replay", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-q1.test.js";
+  const report = await selectFromGraphs(
+    [graph],
+    ["test/fixtures/formatter-oracle/snapper-pilot.json"],
+    [suite],
+    relations,
+  );
+  assert.deepEqual(report.selected, [suite]);
+  assert(report.appliedRules.includes("formatter-oracle-q1-fixture"));
+});
+
+test("comparison worker and evidence seeds select the integrated assessment", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-assessment.test.js";
+  for (const [seed, rule] of [
+    [
+      "scripts/formatter-oracle/assess-comparison.mjs",
+      "formatter-oracle-assessment-cli",
+    ],
+    [
+      "scripts/formatter-oracle/foundation-observation-worker.mjs",
+      "formatter-oracle-foundation-worker",
+    ],
+    ["src/cli.js", "formatter-oracle-foundation-consumer-cli"],
+    [
+      "test/fixtures/formatter-oracle/probe-configuration.json",
+      "formatter-oracle-probe-policy",
+    ],
+    [
+      "docs/plans/2026-12-17-formatter-oracle-implementation-plan.md",
+      "formatter-oracle-assessment-answer-key",
+    ],
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
+    assert(report.appliedRules.includes(rule), seed);
+  }
+});
+
+test("strict report admission and its verification launcher select the producer suite", async () => {
+  const graph = captureGraph(repositoryRoot);
+  const { relations } = JSON.parse(
+    readFileSync(join(repositoryRoot, ".test-impact.json")),
+  );
+  const suite = "test/formatter-oracle-qualification.test.js";
+  for (const seed of [
+    "scripts/formatter-oracle/qualification-admission.mjs",
+    "scripts/formatter-oracle/qualification-assessment.mjs",
+    "scripts/formatter-oracle/qualify-comparison.mjs",
+    "scripts/verify.js",
+    "scripts/verification-suites.js",
+  ]) {
+    const report = await selectFromGraphs([graph], [seed], [suite], relations);
+    assert.deepEqual(report.selected, [suite], seed);
   }
 });
 
@@ -495,6 +744,45 @@ test("snapshot drift invalidates execution; pre-aborted work cannot report succe
   );
 });
 
+test("only shadow execution schedules a suite deadline for each pass", async (t) => {
+  const f = impactFixture(t);
+  f.put("src/leaf.js", "export const value = 2;\n");
+  const narrow = await planAffected({ root: f.root, base: f.base });
+  const fallback = await planAffected({ root: f.root });
+  assert.deepEqual(narrow.selected, ["test/leaf.test.js"]);
+  assert.equal(fallback.mode, "full");
+  assert.deepEqual(fallback.selected, [
+    "test/leaf.test.js",
+    "test/unrelated.test.js",
+  ]);
+
+  const timer = t.mock.method(globalThis, "setTimeout");
+  for (const plan of [narrow, fallback]) {
+    const { outcome } = await runAffected(plan);
+    assert.equal(outcome.code, 1);
+    assert.equal(outcome.full, null);
+  }
+  assert.equal(timer.mock.callCount(), 0);
+  const { outcome } = await runAffected(narrow, { shadow: true });
+  assert.equal(outcome.selected.code, 1);
+  assert.deepEqual(outcome.full.paths, fallback.selected);
+  assert.equal(outcome.code, 1);
+  assert.deepEqual(
+    timer.mock.calls.map((call) => call.arguments[1]),
+    [budgets.suite, budgets.suite],
+  );
+});
+
+test("runner timeout overrides require positive integers within the suite budget", async (t) => {
+  const f = impactFixture(t);
+  const plan = await planAffected({ root: f.root });
+  for (const timeout of [null, 0, -1, 0.5, "300", budgets.suite + 1])
+    await assert.rejects(
+      runAffected(plan, { timeout }),
+      /Invalid runner timeout/u,
+    );
+});
+
 test("bounded runner timeout preserves an incomplete nonzero outcome", async (t) => {
   const f = impactFixture(t);
   f.put(
@@ -502,9 +790,12 @@ test("bounded runner timeout preserves an incomplete nonzero outcome", async (t)
     "import test from 'node:test'; test('never finishes', async () => { await new Promise(() => setInterval(() => {}, 1000)); });",
   );
   const plan = await planAffected({ root: f.root, base: f.base });
-  const result = await runAffected(plan, { timeout: 300 });
-  assert.equal(result.outcome.code, 2);
-  assert.ok(result.outcome.selected.signal);
+  for (const shadow of [false, true]) {
+    const result = await runAffected(plan, { shadow, timeout: 300 });
+    assert.equal(result.outcome.code, 2);
+    assert.equal(result.outcome.selected.signal, "timeout");
+    assert.equal(result.outcome.full, null);
+  }
 });
 
 test("data-only invalid policy and absent endpoints fall back; linked source cannot grant success", async (t) => {

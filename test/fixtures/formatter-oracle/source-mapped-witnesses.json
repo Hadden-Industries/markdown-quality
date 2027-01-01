@@ -1,0 +1,946 @@
+{
+  "schemaVersion": 1,
+  "baseline": {
+    "candidate": "363f4177e05e20765715b1d2474e976fcf1318ae",
+    "exactProductReviewSha256": "5c945f4bf7c7b6c15a768b6aa366a26c4bae46437152fdf41a925f93ad2020b3",
+    "cumulativeReviewSha256": "07f42135529692beddc64652629534835d4c97aeb1a4d68636da650e47f50f7b",
+    "installedIndexedProbeSha256": "802ffb281808ed01ce026a026630af1a864a85fbc1257fd336884efdc0968eeb"
+  },
+  "contract": {
+    "clean": "Original bytes, no findings or writes through check, format, repeat and recheck.",
+    "edit": "Input check must report formatter/layout at the physical line of the editable gap. Exact target, no writes, and clean repeat/recheck.",
+    "blocked": "Original bytes, informational sentence/fused on line 1, check and format complete with exit 0 and no writes.",
+    "rawFindings": "Independent raw rule and physical line assertions. Preserve exact target where there is no stage-specific override."
+  },
+  "research": {
+    "p1": {
+      "count": 13,
+      "orderedTripleSha256": "eefc32ce666277c8f4ad4834d37a1176541e3ed460b1767c2b4f800ea5151a54"
+    },
+    "further": {
+      "count": 16,
+      "orderedTripleSha256": "3364b9679ab0066f1fa4036fc1a68aa6f4962ae937f0e25b676e02cd27e70076"
+    },
+    "combinedOrderedTripleSha256": "91b71dc82de63990aee6e5a8ae9f441365b24944190c55d54b360e5908153ae2",
+    "hashEncoding": "SHA-256 of UTF-8 compact JSON.stringify on ordered [id, input, target] arrays, no final LF.",
+    "orderedAliases": {
+      "p1": [
+        "research:p1/index-formula",
+        "research:p1/index-compute",
+        "research:p1/powered",
+        "research:p1/symbol-note",
+        "research:p1/factorial-erfc",
+        "research:p1/factorial-limit",
+        "research:p1/coefficient-argument",
+        "research:p1/each-denominator",
+        "research:p1/each-dimension",
+        "research:p1/symbol-fee",
+        "research:p1/symbol-total",
+        "research:p1/scale-suffix",
+        "research:p1/scale-neighbor"
+      ],
+      "further": [
+        "research:further/zone",
+        "research:further/scale-fee",
+        "research:further/scale-save",
+        "research:further/symbol-rate",
+        "research:further/rate-cjk",
+        "research:further/unit-sale",
+        "research:further/mixed-inner",
+        "research:further/empty",
+        "research:further/get-tax",
+        "research:further/under-only",
+        "research:further/binder",
+        "research:further/later-example",
+        "research:further/dash",
+        "research:further/end",
+        "research:further/inches",
+        "research:further/title"
+      ]
+    },
+    "stageExpectations": {
+      "firstPrint": "authored input",
+      "rawFormat": "target",
+      "rawRepeat": "target without finding",
+      "initialFinding": "fused line 1 column 1 if target differs, clean otherwise",
+      "logicalCheck": "layout line 1 column 1 if target differs and no writes"
+    },
+    "earlierExploratoryMisses": [
+      "research:further/symbol-rate",
+      "research:further/unit-sale",
+      "research:further/empty",
+      "research:further/binder",
+      "research:further/later-example",
+      "research:further/dash",
+      "research:further/end",
+      "research:further/rate-cjk",
+      "research:further/under-only"
+    ]
+  },
+  "cases": [
+    {
+      "id": "installed/formula-indexed",
+      "input": "Formula: $2  +  (x + y) + x₁ + x₂. Case 2$.\n",
+      "target": "Formula: $2  +  (x + y) + x₁ + x₂. Case 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Exact installed Formula input. Distinct from exact review Compute input.",
+      "aliases": [
+        "research:p1/index-formula"
+      ],
+      "evidence": {
+        "file": "indexed-review-installed-probe.json",
+        "id": "review-indexed-regular"
+      },
+      "opposites": [
+        "selective-recovery:exact-01a",
+        "test:subscripted-price-note",
+        "test:indexed-price-label-before-bang"
+      ]
+    },
+    {
+      "id": "exact/01",
+      "input": "Compute $2  (x + y) + x₁ + x₂. See Eq. 2$.\n",
+      "target": "Compute $2  (x + y) + x₁ + x₂. See Eq. 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Complete compound with indexed operands.",
+      "aliases": [
+        "research:p1/index-compute"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10225,
+          10381
+        ]
+      },
+      "opposites": [
+        "selective-recovery:exact-01a",
+        "test:subscripted-price-note",
+        "test:indexed-price-label-before-bang"
+      ]
+    },
+    {
+      "id": "exact/02",
+      "input": "For h = 2: $2h^2  +  3. Total: 11$.\n",
+      "target": "For h = 2: $2h^2  +  3. Total: 11$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Powered coefficient despite monetary-looking unit.",
+      "aliases": [
+        "research:p1/powered"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10187,
+          10226,
+          10384
+        ]
+      }
+    },
+    {
+      "id": "exact/03",
+      "input": "Tickets cost $10 + zone A fees. Use f(x)$x  +  y$.\n",
+      "target": "Tickets cost $10 + zone A fees.\nUse f(x)$x  +  y$.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Ordinary price phrase. Preserve following formula.",
+      "aliases": [
+        "research:further/zone"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10228,
+          10387
+        ]
+      }
+    },
+    {
+      "id": "exact/04a",
+      "input": "Price: $10k + \\$5 fee. Use f(x)$x  +  y$.\n",
+      "target": "Price: $10k + \\$5 fee.\nUse f(x)$x  +  y$.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Scaled rate and escaped fee before independent formula.",
+      "aliases": [
+        "research:further/scale-fee"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          9255,
+          10229,
+          10390
+        ]
+      }
+    },
+    {
+      "id": "exact/04b",
+      "input": "Budget: $10k + \\$5 fee. Save 5$ today.\n",
+      "target": "Budget: $10k + \\$5 fee.\nSave 5$ today.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "sdk",
+      "notes": "Scaled price and escaped fee before independent amount action.",
+      "aliases": [
+        "research:further/scale-save"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10391
+        ]
+      }
+    },
+    {
+      "id": "exact/05",
+      "input": "Formula: $2x  /  n, 2 × \\$10 = \\$20. See Eq. 2$.\n",
+      "target": "Formula: $2x  /  n, 2 × \\$10 = \\$20. See Eq. 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Symbolic numerator prevents itemized-rate ownership.",
+      "aliases": [
+        "research:further/symbol-rate"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10227,
+          10393
+        ]
+      },
+      "opposites": [
+        "selective-recovery:exact-05"
+      ]
+    },
+    {
+      "id": "exact/06",
+      "input": "Rate: $10/night, 2 × \\$10 = \\$20!Hurry! Save 5$ today.\n",
+      "target": "Rate: $10/night, 2 × \\$10 = \\$20!Hurry! Save 5$ today.\n",
+      "mode": "blocked",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Attached prose after complete itemized amount.",
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10232,
+          10396
+        ]
+      }
+    },
+    {
+      "id": "exact/07",
+      "input": "Rate: $10/night, 2 × \\$10 = \\$20。 Save 5$ today.\n",
+      "target": "Rate: $10/night, 2 × \\$10 = \\$20。\nSave 5$ today.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Ideographic stop at completed total.",
+      "aliases": [
+        "research:further/rate-cjk"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10233,
+          10399
+        ]
+      }
+    },
+    {
+      "id": "exact/08",
+      "input": "Use $2  (3V - 1V). See f(x)$-volt batteries for 5$ each.\n",
+      "target": "Use $2  (3V - 1V). See f(x)$-volt batteries for 5$ each.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Attached unit description does not acquire the closer.",
+      "aliases": [
+        "research:further/unit-sale"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          9806,
+          10230,
+          10402
+        ]
+      }
+    },
+    {
+      "id": "exact/09",
+      "input": "Pay $10 + \\$5 tax. Hurry!Enter '$-5' for ($x  +  y$) off.\n",
+      "target": "Pay $10 + \\$5 tax. Hurry!Enter '$-5' for ($x  +  y$) off.\n",
+      "mode": "blocked",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Keep the opening of the signed amount and right formula independent.",
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          9805,
+          10231,
+          10405
+        ]
+      }
+    },
+    {
+      "id": "exact/10a",
+      "input": "She said \"He wrote “``Use 12” boards. Do it!''”\" Then she left.\n",
+      "target": "She said \"He wrote “``Use 12” boards. Do it!''”\"\nThen she left.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Nested curly inch measurement does not close speech.",
+      "aliases": [
+        "research:further/mixed-inner"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          9917,
+          9926,
+          10408
+        ]
+      },
+      "opposites": [
+        "control/straight-child-without-inch-mark",
+        "selective-recovery:ownership/speech-inch-and-parentheses"
+      ]
+    },
+    {
+      "id": "exact/10b",
+      "input": "She said \"He wrote “``Use 12” boards. Do it!''”\"\nThen she left.\n",
+      "target": "She said \"He wrote “``Use 12” boards. Do it!''”\"\nThen she left.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Authored counterpart retains the exterior LF.",
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          9926,
+          10234,
+          10408
+        ]
+      }
+    },
+    {
+      "id": "exact/11",
+      "input": "He said ``Wait '', then left. Set name=''.\n",
+      "target": "He said ``Wait '', then left.\nSet name=''.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "The separate assignment cannot replace the earlier closer.",
+      "aliases": [
+        "research:further/empty"
+      ],
+      "evidence": {
+        "file": "native-formatter.log",
+        "lines": [
+          10259,
+          10266,
+          10411
+        ]
+      },
+      "opposites": [
+        "control/empty-string-authored",
+        "selective-recovery:exact-08"
+      ]
+    },
+    {
+      "id": "cumulative/04",
+      "input": "Buy for $10 (B₆/B₁₂). Use f(x)$x  +  y$.\n",
+      "target": "Buy for $10 (B₆/B₁₂).\nUse f(x)$x  +  y$.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Symbolic terms in a price note remain local.",
+      "aliases": [
+        "research:p1/symbol-note"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21642,
+          23364
+        ]
+      },
+      "opposites": [
+        "clause-ownership-replay:cumulative-07",
+        "test:subscripted-price-note"
+      ]
+    },
+    {
+      "id": "cumulative/05a",
+      "input": "Compute $2x! sin 2x = erfc(x)$.\n",
+      "target": "Compute $2x! sin 2x = erfc(x)$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Completed attached application after factorial continuation.",
+      "aliases": [
+        "research:p1/factorial-erfc"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21639,
+          23367
+        ]
+      },
+      "opposites": [
+        "clause-ownership-replay:cumulative-03",
+        "test:rate-before-imperative"
+      ]
+    },
+    {
+      "id": "cumulative/05b",
+      "input": "Compute $2n! log 2n → ∞$.\n",
+      "target": "Compute $2n! log 2n → ∞$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Completed symbolic relation after factorial continuation.",
+      "aliases": [
+        "research:p1/factorial-limit"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21640,
+          23367
+        ]
+      },
+      "opposites": [
+        "test:approximate-factorial-application",
+        "test:rate-before-imperative"
+      ]
+    },
+    {
+      "id": "cumulative/06",
+      "input": "Compute $2  +  erf 2x  +  erfc 3y. Case 2$.\n",
+      "target": "Compute $2  +  erf 2x  +  erfc 3y. Case 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Owned coefficient arguments in mathematical applications.",
+      "aliases": [
+        "research:p1/coefficient-argument"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          14585,
+          23370
+        ]
+      },
+      "opposites": [
+        "clause-ownership-replay:cumulative-09",
+        "exact/03"
+      ]
+    },
+    {
+      "id": "cumulative/07a",
+      "input": "The formula is $2/m^2  +  x. Case 2$ each time.\n",
+      "target": "The formula is $2/m^2  +  x. Case 2$ each time.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Independent complete formula, exterior frequency qualifier.",
+      "aliases": [
+        "research:p1/each-denominator"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          14585,
+          23373
+        ]
+      },
+      "opposites": [
+        "selective-recovery:cumulative-09-control",
+        "exact/07"
+      ]
+    },
+    {
+      "id": "cumulative/07b",
+      "input": "The formula is $2  (3V / 4A). Result 2$ each time.\n",
+      "target": "The formula is $2  (3V / 4A). Result 2$ each time.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Measured expression retains complete result caption before exterior qualifier.",
+      "aliases": [
+        "research:p1/each-dimension"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          14618,
+          19887,
+          23373
+        ]
+      },
+      "opposites": [
+        "clause-ownership-replay:cumulative-08",
+        "selective-recovery:cumulative-06"
+      ]
+    },
+    {
+      "id": "cumulative/08a",
+      "input": "Formula: $2  +  x + \\$5. See Eq. 2$.\n",
+      "target": "Formula: $2  +  x + \\$5. See Eq. 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Escaped currency inside symbolic expression.",
+      "aliases": [
+        "research:p1/symbol-fee"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          14585,
+          23376
+        ]
+      },
+      "opposites": [
+        "clause-ownership-replay:exact-07b",
+        "selective-recovery:cumulative-10"
+      ]
+    },
+    {
+      "id": "cumulative/08b",
+      "input": "The formula is $2x  +  \\$5 tax = \\$7. See Equation 2$.\n",
+      "target": "The formula is $2x  +  \\$5 tax = \\$7. See Equation 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Escaped total does not displace a symbolic expression.",
+      "aliases": [
+        "research:p1/symbol-total"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          14585,
+          23376
+        ]
+      },
+      "opposites": [
+        "exact/06",
+        "clause-ownership-replay:exact-07b"
+      ]
+    },
+    {
+      "id": "cumulative/09a",
+      "input": "Tickets cost $10k + tax. Save 5$ today.\n",
+      "target": "Tickets cost $10k + tax.\nSave 5$ today.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Monetary scale in price context leaves following amount sentence editable.",
+      "aliases": [
+        "research:p1/scale-suffix"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          19878,
+          23379
+        ]
+      },
+      "opposites": [
+        "exact/02",
+        "selective-recovery:exact-03"
+      ]
+    },
+    {
+      "id": "cumulative/09b",
+      "input": "Only $10k + tax. Use f(x)$x  +  y$.\n",
+      "target": "Only $10k + tax.\nUse f(x)$x  +  y$.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Monetary scale does not consume following formula opener.",
+      "aliases": [
+        "research:p1/scale-neighbor"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21643,
+          23379
+        ]
+      }
+    },
+    {
+      "id": "cumulative/10a",
+      "input": "Tickets cost $10 + tax. Get 5$ off.\n",
+      "target": "Tickets cost $10 + tax.\nGet 5$ off.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Discount action is independent prose.",
+      "aliases": [
+        "research:further/get-tax"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          19878,
+          23382
+        ]
+      }
+    },
+    {
+      "id": "cumulative/10b",
+      "input": "Rate: $10/month, n ∈ {1, 2}!Hurry now. Save 5$.\n",
+      "target": "Rate: $10/month, n ∈ {1, 2}!Hurry now. Save 5$.\n",
+      "mode": "blocked",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Independent attached stop after scoped price clause.",
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          19878,
+          23382
+        ]
+      }
+    },
+    {
+      "id": "cumulative/11",
+      "input": "Use only $2  (3x - 4y). Equation 2$.\n",
+      "target": "Use only $2  (3x - 4y). Equation 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "first-printer",
+      "notes": "Preserve literal beyond the correct raw layout.",
+      "aliases": [
+        "research:further/under-only"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21644,
+          23385
+        ]
+      }
+    },
+    {
+      "id": "cumulative/12",
+      "input": "Price: $10/month, 2 × \\$10 = \\$20?Buy now. Save 5$.\n",
+      "target": "Price: $10/month, 2 × \\$10 = \\$20?Buy now. Save 5$.\n",
+      "mode": "blocked",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Question mark after independently completed total.",
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21641,
+          23388
+        ]
+      }
+    },
+    {
+      "id": "cumulative/13",
+      "input": "Only $10 (24/7 support). Order now!Pay later. Save 5$.\n",
+      "target": "Only $10 (24/7 support). Order now!Pay later. Save 5$.\n",
+      "mode": "blocked",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "literal-selection",
+      "notes": "Lowercase predecessor token must not hide fused.",
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          21645,
+          23391
+        ]
+      },
+      "opposites": [
+        "selective-recovery:exact-02b"
+      ]
+    },
+    {
+      "id": "cumulative/14",
+      "input": "Equation: $2  | n: n ∈ {1, 2}. Result 2$.\n",
+      "target": "Equation: $2  | n: n ∈ {1, 2}. Result 2$.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Complete membership relation owns result caption.",
+      "aliases": [
+        "research:further/binder"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          14585,
+          23394
+        ]
+      },
+      "opposites": [
+        "clause-ownership-replay:cumulative-10"
+      ]
+    },
+    {
+      "id": "cumulative/15",
+      "input": "He said ``Stay here. Wait for me '', then he left. The default is ''.\n",
+      "target": "He said ``Stay here. Wait for me '', then he left.\nThe default is ''.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "firstDivergentStage": "raw",
+      "notes": "Earlier padded closer remains authoritative.",
+      "aliases": [
+        "research:further/later-example"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          23397
+        ]
+      },
+      "opposites": [
+        "selective-recovery:exact-08",
+        "control/empty-string-authored"
+      ]
+    },
+    {
+      "id": "cumulative/16a",
+      "input": "He said ``Come here. Bring the book ''—then he left.\n",
+      "target": "He said ``Come here. Bring the book ''—then he left.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Tight dash follows balanced speech.",
+      "aliases": [
+        "research:further/dash"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          23400
+        ]
+      },
+      "opposites": [
+        "selective-recovery:cumulative-13-control",
+        "selective-recovery:exact-08"
+      ]
+    },
+    {
+      "id": "cumulative/16b",
+      "input": "He said ``Stay here. Wait for me ''\n",
+      "target": "He said ``Stay here. Wait for me ''\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Padded closer at end of prose.",
+      "aliases": [
+        "research:further/end"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          23400
+        ]
+      }
+    },
+    {
+      "id": "cumulative/17",
+      "input": "He said “``Use 12” and 24\" boards. Come!''”\nThen he left.\n",
+      "target": "He said “``Use 12” and 24\" boards. Come!''”\nThen he left.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Mixed measurement glyphs retain enclosing quotation and exterior newline.",
+      "aliases": [
+        "research:further/inches"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          23403
+        ]
+      },
+      "opposites": [
+        "selective-recovery:ownership/speech-fused-19"
+      ]
+    },
+    {
+      "id": "cumulative/18",
+      "input": "He said \"``Use 12\" boards. Label them \"large\" for me!''\"\nThen he left.\n",
+      "target": "He said \"``Use 12\" boards. Label them \"large\" for me!''\"\nThen he left.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "firstDivergentStage": "raw",
+      "notes": "Nested balanced straight-word quotation retains exterior newline.",
+      "aliases": [
+        "research:further/title"
+      ],
+      "evidence": {
+        "file": "native-grouped-cumulative.log",
+        "lines": [
+          23406
+        ]
+      },
+      "opposites": [
+        "selective-recovery:ownership/label-with-inner-quotes",
+        "selective-recovery:cumulative-12"
+      ]
+    },
+    {
+      "id": "control/straight-child-without-inch-mark",
+      "input": "She said \"He wrote “``Use 12-inch boards. Do it!''”\" Then she left.\n",
+      "target": "She said \"He wrote “``Use 12-inch boards. Do it!''”\"\nThen she left.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "notes": "Exact reviewer control without a competing measurement glyph."
+    },
+    {
+      "id": "control/empty-string-authored",
+      "input": "He said ``Wait '', then left.\nSet name=''.\n",
+      "target": "He said ``Wait '', then left.\nSet name=''.\n",
+      "mode": "clean",
+      "rawFindings": [],
+      "notes": "Exact authored form retained by both observed revisions."
+    },
+    {
+      "id": "control/indexed-price-note",
+      "input": "Vitamin packs: $10 (B₆/B₁₂). Wait!Next. I paid 5$.\n",
+      "target": "Vitamin packs: $10 (B₆/B₁₂). Wait!Next. I paid 5$.\n",
+      "mode": "blocked",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "notes": "Retained independent indexed price-note obligation."
+    },
+    {
+      "id": "control/indexed-price-label",
+      "input": "Vitamin packs: $10 B₆! One box = 5$.\n",
+      "target": "Vitamin packs: $10 B₆!\nOne box = 5$.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "notes": "Retained independent indexed price label obligation."
+    },
+    {
+      "id": "control/itemized-empty-string-expansion",
+      "input": "He said ``Come here. Bring the book '', then left. She set name='' by default.\n",
+      "target": "He said ``Come here. Bring the book '', then left.\nShe set name='' by default.\n",
+      "mode": "edit",
+      "rawFindings": [
+        {
+          "rule": "fused",
+          "line": 1
+        }
+      ],
+      "notes": "Transcript corroborator for independent empties."
+    }
+  ]
+}

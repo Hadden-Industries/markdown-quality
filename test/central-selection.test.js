@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import fs, { writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { assertCliRoot, bindCliScope, cliAuthority } from "../src/cli-scope.js";
+import { isOperationalEntry } from "../src/operational-boundaries.js";
+import { loadConfiguration } from "../src/configuration.js";
+import { selectDocuments } from "../src/documents.js";
+import { createLinkGraph } from "../src/link-graph.js";
+import { fixtureGit } from "./fixture-git.js";
 import {
   runQuality,
   executeQualityRequest,
@@ -150,6 +157,228 @@ test("full Git checkout requests automatically account for tracked operational-b
         decision,
       ]),
       [["docs/venv/hidden.md", "operational-boundary"]],
+    );
+  }
+});
+
+test("operational aliases consume the discovery, named and root entry allowance", (t) => {
+  const inside = ".Hi/inside.md";
+  const root = consumer(t, {
+    [inside]: "Inside.",
+    ".Hi/second.md": "Second.",
+    "outside.md": "Outside.",
+    "p.txt": "",
+    "q.txt": "",
+  });
+  const folded = fs.existsSync(join(root, ".hi"));
+  const { config } = loadConfiguration({ root });
+  const select = (
+    maxEnumeratedEntries,
+    files,
+    checkpoint,
+    reconciliationInventory,
+  ) =>
+    selectDocuments(
+      {
+        root,
+        config: {
+          ...config,
+          analyzerLimits: { ...config.analyzerLimits, maxEnumeratedEntries },
+        },
+      },
+      files,
+      { gitLimits: { checkpoint }, reconciliationInventory },
+    ).files;
+  const streams = [];
+  const open = fs.opendirSync;
+  const eager = t.mock.method(fs, "readdirSync");
+  t.mock.method(fs, "opendirSync", (...args) => {
+    const handle = open(...args);
+    const stream = { reads: 0, closes: 0 };
+    streams.push(stream);
+    const read = handle.readSync.bind(handle);
+    const close = handle.closeSync.bind(handle);
+    handle.readSync = () => {
+      stream.reads++;
+      return read();
+    };
+    handle.closeSync = () => {
+      stream.closes++;
+      return close();
+    };
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  assert.deepEqual(select(1, ["outside.md"]), ["outside.md"]);
+  assert.equal(streams.length, 0);
+  for (const attempt of [
+    () => select(2),
+    () => select(2, [inside]),
+    () => assertCliRoot(join(root, ".Hi"), { maxEnumeratedEntries: 2 }),
+  ]) {
+    streams.length = 0;
+    assert.throws(attempt, { code: "SELECTION_LIMIT" });
+    assert.equal(eager.mock.callCount(), 0);
+    assert.deepEqual(streams, [{ reads: 3, closes: 1 }]);
+  }
+  streams.length = 0;
+  const expired = new Error("deadline");
+  assert.throws(
+    () =>
+      select(null, [inside], () => {
+        if (streams[0]?.reads) throw expired;
+      }),
+    (error) => error === expired,
+  );
+  assert.deepEqual(streams, [{ reads: 1, closes: 1 }]);
+  streams.length = 0;
+  const named = [inside, ".Hi/second.md"];
+  if (folded) {
+    assert.throws(() => select(5, named), { code: "UNSAFE_SELECTION" });
+  } else {
+    assert.deepEqual(select(5, named), named);
+  }
+  assert.deepEqual(streams, [{ reads: 6, closes: 1 }]);
+  streams.length = 0;
+  assert.deepEqual(
+    select(folded ? 5 : 7, undefined, undefined, folded ? [] : named),
+    folded ? ["outside.md"] : [...named, "outside.md"],
+  );
+  assert.equal(streams.length, folded ? 1 : 2);
+  assert.equal(eager.mock.callCount(), 0);
+  assert.equal(isOperationalEntry(root, ".Hi", new Set([".hi", ".Hi"])), false);
+});
+
+function mixedParent(t, files = {}) {
+  const root = consumer(t, {
+    ...files,
+    "z/.Hi/a.md": "# Alpha\n",
+    "z/.Hi/b.md": "# Beta\n",
+    "z/marker.txt": "",
+  });
+  const alternate = join(root, "z", "Marker.txt");
+  if (fs.existsSync(alternate)) {
+    assert.equal(isOperationalEntry(join(root, "z"), ".Hi"), true);
+    // Model only the absent alternate spelling on case-insensitive hosts.
+    const stat = fs.lstatSync;
+    t.mock.method(fs, "lstatSync", (path, ...args) => {
+      if (path === alternate)
+        throw Object.assign(new Error("Missing alternate"), { code: "ENOENT" });
+      return stat(path, ...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    });
+  }
+  return root;
+}
+
+test("named alias admission is independent of analysis batch boundaries", async (t) => {
+  const earlier = Array.from({ length: 33 }, (_, i) => `doc${100 + i}.md`);
+  const root = mixedParent(
+    t,
+    Object.fromEntries(earlier.map((file) => [file, "Alpha.\n"])),
+  );
+  const check = (files, maxEnumeratedEntries) =>
+    runQuality({
+      root,
+      mode: "check",
+      files,
+      analyzerLimits: { maxEnumeratedEntries },
+    });
+  for (const count of [31, 33, 32]) {
+    const files = [...earlier.slice(0, count), "z/.Hi/a.md", "z/.Hi/b.md"];
+    if (count === 32)
+      assert.equal((await check(files, 1)).errors[0].code, "SELECTION_LIMIT");
+    const result = await check(files, 2);
+    assert.equal(result.exitCode, 0, JSON.stringify(result.errors));
+    assert.deepEqual(result.selection.files, files);
+  }
+});
+
+test("dependency alias admission rechecks changed parents without refunding entries", (t) => {
+  const root = mixedParent(t);
+  const { config } = loadConfiguration({ root });
+  function prepare(maxEnumeratedEntries) {
+    const graph = createLinkGraph(
+      {
+        root,
+        config: {
+          ...config,
+          analyzerLimits: { ...config.analyzerLimits, maxEnumeratedEntries },
+        },
+      },
+      { admitBytes() {} },
+    );
+    graph.indexDependency("z/.Hi/a.md");
+    graph.addDocument(
+      "source.md",
+      [],
+      [{ target: "z/.Hi/b.md", fragment: "beta" }],
+    );
+    return () => graph.resolve(assert.fail);
+  }
+  const changed = prepare(2);
+  const protectedAlias = prepare(3);
+  prepare(2)();
+  fs.unlinkSync(join(root, "z", "marker.txt"));
+  fs.utimesSync(join(root, "z"), 1000000000, 1000000000);
+  assert.throws(changed, { code: "SELECTION_LIMIT" });
+  assert.throws(protectedAlias, { code: "UNSAFE_SELECTION" });
+});
+
+test("full CLI discovery keeps native operational boundaries in both policies", (t) => {
+  const windows = process.platform === "win32";
+  const directories = ["docs/venv /", "docs/venv./"];
+  const aliases = directories.map((directory) => directory + "b.md");
+  const tracked = "docs/venv/b.md";
+  const root = consumer(t, {
+    "a.md": "Alpha.\n",
+    [tracked]: "Hidden.\n",
+    "override.json": JSON.stringify({ include: ["a.md"] }),
+    // On Windows these spellings only enter through supplied inventory.
+    ...(!windows &&
+      Object.fromEntries(aliases.map((path) => [path, "Beta.\n"]))),
+  });
+  fixtureGit(root, "init", "--quiet");
+  fixtureGit(root, "add", "--", "a.md", tracked);
+  for (const config of [undefined, "override.json"]) {
+    const options = { root, mode: "check", config };
+    const internal = { cliScope: bindCliScope(root, options.mode) };
+    const context = loadConfiguration(options, internal);
+    const { selectionOptions } = cliAuthority(context, options, internal);
+    const git = selectDocuments(context, undefined, selectionOptions);
+    assert.deepEqual(git.omissions, [
+      {
+        path: tracked,
+        pattern: null,
+        matchedPath: "docs/venv/",
+        reason: "operational-boundary",
+      },
+    ]);
+    const result = selectDocuments(context, undefined, {
+      ...selectionOptions,
+      reconciliationInventory: ["a.md", ...aliases],
+    });
+    assert.deepEqual(result.files, windows ? ["a.md"] : ["a.md", ...aliases]);
+    assert.deepEqual(
+      result.reconciliationDecisions.slice(1),
+      aliases.map((path, index) => ({
+        path,
+        decision: windows ? "operational-boundary" : "selected",
+        pattern: null,
+        matchedPath: windows ? directories[index] : null,
+      })),
+    );
+    assert.deepEqual(
+      result.omissions.map(({ path, reason }) => [path, reason]),
+      windows ? aliases.map((path) => [path, "operational-boundary"]) : [],
     );
   }
 });

@@ -2,21 +2,42 @@
 /** Reopen the two actual installed qualification entry points for a candidate layout. */
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { cliOptionNames } from "../src/cli-admission.js";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { readFrozenCoreInputs } from "./frozen-core-inputs.js";
 import { snapperEngineIdentityFor } from "../src/snapper-tool.js";
+import { releaseContract } from "./release-coordinates.js";
 
 /** Authenticate the exposed package/archive and prepared consumer lock before reading any observations. */
 export function installedLayoutContext(archives, consumer, directory) {
-  const { release, core, receipt } = readFrozenCoreInputs(archives, consumer);
+  return installedLayoutContextBuilder(
+    readFrozenCoreInputs(archives, consumer),
+    directory,
+    process.version,
+    process.platform + "-" + process.arch,
+  );
+}
+
+export function installedLayoutContextBuilder(
+  { release, core, receipt },
+  directory,
+  node,
+  platform,
+) {
+  const contract = releaseContract(release.version);
   return {
     directory,
     release,
     core,
     receipt,
-    node: process.version,
-    platform: process.platform + "-" + process.arch,
-    engine: snapperEngineIdentityFor(release.wasm),
+    node,
+    platform,
+    engine:
+      contract.backend === "first-party"
+        ? release.engine
+        : snapperEngineIdentityFor(release.wasm),
+    qualificationFormat: contract.qualificationSchemaVersions[0],
   };
 }
 
@@ -26,10 +47,10 @@ function original(root, member) {
 }
 
 function verifyWindow(root, label, producer, engine, context) {
-  const { node, platform, lockFile } = context;
+  const { node, platform, lockFile, qualificationFormat } = context;
   const [os, architecture] = platform.split("-");
   const index = original(root, "artifact-index.json").value;
-  assert.equal(index.schemaVersion, 3);
+  assert.equal(index.schemaVersion, qualificationFormat);
   assert.equal(index.passed, true);
   assert.equal(index.producerBinding, "trusted-profile");
   assert.deepEqual(index.problems, []);
@@ -49,7 +70,7 @@ function verifyWindow(root, label, producer, engine, context) {
   const request = member("request.json");
   const window = member("window.json");
   for (const observed of [request.value, window.value]) {
-    assert.equal(observed.schemaVersion, 3);
+    assert.equal(observed.schemaVersion, qualificationFormat);
     assert.deepEqual(observed.producer, producer);
     assert.deepEqual(observed.engine, engine);
   }
@@ -75,7 +96,7 @@ function verifyWindow(root, label, producer, engine, context) {
     const record = member(expected);
     assert.equal(record.sha256, sample.receiptSha256);
     const actual = record.value;
-    assert.equal(actual.schemaVersion, 3);
+    assert.equal(actual.schemaVersion, qualificationFormat);
     assert.equal(actual.host.node, node);
     assert.equal(
       actual.host.platform,
@@ -90,6 +111,19 @@ function verifyWindow(root, label, producer, engine, context) {
     assert.deepEqual(actual.producer, producer);
     assert.deepEqual(actual.engine, engine);
     assert.deepEqual(actual.result.engine, engine);
+    if (qualificationFormat === 4) {
+      assert.equal(actual.result.schemaVersion, 7);
+      assert.equal(
+        sample.exitCode,
+        0,
+        "Installed window sample exit code must be zero",
+      );
+      assert.equal(
+        actual.result.exitCode,
+        0,
+        "Installed checker receipt exit code must be zero",
+      );
+    }
     assert.deepEqual(actual.result.selection.files, ["README.md"]);
     assert.deepEqual(actual.result.writtenPaths, []);
     assert.equal(actual.result.operationStatus, "completed");
@@ -104,10 +138,131 @@ function verifyWindow(root, label, producer, engine, context) {
   };
 }
 
+/** Check the required v5 npm probes, including adjacent convergence pairs.
+ * The qualifier's operational evidence is checked separately by verifyWindow.
+ */
+export function verifyInstalledCommands(layout, records) {
+  const root = layout === "root" ? "." : "../..";
+  const seen = [];
+  const options = cliOptionNames(false);
+  const qualificationOptions = cliOptionNames(true);
+  for (const [index, { command, exit }] of records.entries()) {
+    assert.ok(
+      Array.isArray(command) &&
+        command.every((arg) => typeof arg === "string") &&
+        ["markdown-quality", "markdown-quality-qualify-git"].includes(
+          command[0],
+        ) &&
+        [0, 1, 2].includes(exit),
+      "Invalid installed command record",
+    );
+    const args = [...command];
+    if (exit !== 2) {
+      const delimiter = args.indexOf("--");
+      const beforeFiles = delimiter < 0 ? args : args.slice(0, delimiter);
+      const allowed =
+        args[0] === "markdown-quality" ? options : qualificationOptions;
+      for (const token of beforeFiles) {
+        if (!token.startsWith("-") || token === "-") continue;
+        assert.ok(
+          allowed.has(token.split("=", 1)[0]),
+          "Unknown installed command option: " + token,
+        );
+      }
+      // The dependency-only producer assigns IDs from the zero-based case position.
+      if (beforeFiles[4] === "--ndjson") {
+        assert.equal(
+          args[5],
+          "--request-id",
+          "Missing installed command request ID",
+        );
+        assert.equal(
+          args[6],
+          "consumer-" + index,
+          "Wrong installed command request ID",
+        );
+        args.splice(5, 2);
+      }
+    }
+    seen.push([exit, ...args]);
+  }
+  const requireCase = (exit, ...command) =>
+    assert.ok(
+      seen.some((args) => isDeepStrictEqual(args, [exit, ...command])),
+      "Missing installed command: " + command.join(" "),
+    );
+  const cli = "markdown-quality";
+  for (const bin of [cli, "markdown-quality-qualify-git"])
+    for (const args of [[], ["--help"], ["-h"], ["--version"], ["-v"]])
+      requireCase(0, bin, ...args);
+  for (const command of [
+    "check",
+    "inspect",
+    "inspect-profile",
+    "format",
+    "normalize",
+  ])
+    requireCase(0, cli, command, "--help");
+  const events = (exit, operation, ...args) =>
+    requireCase(exit, cli, operation, "--root", root, "--ndjson", ...args);
+  events(0, "check", "--stdin", "--stdin-filepath", "virtual.md");
+  events(0, "inspect", "--", "README.md", "docs/literal [1].md");
+  events(0, "inspect-profile");
+  for (const operation of ["format", "normalize"]) {
+    events(0, operation, "--dry-run", "--", "a.md");
+    const write = [
+      0,
+      cli,
+      operation,
+      "--root",
+      root,
+      "--ndjson",
+      "--write",
+      "--",
+      "a.md",
+    ];
+    assert.ok(
+      seen.some(
+        (args, index) =>
+          isDeepStrictEqual(args, write) &&
+          isDeepStrictEqual(seen[index + 1], write),
+      ),
+      "Missing installed command repeat: " + operation,
+    );
+  }
+  events(1, "normalize", "--update-links", "--write", "--", "a.md");
+  requireCase(0, cli, "format", "--stdin");
+  requireCase(0, cli, "normalize", "--stdin", "--raw");
+  requireCase(2, cli, "format", "--write", "--root", root);
+  requireCase(2, cli, "check", "--root", root, "--");
+  for (const exit of [0, 2])
+    requireCase(
+      exit,
+      cli,
+      "format",
+      "--write",
+      "--root",
+      root,
+      "--",
+      "LICENSE",
+    );
+  for (const exit of [0, 1])
+    requireCase(exit, cli, "check", "--root", root, "--", "a.md");
+}
+
 /** Derive compact evidence only from the actual package, SDK and bin test originals. */
 export function readInstalledLayoutEvidence(layout, context) {
   assert.ok(["root", "isolated"].includes(layout));
-  const { directory, release, core, receipt, engine, node, platform } = context;
+  const {
+    directory,
+    release,
+    core,
+    receipt,
+    engine,
+    node,
+    platform,
+    qualificationFormat,
+  } = context;
   const root = join(directory, platform, node.slice(1), layout);
   const installed = original(root, "package/installed.json");
   const packageResult = installed.value;
@@ -121,7 +276,9 @@ export function readInstalledLayoutEvidence(layout, context) {
     packageResult.graph.dependencies[core.package].version,
     release.version,
   );
-  assert.ok(packageResult.commands.length >= 30);
+  if (releaseContract(release.version).backend === "first-party")
+    verifyInstalledCommands(layout, packageResult.commands);
+  else assert.ok(packageResult.commands.length >= 30);
   const producer = {
     packageVersion: release.version,
     sourceCommitId: release.source.head,
@@ -135,6 +292,7 @@ export function readInstalledLayoutEvidence(layout, context) {
   const observation = {
     node,
     platform,
+    qualificationFormat,
     lockFile:
       layout === "root"
         ? "package-lock.json"

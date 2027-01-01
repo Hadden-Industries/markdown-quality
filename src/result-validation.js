@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
+import { defaultConfigurationPath } from "./configuration.js";
 import { types } from "node:util";
-import Ajv from "ajv";
-import { fail, metadata, digest } from "./contracts.js";
-import {
-  admitSnapperVersion,
-  provisionalSnapperVersion,
-  snapperEngineIdentity,
-} from "./snapper-tool.js";
+import { isCanonicalRelativePath } from "./canonical-path.js";
+import { compileSchema } from "./schema-validation.js";
+import { fail, metadata, digest, residualAllowed } from "./contracts.js";
+import { engineIdentity } from "./engine-identity.js";
+import { installedToolVersions } from "./tool-versions.js";
 
 const schema = JSON.parse(
   readFileSync(
@@ -15,7 +15,7 @@ const schema = JSON.parse(
     "utf8",
   ),
 );
-const validate = new Ajv({ strict: true, allErrors: true }).compile(schema);
+const validate = compileSchema(schema, { retainErrors: false });
 const invalid = (message) => fail("INVALID_RESULT", message);
 
 const isEnumerable = (value, key) =>
@@ -165,17 +165,7 @@ function matchesInstalledIdentity(actual, installed) {
  * ordinary NFC finding, normalize the presentation drift that format repairs.
  */
 function blocking(report, diagnostic) {
-  if (
-    report.operation === "format" &&
-    diagnostic.source === "quality" &&
-    diagnostic.rule === "quality/non-nfc-prose"
-  )
-    return false;
-  if (
-    report.operation === "normalize" &&
-    ["formatter", "snapper"].includes(diagnostic.source)
-  )
-    return false;
+  if (residualAllowed(report.operation, diagnostic)) return false;
   return (
     diagnostic.severity === "error" ||
     (report.strict && diagnostic.severity === "warning")
@@ -186,18 +176,248 @@ function blocking(report, diagnostic) {
  * Returns the original validated report; validation is not a snapshot or attestation.
  */
 export function validateQualityResult(report, expected = {}) {
-  if (!validate(report))
-    invalid("Quality result does not match the installed schema.");
-  if (report.exitCode !== 2) admitSnapperVersion();
+  return validateReport(report, expected, new Set());
+}
+
+function validPolicy(policy, path, observed, allowAbsence) {
+  const { configurationOrigin: origin, configurationBytesSha256: sha } = policy;
+  return (
+    origin &&
+    Object.keys(origin).length === 3 &&
+    origin.path === path &&
+    origin.source === null &&
+    observed?.member === path &&
+    observed.role === "configuration" &&
+    (origin.kind === "file"
+      ? observed.kind === "file" &&
+        observed.sha256 === sha &&
+        typeof sha === "string" &&
+        /^[a-f0-9]{64}$/u.test(sha)
+      : allowAbsence &&
+        observed.kind === "absent" &&
+        origin.kind === "default-absent" &&
+        sha === null)
+  );
+}
+
+/** Private raw results have package defaults but no observed configuration file.
+ * An anonymous buffer has a null identity, never an invented path. */
+let rawValidator;
+export function validateRawResult(report, expected = {}) {
+  if (!rawValidator) {
+    const rawSchema = structuredClone(schema);
+    rawSchema.then.properties.configurationOrigin = { type: "null" };
+    const fields = rawSchema.properties;
+    const identity = { type: ["string", "null"] };
+    fields.document.anyOf[1].properties.path = identity;
+    fields.selection.properties.files = {
+      type: "array",
+      uniqueItems: true,
+      items: identity,
+    };
+    for (const field of [
+      "diagnostics",
+      "documentResults",
+      "proposedChanges",
+      "anchorChanges",
+    ])
+      fields[field].items.properties.path = identity;
+    rawValidator = compileSchema(rawSchema, { retainErrors: false });
+  }
   if (
-    report.tools.snapper !== provisionalSnapperVersion ||
+    (!report.document && report.operationStatus !== "failed") ||
+    (report.document && report.document.decision !== "selected") ||
+    report.configurationOrigin !== null ||
+    report.configurationBytesSha256 !== null ||
+    report.selection.readDependencies.length
+  )
+    invalid("Unexpected raw filesystem evidence.");
+  return validateReport(report, expected, new Set(), rawValidator);
+}
+
+/** Private CLI frame. Only full assessments can include check-only peers.
+ * The SDK entry point never accepts caller-supplied exceptions.
+ */
+export function validateCliOutcome(
+  frame,
+  request,
+  exitCode = frame?.result?.exitCode,
+  observations,
+  preflight = false,
+) {
+  const named = new Set(request.files);
+  if (
+    !frame ||
+    Object.keys(frame).length !== (preflight ? 6 : 5) ||
+    typeof frame.selectionComplete !== "boolean" ||
+    (!frame.selectionComplete &&
+      (exitCode !== 2 ||
+        frame.inputs?.length ||
+        frame.result?.writtenPaths?.length)) ||
+    !Array.isArray(frame.inputs) ||
+    (preflight &&
+      (!named.size ||
+        !["format", "normalize"].includes(request.mode) ||
+        !Array.isArray(frame.outsideDiscovery) ||
+        new Set(frame.outsideDiscovery).size !==
+          frame.outsideDiscovery.length ||
+        frame.outsideDiscovery.some((path) => !named.has(path)))) ||
+    !Object.hasOwn(frame, "rootPolicy") ||
+    !Object.hasOwn(frame, "result") ||
+    !Array.isArray(frame.peers)
+  )
+    invalid("Invalid CLI outcome.");
+  const { result, peers, rootPolicy } = frame;
+  const paths = new Set();
+  for (const peer of peers) {
+    if (
+      !peer ||
+      Object.keys(peer).length !== 2 ||
+      typeof peer.path !== "string" ||
+      (!["git-ignored", "policy-protected"].includes(peer.reason) &&
+        !(preflight && peer.reason === "preflight")) ||
+      paths.has(peer.path) ||
+      (request.files !== undefined && (!preflight || named.has(peer.path))) ||
+      !["format", "normalize"].includes(request.mode)
+    )
+      invalid("Invalid check-only peer.");
+    paths.add(peer.path);
+  }
+  validateReport(
+    result,
+    {
+      operation: request.mode,
+      exitCode,
+      ...(!request.document || result.document !== null || exitCode !== 2
+        ? { documentPath: request.document?.path ?? null }
+        : {}),
+      ...(request.document ? { requestId: null } : {}),
+      selectionMode:
+        (!request.document && request.files === undefined) || preflight
+          ? "full"
+          : "explicit",
+      dryRun: request.dryRun === true,
+      updateLinks: request.updateLinks === true,
+    },
+    paths,
+  );
+  const selected = new Set(result.selection.files);
+  const dependencies = result.selection.readDependencies;
+  const inputs = new Map();
+  const allowed = new Set([...selected, ...dependencies]);
+  for (const input of frame.inputs) {
+    if (
+      !input ||
+      Object.keys(input).length !== 3 ||
+      !allowed.has(input.path) ||
+      !isCanonicalRelativePath(input.path) ||
+      inputs.has(input.path) ||
+      typeof input.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(input.sha256) ||
+      !Number.isSafeInteger(input.byteLength) ||
+      input.byteLength < 0
+    )
+      invalid("Invalid CLI source observation.");
+    inputs.set(input.path, input);
+  }
+  if (
+    dependencies.some((path) => !inputs.has(path)) ||
+    (request.mode === "inspect" && inputs.size)
+  )
+    invalid("CLI dependency observations disagree.");
+  for (const { path, candidate, analysisStatus } of result.documentResults) {
+    const observed = inputs.get(path);
+    if (
+      (analysisStatus === "completed" && !observed) ||
+      (candidate &&
+        (candidate.inputSha256 !== observed?.sha256 ||
+          candidate.inputBytes !== observed.byteLength))
+    )
+      invalid("CLI original differs from its assessment.");
+  }
+  if (request.document && inputs.has(request.document.path)) {
+    const bytes = Buffer.from(request.document.contentBase64, "base64");
+    const observed = inputs.get(request.document.path);
+    if (
+      observed.byteLength !== bytes.length ||
+      observed.sha256 !== digest(bytes)
+    )
+      invalid("CLI original differs from supplied bytes.");
+  }
+  if (
+    dependencies.some((path) => selected.has(path)) ||
+    new Set(dependencies).size !== dependencies.length ||
+    result.anchorChanges.some(
+      (change) => paths.has(change.path) || !selected.has(change.path),
+    )
+  )
+    invalid("CLI assessment roles conflict.");
+  // Compare to admission, never to files reopened after a partial repair.
+  const beforeEffects =
+    result.exitCode === 2 && result.writtenPaths.length === 0;
+  if (result.configurationOrigin !== null || !beforeEffects) {
+    const root = request.root ?? process.cwd();
+    const path =
+      request.config === undefined
+        ? defaultConfigurationPath
+        : relative(root, resolve(root, request.config)).split(sep).join("/");
+    if (
+      !validPolicy(
+        result,
+        path,
+        observations?.[0],
+        request.config === undefined,
+      )
+    )
+      invalid("Invalid CLI policy identity.");
+  }
+  if (rootPolicy !== null || (request.config !== undefined && !beforeEffects)) {
+    if (
+      request.config === undefined ||
+      !rootPolicy ||
+      Object.keys(rootPolicy).length !== 2 ||
+      !validPolicy(
+        rootPolicy,
+        defaultConfigurationPath,
+        observations?.[1],
+        true,
+      ) ||
+      (result.configurationOrigin?.path === defaultConfigurationPath &&
+        rootPolicy.configurationBytesSha256 !== result.configurationBytesSha256)
+    )
+      invalid("Invalid composed CLI policy identity.");
+  }
+  if (
+    result.strict !== (request.strict ?? false) ||
+    (request.document
+      ? peers.length ||
+        (!beforeEffects && result.document?.decision !== "selected")
+      : result.document !== null) ||
+    (request.mode === "inspect" &&
+      result.exitCode === 0 &&
+      result.root !== resolve(request.root ?? process.cwd())) ||
+    (request.files &&
+      (!beforeEffects || result.documentResults.length > 0) &&
+      !sameOrderedItems(
+        result.selection.files.filter((path) => !paths.has(path)).sort(),
+        [...request.files].sort(),
+      ))
+  )
+    invalid("CLI outcome differs from the admitted request.");
+  return frame;
+}
+function validateReport(report, expected, peers, validateSchema = validate) {
+  if (!validateSchema(report))
+    invalid("Quality result does not match the installed schema.");
+  if (
+    !matchesInstalledIdentity(report.tools, installedToolVersions()) ||
     report.package.name !== metadata.name ||
     report.package.version !== metadata.version ||
-    !matchesInstalledIdentity(report.engine, snapperEngineIdentity)
+    !matchesInstalledIdentity(report.engine, engineIdentity)
   )
     fail(
       "RESULT_IDENTITY",
-      "Quality result package or Snapper engine identity differs from the installed package.",
+      "Quality result package or Markdown engine identity differs from the installed package.",
     );
   // A request that failed before admission has no document to bind; its caller
   // needs the real error. Every other report must prove its request identity.
@@ -229,6 +449,8 @@ export function validateQualityResult(report, expected = {}) {
   // Scope is reused across diagnostics, omissions and per-document records;
   // indexing once avoids rescanning the whole selection for each item.
   const selectedPaths = new Set(selection.files);
+  for (const path of peers)
+    if (!selectedPaths.has(path)) invalid("Unselected check-only peer.");
   const repair = ["format", "normalize"].includes(report.operation);
   if (
     (!repair && report.dryRun) ||
@@ -255,6 +477,11 @@ export function validateQualityResult(report, expected = {}) {
       invalid("Logical identity and selection disagree.");
   }
   for (const record of documentResults) {
+    if (peers.has(record.path)) {
+      if (record.candidate !== null || record.writeStatus !== "not-requested")
+        invalid("Check-only peer carries repair effects.");
+      continue;
+    }
     const candidate = record.candidate;
     if (candidate === null) {
       if (repair && ["completed", "previewed"].includes(report.operationStatus))
@@ -338,7 +565,10 @@ export function validateQualityResult(report, expected = {}) {
       invalid("Operational failure lacks consistent failure evidence.");
     if (
       physical &&
-      documentResults.some((record) => record.writeStatus === "not-requested")
+      documentResults.some(
+        (record) =>
+          !peers.has(record.path) && record.writeStatus === "not-requested",
+      )
     )
       invalid("A failed physical repair has unaccounted write state.");
     return report;
@@ -374,6 +604,7 @@ export function validateQualityResult(report, expected = {}) {
   if (
     report.proposedChanges.some(
       (change) =>
+        peers.has(change.path) ||
         !selectedPaths.has(change.path) ||
         change.sourceByteEndExclusive - change.sourceByteStart !==
           change.beforeByteLength,
@@ -393,7 +624,10 @@ export function validateQualityResult(report, expected = {}) {
         (record) => record.analysisStatus !== "not-requested",
       ) ||
       (physical &&
-        documentResults.some((record) => record.writeStatus !== "refused"))
+        documentResults.some(
+          (record) =>
+            !peers.has(record.path) && record.writeStatus !== "refused",
+        ))
     )
       invalid("An unanalyzed result must be a complete early policy refusal.");
     return report;
@@ -406,7 +640,14 @@ export function validateQualityResult(report, expected = {}) {
     invalid("A completed verdict requires completed document analysis.");
   const blocked =
     report.refusals.length > 0 ||
-    report.diagnostics.some((d) => blocking(report, d));
+    report.diagnostics.some((d) =>
+      blocking(
+        peers.has(d.path)
+          ? { operation: "check", strict: report.strict }
+          : report,
+        d,
+      ),
+    );
   if (report.exitCode !== (blocked ? 1 : 0))
     invalid("Exit code and blocking diagnostics disagree.");
   const basis =
@@ -434,7 +675,12 @@ export function validateQualityResult(report, expected = {}) {
     invalid("Repair operation status disagrees with its blockers.");
   if (physical) {
     const allowed = blocked ? ["refused"] : ["unchanged", "written"];
-    if (documentResults.some((record) => !allowed.includes(record.writeStatus)))
+    if (
+      documentResults.some(
+        (record) =>
+          !peers.has(record.path) && !allowed.includes(record.writeStatus),
+      )
+    )
       invalid("Physical repair write states disagree with admission.");
   }
   return report;

@@ -104,7 +104,17 @@ const escapeProse = (value) =>
   [...value].map((c) => (asciiPunctuation.test(c) ? "\\" + c : c)).join("");
 
 /** Plan NFC edits for one decoded value whose source is [start, end). */
-function planValue(text, start, end, value, at, refuse) {
+function planValue(
+  text,
+  start,
+  end,
+  value,
+  at,
+  refuse,
+  admitChange,
+  checkpoint,
+) {
+  checkpoint?.();
   const normalized = value.normalize("NFC");
   if (normalized === value) return [];
   const segments = alignProse(text, start, end, value);
@@ -120,13 +130,16 @@ function planValue(text, start, end, value, at, refuse) {
   let offset = 0,
     rebuilt = "";
   for (const { segment } of graphemes.segment(value)) {
+    checkpoint?.();
     const next = segment.normalize("NFC");
-    if (next !== segment)
+    if (next !== segment) {
+      admitChange?.();
       changes.push({
         valueFrom: offset,
         valueTo: offset + segment.length,
         next,
       });
+    }
     rebuilt += next;
     offset += segment.length;
   }
@@ -141,6 +154,7 @@ function planValue(text, start, end, value, at, refuse) {
   const edits = [];
   let segmentIndex = 0;
   for (const change of changes) {
+    checkpoint?.();
     // Changes are ordered, disjoint graphemes. Walk the alignment once instead of
     // rescanning every source segment for every changed grapheme.
     while (
@@ -256,20 +270,31 @@ function coordinates(text, index) {
 
 /** Prepare NFC normalization of one document. Returns the candidate text, original
  * UTF-16 edit spans and refusals; a refused document returns its original text.
+ * Sample the invocation clock between prose runs, edits and parse passes.
  */
-export function prepareNormalization(text, syntax) {
+export function prepareNormalization(text, syntax, admitChange, checkpoint) {
   const tree = parse(text, syntax);
   const refusals = [];
   const refuse = (at, code, message) =>
     refusals.push({ code, message, line: at.line, column: at.column });
   const edits = [];
+  checkpoint?.();
   for (const unit of collectProse(tree)) {
+    checkpoint?.();
     const value = proseValue(unit);
     if (
       isNfc(value) &&
       (unit.kind === "alt" || unit.parts.every((part) => isNfc(part.value)))
     )
       continue;
+    if (unit.blockStart) {
+      refuse(
+        unit.blockStart,
+        "UNMAPPABLE_PROSE",
+        "Recovered prose has no exact authored range.",
+      );
+      continue;
+    }
     if (unit.kind === "alt") {
       const label = labelSource(text, unit.node);
       const at = unit.node.position.start;
@@ -283,7 +308,10 @@ export function prepareNormalization(text, syntax) {
       }
       const sub = parse(text.slice(label.from, label.to), syntax);
       const units = collectProse(sub);
-      if (units.map(proseValue).join("") !== unit.node.alt) {
+      if (
+        units.some((inner) => inner.blockStart) ||
+        units.map(proseValue).join("") !== unit.node.alt
+      ) {
         refuse(
           at,
           "UNMAPPABLE_PROSE",
@@ -301,6 +329,8 @@ export function prepareNormalization(text, syntax) {
               part.value,
               at,
               refuse,
+              admitChange,
+              checkpoint,
             ),
           );
       continue;
@@ -327,13 +357,17 @@ export function prepareNormalization(text, syntax) {
           part.value,
           part.position.start,
           refuse,
+          admitChange,
+          checkpoint,
         ),
       );
   }
   if (refusals.length) return { output: text, edits: [], refusals, tree };
-  const applied = applyEdits(text, edits);
+  checkpoint?.();
+  const applied = applyEdits(text, edits, checkpoint);
   if (applied.refusal)
     return { output: text, edits: [], refusals: [applied.refusal], tree };
+  checkpoint?.();
   const candidate = verifyNormalization(tree, applied.output, syntax);
   if (!candidate)
     return {
@@ -360,7 +394,7 @@ export function prepareNormalization(text, syntax) {
 }
 
 /** Apply nonoverlapping edits once against the original coordinate basis. */
-export function applyEdits(text, edits) {
+export function applyEdits(text, edits, checkpoint) {
   const ordered = [...edits].sort((a, b) => a.start - b.start);
   for (let index = 1; index < ordered.length; index++)
     if (ordered[index].start < ordered[index - 1].end) {
@@ -377,6 +411,7 @@ export function applyEdits(text, edits) {
   let output = "",
     cursor = 0;
   for (const edit of ordered) {
+    checkpoint?.();
     output += text.slice(cursor, edit.start) + edit.replacement;
     cursor = edit.end;
   }
@@ -444,9 +479,16 @@ function sourcePositions(text, offsets) {
 }
 
 /** Byte-exact proposed-change records for valid original UTF-16 edit spans.
+ * Prefix bytes omitted by decoding affect offsets, not parser line or column.
  * Scan source positions once; retain caller order, UTF-8 spans and exact hashes.
  */
-export function changeRecords(path, text, edits, kind = "prose-nfc") {
+export function changeRecords(
+  path,
+  text,
+  edits,
+  kind = "prose-nfc",
+  prefixBytes = 0,
+) {
   const positions = sourcePositions(
     text,
     edits.map((edit) => edit.start),
@@ -455,7 +497,7 @@ export function changeRecords(path, text, edits, kind = "prose-nfc") {
     const before = Buffer.from(text.slice(edit.start, edit.end));
     const after = Buffer.from(edit.replacement);
     const at = positions.get(edit.start);
-    const sourceByteStart = at.byte;
+    const sourceByteStart = prefixBytes + at.byte;
     return {
       path,
       kind: edit.kind ?? kind,

@@ -8,6 +8,7 @@ import { hash, releaseBytes, verifyArchiveBytes } from "./release-bytes.js";
 import {
   releaseVersion,
   requiresReleasePerformance,
+  requiresCorpusMeasurements,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { readComparisonCorePackage } from "./comparison-consumer-lock.js";
@@ -272,8 +273,9 @@ if (
   );
   const manifestSha256 = hash(manifestBytes);
   const [core] = release.archives;
-  const required = requiresReleasePerformance(release.version);
-  const checkComparison = required || rationale !== undefined;
+  const required = requiresCorpusMeasurements(release.version);
+  const checkComparison =
+    requiresReleasePerformance(release.version) || rationale !== undefined;
   const { comparison, bytes } = checkComparison
     ? retainedArchivePerformance(directory, core)
     : {};

@@ -20,12 +20,20 @@ import { gzipSync } from "node:zlib";
 import { native, producerNpmCommand, producerToolchain } from "./commands.js";
 import { digest, metadata } from "../src/contracts.js";
 import {
+  engineIdentity,
+  engineSources,
+  verifyEngineSources,
+} from "../src/engine-identity.js";
+import {
   nodeSupport,
   candidateJobNames,
   resolveQualificationMatrix,
 } from "./node-matrix.js";
 import { stageCore } from "./core-package-stage.js";
-import { verifyCoreShipment } from "./bundled-dependencies.js";
+import {
+  verifyCoreShipment,
+  verifyFirstPartyArchiveInventory,
+} from "./bundled-dependencies.js";
 import { checkGeneratedSchemas } from "./generate-schemas.js";
 import { checkPackageVersions } from "./project-package-version.js";
 import { git, readOwned } from "./dependency-graph.js";
@@ -420,9 +428,15 @@ export function packRelease(
     throw new Error(
       "Run the native producer from the historical release source revision.",
     );
-  const toolManifest = readFileSync(join(root, "assets/tool-manifest.json"));
-  const manifest = JSON.parse(toolManifest);
-  const wasmOriginals = wasmBuildEvidence(wasmBuildDirectory, manifest);
+  const firstParty = contract.backend === "first-party";
+  const toolManifest = firstParty
+    ? undefined
+    : readOwned(root, "assets/tool-manifest.json");
+  const wasmManifest = firstParty ? undefined : JSON.parse(toolManifest);
+  const wasmOriginals = firstParty
+    ? {}
+    : wasmBuildEvidence(wasmBuildDirectory, wasmManifest);
+  if (firstParty) verifyEngineSources();
   checkPackageVersions();
   checkGeneratedSchemas();
   checkWindowsJob();
@@ -453,7 +467,11 @@ export function packRelease(
     // A sibling generation can be published by one rename on the target volume.
     const cacheWorkspace = join(parent, "node_modules");
     const pending = join(cacheWorkspace, `${basename(output)}.advance-v2`);
+    // Windows can keep an archive handle open after npm exits, making
+    // the directory rename fail with EBUSY. Use the existing leased,
+    // manifest-last delivery for a first-party Windows destination.
     const coordinated =
+      (firstParty && process.platform === "win32") ||
       advanceCache ||
       emptyDestination(output) ||
       lstatSync(pending, { throwIfNoEntry: false });
@@ -465,7 +483,7 @@ export function packRelease(
           "Qualification cache requires a real staging namespace",
         );
       // A refused recovery must not produce another staging generation.
-      cacheOperation(output, "recover");
+      cacheOperation(output, advanceCache ? "recover" : "prepare");
     }
     generation = mkdtempSync(join(workspace, ".markdown-quality-release-"));
     const response = JSON.parse(
@@ -581,21 +599,28 @@ export function packRelease(
         sha256: digest(Buffer.from(sbomBytes)),
         format: sbom.bomFormat,
         specVersion: sbom.specVersion,
-        coverage:
-          "source npm lock graph; compiled formatter coverage is recorded separately",
+        coverage: firstParty
+          ? "source npm lock graph"
+          : "source npm lock graph; compiled formatter coverage is recorded separately",
       },
-      wasm: manifest,
-      toolManifestSha256: digest(toolManifest),
-      wasmEvidence: Object.fromEntries(
-        Object.entries(wasmOriginals).map(([name, bytes]) => [
-          name,
-          digest(bytes),
-        ]),
-      ),
+      ...(firstParty
+        ? { engine: engineIdentity, engineSources }
+        : {
+            wasm: wasmManifest,
+            toolManifestSha256: digest(toolManifest),
+            wasmEvidence: Object.fromEntries(
+              Object.entries(wasmOriginals).map(([name, bytes]) => [
+                name,
+                digest(bytes),
+              ]),
+            ),
+          }),
       archives,
       registry: "not-published",
     };
     verifyReleaseManifestMembership(inventory, metadata.version);
+    if (firstParty)
+      verifyFirstPartyArchiveInventory(inventory, archives[0].files);
     writeFileSync(
       join(generation, "release-manifest.json"),
       JSON.stringify(inventory, null, 2) + "\n",
@@ -604,17 +629,13 @@ export function packRelease(
     if (advanceCache)
       return advanceQualificationCache(output, generation, inventory, sbom);
     if (coordinated) {
-      cacheOperation(output, "recover");
-      if (
-        lstatSync(output, { throwIfNoEntry: false }) &&
-        !emptyDestination(output)
-      )
-        return reopenPack(output, inventory, sbom);
-      cacheOperation(output, "publish", {
+      // Decide vacancy and deliver under the same lease. Validate the
+      // complete winner regardless of which process supplied its bytes.
+      cacheOperation(output, "ensure", {
         generation: basename(generation),
         proposed: capturePack(generation),
       });
-      return inventory;
+      return reopenPack(output, inventory, sbom);
     }
     if (!lstatSync(output, { throwIfNoEntry: false })) {
       try {

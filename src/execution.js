@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { executionFrame } from "./execution-frame.js";
+import { cancellationCause } from "./execution-deadline.js";
 import { spawn, execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { discoverConsumerRoot } from "./consumer-root.js";
 import { fail, OperationError, decode, exceeds } from "./contracts.js";
-import { validateQualityResult } from "./result-validation.js";
+import {
+  validateRawResult,
+  validateQualityResult,
+  validateCliOutcome,
+} from "./result-validation.js";
 import { defaultReconciliationInventory } from "./documents.js";
 import { bindGitExecutable } from "./host-git.js";
 import { admitOperationOptions } from "./operation.js";
@@ -90,7 +96,7 @@ function admitExecutionOptions(options) {
   };
 }
 
-function admitRequest(request) {
+function admitRequest(request, raw) {
   if (!request || typeof request !== "object" || Array.isArray(request))
     fail("INVALID_EXECUTION", "Execution requires a request object.");
   for (const key of [
@@ -114,7 +120,7 @@ function admitRequest(request) {
       Object.keys(document).some(
         (key) => !["path", "requestId", "contentBase64"].includes(key),
       ) ||
-      typeof document.path !== "string" ||
+      (typeof document.path !== "string" && !(raw && document.path === null)) ||
       typeof document.contentBase64 !== "string")
   )
     fail("INVALID_DOCUMENT", "Invalid logical document framing.");
@@ -145,7 +151,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     admitExecutionOptions(options);
   if (signal?.aborted)
     fail("CANCELLED", "Operation was cancelled before launch.");
-  const logical = admitRequest(request);
+  const logical = admitRequest(request, internal.raw);
   if (
     allowHardLinkedDocumentReads === true &&
     (request.mode ?? (logical ? "format" : "check")) !== "check"
@@ -156,11 +162,13 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
     );
   invocation.analyzerLimits = request.analyzerLimits;
   // Bind the consumer root and host Git before the child loses its environment.
-  const { root } = discoverConsumerRoot(request.root, {
-    gitExecutablePath: request.gitExecutablePath,
-    gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
-    maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
-  });
+  const { root } = internal.raw
+    ? {}
+    : discoverConsumerRoot(request.root, {
+        gitExecutablePath: request.gitExecutablePath,
+        gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
+        maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
+      });
   const profileSnapshot =
     internal.profileSnapshot ??
     loadExecutionProfile({
@@ -180,43 +188,33 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       request.files,
       request.reconciliationInventory,
     );
-  if (admitted.reconciliationInventory === "git")
+  if (admitted.reconciliationInventory === "git" || internal.cliScope?.marker)
     // Candidate data cannot supply the executable, and the checker never
     // inherits a command-search graph.
     admitted.gitExecutablePath = bindGitExecutable(
       root,
       request.gitExecutablePath,
     );
-  const frame = {
-    request: admitted,
-    internal: {
-      profileSnapshot: {
-        origin: profileSnapshot.origin,
-        value: profileSnapshot.value,
-        observation: profileSnapshot.observation,
-      },
-      profileOrigin: internal.profileOrigin,
-      configurationSource: internal.configurationSource,
-      allowHardLinkedDocumentReads,
-      invocation: {
-        resourceLimitMode: invocation.resourceLimitMode,
-        executionLimits: invocation.executionLimits,
-      },
-    },
-  };
+  const frame = executionFrame(
+    admitted,
+    internal,
+    profileSnapshot,
+    invocation,
+    allowHardLinkedDocumentReads,
+  );
   const input = Buffer.from(JSON.stringify(frame));
   if (exceeds(input.length, limits.maxRequestBytes))
     fail("REQUEST_LIMIT", "Request exceeds the input framing bound.");
+  if (logical && (internal.raw || internal.cliScope))
+    internal.stdinRequestBytes = input.length;
+  internal.checkpoint?.();
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
       [
-        // Null omits the package flag and delegates to the runtime's own limit.
-        ...(limits.maxNodeOldGenerationMiB === null
-          ? []
-          : ["--max-old-space-size=" + limits.maxNodeOldGenerationMiB]),
         fileURLToPath(new URL("./execution-worker.js", import.meta.url)),
         String(limits.maxRequestBytes),
+        String(limits.maxNodeOldGenerationMiB),
       ],
       {
         env: executionEnvironment(),
@@ -249,11 +247,19 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
               timeout: limits.cleanupTimeoutMs ?? 0,
             },
             (error) => {
-              if (error && child.exitCode === null)
+              if (error && child.exitCode === null) {
+                // Exit can precede Node's exit notification. Only a
+                // confirmed missing process preserves the original error.
+                try {
+                  process.kill(child.pid, 0);
+                } catch (probe) {
+                  if (probe.code === "ESRCH") return done();
+                }
                 failure = new OperationError(
                   "CLEANUP_FAILED",
                   "Owned process-tree termination failed.",
                 );
+              }
               done();
             },
           ),
@@ -274,7 +280,7 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       }
     }
     let timer;
-    if (limits.executionTimeoutMs !== null) {
+    if (!internal.checkpoint && limits.executionTimeoutMs !== null) {
       const deadline = performance.now() + limits.executionTimeoutMs;
       const expire = () => {
         const remaining = deadline - performance.now();
@@ -319,10 +325,31 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       await termination;
-      if (failure) return reject(failure);
+      if (failure) return reject(cancellationCause(internal.signal, failure));
       try {
-        const report = JSON.parse(decode(Buffer.concat(output)));
-        validateQualityResult(report, {
+        internal.checkpoint?.();
+        const frame = JSON.parse(decode(Buffer.concat(output)));
+        if (internal.cliScope) {
+          validateCliOutcome(
+            frame,
+            request,
+            code,
+            internal.policyObservations,
+            internal.cliScope.preflight,
+          );
+          internal.peers.push(...frame.peers);
+          internal.inputs = frame.inputs;
+          internal.selectionComplete = frame.selectionComplete;
+          internal.outsideDiscovery = frame.outsideDiscovery;
+          internal.rootPolicy = frame.rootPolicy;
+          resolve(frame.result);
+          return;
+        }
+        const report = frame;
+        const validate = internal.raw
+          ? validateRawResult
+          : validateQualityResult;
+        validate(report, {
           operation: request.mode ?? (logical ? "format" : "check"),
           exitCode: code,
           ...(report.operationStatus === "failed"
@@ -334,6 +361,16 @@ export async function runQualityRequest(request, options = {}, internal = {}) {
               }),
           ...(logical ? { requestId: request.document.requestId ?? null } : {}),
         });
+        if (
+          internal.raw &&
+          report.document &&
+          (request.mode ?? "check") === "check" &&
+          report.document.contentBase64 !== request.document.contentBase64
+        )
+          throw new OperationError(
+            "INVALID_RESULT",
+            "Raw source differs from the admitted input.",
+          );
         resolve(report);
       } catch (error) {
         reject(

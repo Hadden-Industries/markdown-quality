@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 2,
+  "policySource": "763984e94f2122a949d2ad6f9bce5da9791015e8",
+  "invocationLimits": {
+    "documentDiagnostics": null
+  },
+  "firstPartyDiagnosticAdditions": {
+    "owlapi": "ac493f235fe2d8e62aa0fb18dd36ebe995481e169fdc434957366ab362388d52",
+    "webvowl": "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8"
+  },
+  "reviewedDiagnosticAdditions": {
+    "4.0.1": {
+      "wasmSha256": "9281d86b8661bb409e8da429c674933ce2a4aba98733e51112f49c7f5728a6fc",
+      "corpora": {
+        "owlapi": "9b08aa00ed19115080c71db8b491b5b5da1fdac479c0f6d0327bfa96a6a1dca9",
+        "webvowl": "45bedb5565a2c0d2d8288b5d2f82fee7a14122eab580a142e1845d7f04b830d8"
+      }
+    }
+  },
+  "corpora": {
+    "owlapi": {
+      "revision": "073beefb7805130bc0452472d1a9c801471fbaf1",
+      "tree": "166edac1c47abb2046e197fef81e1a05f2cbf9be",
+      "manifestSha256": "3633e49012adc913bfe42ce21d01ffb3b16568d26d293612ec87b9fc9d590ef2",
+      "fileCount": 4386,
+      "diagnosticCount": 5829,
+      "incumbentBytesSha256": "7dc99ff615c9e46c542fa7c9de301bf686a1ac8af498d3ba69a2df87827228e9",
+      "resultSha256WithoutVersion": "16d6af65a7279e9b94df6e2e4efd9a389744369065f9436e91bbf10a3d2c3855",
+      "policyBytes": 1219,
+      "policySha256": "abac51c338636a8f7f4495bd6eb354d596deaeab09d632b5e897401d2e123379"
+    },
+    "webvowl": {
+      "revision": "b0fe00404eedf12a59084871863500869474bd3a",
+      "tree": "d59fd07a87c85a11c67efbd3a361fcb0ff8db263",
+      "manifestSha256": "40a6423dbabfe3caf7548eb372ebba2d2db94a5ca70f304048bc4470169c1dbb",
+      "fileCount": 2466,
+      "diagnosticCount": 3625,
+      "incumbentBytesSha256": "8f04ce164e6be819fa384b116da04a6dd2c46c4b675cfd659b309405dd2cb9a4",
+      "resultSha256WithoutVersion": "e9d9ebc242ae15b8d3720a97cf2e97370b561634cad5e4927738d89cc12c48eb",
+      "policyBytes": 948,
+      "policySha256": "7f88ccd48da63d8a0d772e77e957d2121b9996214b86429384d2563e77080b7e"
+    }
+  }
+}

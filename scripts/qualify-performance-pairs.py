@@ -1,41 +1,40 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Run and replay the shared Windows and hardware-backed Ubuntu paired gate."""
+"""Replay archived paired evidence with --gate or --admit-release."""
 
 import argparse
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import subprocess
 import sys
-import signal
 
+import performance_history as history
 from paired_performance_gate import (
     EXTENDED_PAIRS, FIRST_PAIRS, MAX_PUBLIC_BYTES, MAX_PUBLIC_MS, WORKLOAD_LIMITS,
-    evaluate_completed, pair_order,
+    evaluate_completed,
 )
-from performance_corpus import CORPUS_POLICY, verify_corpus_identity, verify_corpus_staging
+from performance_corpus import CORPUS_POLICY, verify_corpus_identity
 from performance_host import (
-    LANES, REFERENCE_NODE, UBUNTU, WINDOWS, actual_host_facts, lane_for,
+    LANES, REFERENCE_NODE, UBUNTU, WINDOWS, lane_for,
     pinned_bytes, ubuntu_provenance,
 )
-from urllib.parse import urlencode
 from wasm_report_identity import validate_recorded_engine
 
 ROOT = Path(__file__).resolve().parent
-DRIVER = ROOT / "paired-performance-driver.mjs"
-PARITY_DRIVER = ROOT / "paired-parity-driver.mjs"
-CLI_WORKER_TRACE = ROOT / "paired-cli-worker-trace.mjs"
 SHARED_DEPENDENCIES = 157
 SHARED_LOCK_GRAPH_SHA256 = "75bd727b020bab0962c3e1c621ab9a9817cd866322baa6db7a0396234cc08589"
 CONSUMER_NPM = '11.21.2'
-PACKAGE = Path("node_modules/@hadden-industries/markdown-quality")
 NATIVE_COMMIT = "47e65d53dfd373ee5b087130ee2219e2c6797f35"
 NATIVE_VERSION = "3.0.4"
+# Recorded Windows qualification in docs/performance-paired-qualification.md.
+WINDOWS_400_PINS = (
+    "6da47fc23adc39787e721953bbb07207cf2f1db2c059c96b25353c7432b9e3dc",
+    "af76bdea099db1ddb5f699faa4b35d176121e920",
+    "f06b60d24c1b4d309aeabec7ab90136bfd37a8ccb2dcd234af881b2e06dac687",
+)
 CORE_VERSION = re.compile(
     r"4\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
 )
@@ -57,11 +56,6 @@ def read(path):
 
 def formatted_json(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
-def write(path, value):
-    with path.open("xb") as out:
-        out.write(formatted_json(value))
 
 
 def sha256(data):
@@ -126,30 +120,9 @@ def wrapper_coordinates(manifest, version, backend):
     return manifest["archives"]
 
 
-def installed_wrapper(path, archive):
-    ensure(path.is_dir() and not path.is_symlink() and not path.is_junction(), "Linked or missing installed wrapper.")
-    actual = {}
-    for parent, directories, files in os.walk(path, followlinks=False):
-        for name in list(directories):
-            child = Path(parent) / name
-            ensure(not child.is_junction() and not child.is_symlink(), f"Linked wrapper directory: {child}")
-            if Path(parent) == path and name == "node_modules":
-                directories.remove(name)
-        for name in files:
-            child = Path(parent) / name
-            ensure(child.is_file() and not child.is_symlink() and not child.is_junction(),
-                   f"Linked or nonregular wrapper member: {child}")
-            actual[child.relative_to(path).as_posix()] = (child.stat().st_size, file_digest(child).hexdigest())
-    expected = {item["path"]: (item["size"], item["sha256"]) for item in archive["files"]}
-    ensure(len(expected) == len(archive["files"]) and actual == expected,
-           f"Installed wrapper membership or contents differ: {archive['package']}")
-    metadata = read(path / "package.json")
-    ensure(metadata["name"] == archive["package"] and metadata["version"] == archive["version"],
-           f"Installed wrapper metadata differs: {archive['package']}")
-
-
 def manifest_version(manifest, backend):
     """Select the native control or a canonical v4 coordinate from the admitted manifest."""
+    ensure(backend in ("native", "wasm"), "Unsupported historical performance backend.")
     version = manifest.get("version")
     if backend == "native":
         ensure(version == NATIVE_VERSION, "Release manifest differs from the frozen native control version.")
@@ -164,86 +137,9 @@ def manifest_version(manifest, backend):
     return version
 
 
-def validate_install(consumer, manifest_path, manifest_sha256, commit, backend, lane, expected_lock_sha256):
-    native_platform, native_sha256 = NATIVE_EXECUTABLE[lane]
-    manifest = json.loads(pinned_bytes(manifest_path, manifest_sha256))
-    version = manifest_version(manifest, backend)
-    consumer, manifest_path = consumer.resolve(strict=True), manifest_path.resolve(strict=True)
-    source = manifest["source"]
-    ensure(source["head"] == commit and source["clean"] is True,
-           "Benchmark installation is not bound to the requested clean source.")
-    package = consumer / PACKAGE
-    module_root = consumer / "node_modules"
-    ensure(module_root.is_dir() and not module_root.is_symlink() and not module_root.is_junction(),
-           "Dependency directory is missing or linked.")
-    entries = wrapper_coordinates(manifest, version, backend)
-    lock_path = consumer / "package-lock.json"
-    lock_sha256 = file_digest(lock_path).hexdigest()
-    ensure(lock_sha256 == expected_lock_sha256, "Consumer lock differs from its admitted digest.")
-    parsed_lock = read(lock_path)
-    ensure(parsed_lock["lockfileVersion"] == 3, "Unsupported consumer lock format.")
-    lock = parsed_lock["packages"]
-    wrapper_locations = []
-    for item in entries:
-        name = item["name"]
-        verified_wrapper_members(manifest_path.parent / item["filename"], item)
-        installed_path = "node_modules/" + item["package"]
-        locked = lock.pop(installed_path, None)
-        ensure(locked and locked["version"] == version and locked["integrity"] == item["integrity"],
-               f"Wrapper lock identity differs: {name}")
-        resolved = locked["resolved"]
-        ensure(resolved.startswith("file:"), f"Wrapper was not installed from a local archive: {name}")
-        dependency_path = consumer / resolved[5:]
-        archive_preimage(dependency_path, item)
-        if name == "core" or name == native_platform:
-            installed = consumer / installed_path
-            ensure(not installed.parent.is_symlink() and not installed.parent.is_junction(),
-                   "Linked installed package scope.")
-            installed_wrapper(installed, item)
-            wrapper_locations.append(installed_path)
-    root_record = lock.pop("")
-    root_dependencies = read(consumer / "package.json")["dependencies"]
-    ensure(root_dependencies == root_record["dependencies"] and list(root_dependencies) == ["@hadden-industries/markdown-quality"],
-           "Unexpected consumer wrapper dependency.")
-    verify_shared_lock(lock)
-    observed_source = read(package / "assets/source-identity.json")
-    ensure(observed_source == source, "Installed provenance differs from the release manifest.")
-    tools = read(package / "assets/tool-manifest.json")
-    if backend == "native":
-        tool = tools["platforms"][native_platform]
-        executable = consumer / ("node_modules/" + tool["package"]) / tool["executable"]
-        ensure(file_digest(executable).hexdigest() == native_sha256,
-               "Native arm does not contain the accepted platform executable.")
-        if lane == UBUNTU:
-            with executable.open("rb") as stream:
-                header = stream.read(20)
-            ensure(header.startswith(bytes.fromhex("7f454c460201")) and header[18:20] == bytes.fromhex("3e00")
-                   and os.access(executable, os.X_OK), "The Linux control is not a runnable AMD64 ELF.")
-    else:
-        ensure(tools == manifest["wasm"] and tools["engine"]["backend"] == "wasm"
-               and file_digest(package / "assets/tool-manifest.json").hexdigest() == manifest["toolManifestSha256"],
-               "Candidate engine identity differs from the manifest.")
-    return package, lock, {"version": version, "source": source, "archives": manifest["archives"],
-                           "manifestSha256": manifest_sha256, "lockSha256": lock_sha256,
-                           "tool": tools, "installedWrappers": sorted(wrapper_locations)}
-
-
 def verify_shared_lock(lock):
     ensure(len(lock) == SHARED_DEPENDENCIES and canonical_digest(lock) == SHARED_LOCK_GRAPH_SHA256,
            "Consumer lock differs from the frozen 157 shared dependency records.")
-
-
-def retain_package_originals(directory, lane, manifest_path, consumer_path):
-    directory.mkdir()
-    original_manifest = pinned_bytes(manifest_path, lane["manifestSha256"])
-    manifest = json.loads(original_manifest)
-    (directory / "release-manifest.json").write_bytes(original_manifest)
-    (directory / "package-lock.json").write_bytes(pinned_bytes(consumer_path / "package-lock.json", lane["lockSha256"]))
-    for item in manifest["archives"]:
-        source = manifest_path.parent / item["filename"]
-        destination = directory / item["filename"]
-        shutil.copyfile(source, destination)
-        archive_preimage(destination, item)
 
 
 def verify_package_originals(directory, identity, backend, lock_graph):
@@ -265,13 +161,6 @@ def verify_package_originals(directory, identity, backend, lock_graph):
            "Retained consumer lock differs from the paired dependency graph.")
     if backend == "wasm":
         ensure(manifest["wasm"] == identity["tool"], "Captured WASM engine differs from the frozen manifest.")
-
-
-def fixture(root, name, content):
-    path = root / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8", newline="\n") as stream:
-        stream.write(content)
 
 
 def basic_workloads(root):
@@ -324,146 +213,22 @@ def basic_workloads(root):
     return specifications, inputs
 
 
-def corpus_workload(output, name, original, observer):
+def corpus_workload(output, name, original, retained_bytes):
+    """Reconstruct the archived specification from authenticated originals."""
     staged = output / (name + "-data")
     retained = output / (name + "-incumbent.json")
-    policy_bytes = formatted_json(observer["translate_policy"](observer["POLICIES"][name]))
-    retained_bytes = observer["load_incumbent_bytes"](name)
+    history.verify_staging(staged, name, original)
     incumbent = json.loads(retained_bytes)
     file_hashes = {item["path"]: item["sha256"] for item in original["files"]}
     files = sorted(incumbent["selection"]["files"])
     return {
         "root": str(staged), "method": "corpus", "mode": "check", "files": files,
         "exitCode": incumbent["exitCode"], "dryRun": False, "qualityStatus": incumbent["outcome"],
-        "config": CORPUS_POLICY, "configSha256": sha256(policy_bytes),
+        "config": CORPUS_POLICY, "configSha256": history.ORACLES["corpora"][name]["policySha256"],
         "oracle": str(retained), "oracleSha256": sha256(retained_bytes),
-        "invocationLimits": observer["ORACLES"]["invocationLimits"],
+        "invocationLimits": history.ORACLES["invocationLimits"],
         "inputSha256": {file: file_hashes[file] for file in files},
-    }, policy_bytes, retained_bytes
-
-
-def materialize(output, corpora, source_repositories):
-    """Prepare immutable data and expected exits before observing a sample."""
-    oracle = runpy.run_path(str(ROOT / "qualify-performance.py"))
-    specifications, files = basic_workloads(output / "fixture")
-    for name, body in files.items():
-        fixture(output / "fixture", name, body)
-    staged_corpora = {}
-    for name, revision in oracle["CORPORA"].items():
-        source = source_repositories.get(name)
-        original = oracle["manifest"](corpora / name, revision, source)
-        verify_corpus_identity(name, original, oracle["ORACLES"]["corpora"][name])
-        staged = output / (name + "-data")
-        staged.mkdir()
-        for record in original["files"]:
-            member = Path(record["path"])
-            destination = staged / member
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(corpora / name / member, destination)
-            ensure(file_digest(destination).hexdigest() == record["sha256"],
-                   f"Copied corpus input differs: {name}/{member}")
-        spec, policy_bytes, incumbent_bytes = corpus_workload(output, name, original, oracle)
-        policy = staged / CORPUS_POLICY
-        policy.parent.mkdir()
-        policy.write_bytes(policy_bytes)
-        (output / (name + "-incumbent.json")).write_bytes(incumbent_bytes)
-        specifications[name] = spec
-        staged_corpora[name] = original
-    ensure(set(specifications) == WORKLOAD_LIMITS.keys(), "Qualification workload inventory differs.")
-    return specifications, staged_corpora
-
-
-def verify_inputs(spec):
-    if spec.get("oracle"):
-        ensure(file_digest(Path(spec["oracle"])).hexdigest() == spec["oracleSha256"],
-               "Frozen corpus oracle changed.")
-    if spec.get("config"):
-        ensure(file_digest(Path(spec["root"]) / spec["config"]).hexdigest() == spec["configSha256"],
-               "Frozen corpus policy changed.")
-    for name, expected in spec["inputSha256"].items():
-        ensure(file_digest(Path(spec["root"]) / name).hexdigest() == expected,
-               f"Workload input changed: {name}")
-
-
-def cli_path(package):
-    cli = Path(read(Path(package) / "package.json")["bin"]["markdown-quality"])
-    ensure(not cli.is_absolute() and not cli.drive and ".." not in cli.parts, "Unsafe installed CLI path.")
-    return str(Path(package) / cli)
-
-
-def observe(node, package, backend, expected_version, spec_path, output, observer, instrument_cli=False):
-    """Record an arm and admit its public result only for the parent lane's frozen version."""
-    spec = read(spec_path)
-    root = Path(spec["root"])
-    verify_inputs(spec)
-    env = observer["isolated_environment"]()
-    stdout_path = output / "stdout.json"
-    stderr_path = output / "stderr.txt"
-    method = spec["method"]
-    worker_path = str(output / "worker-count.json")
-    if method == "cli":
-        cli = cli_path(package)
-        preload = []
-        if instrument_cli:
-            trace = output / "cli-worker-events.ndjson"
-            with trace.open("xb"):
-                pass
-            preload = ["--import", CLI_WORKER_TRACE.as_uri() + "?" + urlencode({
-                "target": str(Path(cli).with_name("execution-worker.js")),
-                "executable": cli, "trace": str(trace),
-            })]
-        command = [node, *preload, cli, spec["mode"],
-                   "--root", str(root), "--json", "--", *spec["files"]]
-    elif method == "corpus":
-        command = observer["performance_command"](node, cli_path(package), root, spec["config"], backend, worker_path)
-    else:
-        command = [node, str(DRIVER), method, package, backend, spec_path, worker_path]
-    ensure(not instrument_cli or method == "cli", "Thread probes only support the actual CLI.")
-    code, wall_ms, resource = observer["observe_process"](command, root, env, stdout_path, stderr_path)
-    process = {**resource, "processWallMs": wall_ms, "exitCode": code,
-               "stdoutSha256": file_digest(stdout_path).hexdigest(),
-               "stderrSha256": file_digest(stderr_path).hexdigest()}
-    write(output / "process-observation.json", process)
-    if instrument_cli:
-        write(output / "cli-worker-count.json", cli_worker_counts(trace.read_bytes()))
-    ensure(not resource["timedOut"], "Workload exceeded observer deadline.")
-    ensure(resource["activeDescendants"] == 0, "Workload left active descendants.")
-    ensure(code == (0 if method == "direct" else spec["exitCode"]),
-           f"Unexpected benchmark exit: {code}; see {stderr_path}")
-    verify_inputs(spec)
-    raw = read(stdout_path)
-    if method != "direct":
-        verify_report_identity(raw, backend, read(Path(package) / "assets/tool-manifest.json"), expected_version)
-        verify_public_workload(raw, spec, code)
-        if method == "corpus":
-            verify_corpus_outcome(raw, read(Path(spec["oracle"])), observer)
-        subprocess.run(
-            [node, str(DRIVER), "validate-result", package, backend, spec_path, str(stdout_path)],
-            cwd=root, env=env, timeout=30, check=True, capture_output=True,
-        )
-    worker_data = read(Path(worker_path)) if method in ("sdk", "corpus") else None
-    measured = (
-        raw["elapsedMs"] if method == "direct"
-        else worker_data["sdkCallMs"] if spec.get("metric") == "initialized-sdk-call"
-        else wall_ms
-    )
-    record = {**process, "backend": backend, "wallMs": measured,
-              "outcomeSha256": outcome_digest(raw, method, backend),
-              "processObservationSha256": file_digest(output / "process-observation.json").hexdigest()}
-    if method != "direct":
-        record.update(observer["result_telemetry"](raw))
-        record["resultFields"] = sorted(raw.keys())
-    if worker_data:
-        record["workerCount"] = worker_data["workers"]
-        if "sdkCallMs" in worker_data:
-            record["sdkCallMs"] = worker_data["sdkCallMs"]
-        record["workerCountSha256"] = file_digest(Path(worker_path)).hexdigest()
-    if method == "direct":
-        record["workerCount"] = raw["workers"]
-    if instrument_cli:
-        record["workerCountSha256"] = file_digest(output / "cli-worker-count.json").hexdigest()
-        record["workerEventsSha256"] = file_digest(trace).hexdigest()
-    write(output / "observation.json", record)
+    }, incumbent
 
 
 def cli_worker_counts(original):
@@ -664,41 +429,26 @@ def verify_parity(directory, run):
             "writeExpected": spec["writeExpected"]}
 
 
-def prove_parity(node, packages, output, observer):
-    directory = output / "parity"
-    directory.mkdir()
-    spec = parity_spec()
-    spec_path = directory / "spec.json"
-    write(spec_path, spec)
-    for backend, package in packages.items():
-        dest = directory / backend
-        dest.mkdir()
-        with (dest / "driver.stdout.txt").open("xb") as stdout, (dest / "driver.stderr.txt").open("xb") as stderr:
-            done = subprocess.run(
-                [node, str(PARITY_DRIVER), str(package), backend, str(spec_path), str(dest)],
-                stdout=stdout, stderr=stderr, env=observer["isolated_environment"](), timeout=180,
-            )
-        ensure(done.returncode == 0, f"Untimed prototype parity or fault probe failed: {dest}")
-    return directory
-
-
 def relative_workloads(specifications):
     return {name: {key: value for key, value in spec.items() if key not in ("root", "oracle")}
             for name, spec in specifications.items()}
 
 
-def verify_workload_preimages(directory, run, observer):
+def verify_workload_preimages(directory, run):
+    """Reconstruct paired workloads from independently pinned archived originals."""
     corpora = run["corpora"]
-    pinned = observer["ORACLES"]["corpora"]
+    pinned = history.ORACLES["corpora"]
     ensure(corpora.keys() == pinned.keys(), "Both frozen corpora are required.")
     expected, inputs = basic_workloads(directory / "fixture")
+    incumbents = {}
     for name, original in corpora.items():
         verify_corpus_identity(name, original, pinned[name])
-        spec, policy_bytes, oracle_bytes = corpus_workload(directory, name, original, observer)
-        verify_corpus_staging(directory / (name + "-data"), original, policy_bytes)
-        ensure((directory / (name + "-incumbent.json")).read_bytes() == oracle_bytes,
-               f"Retained corpus oracle differs: {name}.")
-        expected[name] = spec
+        retained = directory / (name + "-incumbent.json")
+        ensure(retained.is_file(follow_symlinks=False) and retained.lstat().st_nlink == 1,
+               f"Expected a regular evidence file without links: {retained.name}")
+        oracle_bytes = pinned_bytes(retained, pinned[name]["incumbentBytesSha256"], history.INCUMBENT_BYTE_LIMIT)
+        history.verify_incumbent_result(name, oracle_bytes, pinned[name])
+        expected[name], incumbents[name] = corpus_workload(directory, name, original, oracle_bytes)
     ensure(relative_workloads(expected) == relative_workloads(run["workloadPreimages"])
            and set(expected) == set(WORKLOAD_LIMITS)
            and run["workloadPreimageSha256"] == workload_preimage(expected, corpora),
@@ -707,6 +457,7 @@ def verify_workload_preimages(directory, run, observer):
         path = directory / "fixture" / name
         ensure(path.is_file() and not path.is_symlink() and path.read_bytes() == body.encode("utf-8"),
                f"Workload fixture changed: {name}.")
+    return incumbents
 
 
 def workload_preimage(specifications, corpora):
@@ -729,28 +480,6 @@ def result_field_differences(arms, spec):
            and differences == {"nativeOnly": [], "wasmOnly": ["engine"]},
            "Public result fields differ outside the admitted schema-5 to schema-6 engine addition.")
     return differences
-
-
-def collect_cli_worker_probes(output, specifications, node, package, identities, observer):
-    """Record separate CLI worker probes for the same admitted versions as the measured pairs."""
-    directory = output / "cli-workers"
-    directory.mkdir()
-    observations = {}
-    for name, spec in specifications.items():
-        if spec["method"] != "cli":
-            continue
-        observations[name] = {}
-        for backend in ("native", "wasm"):
-            dest = directory / name / backend
-            dest.mkdir(parents=True)
-            command = [sys.executable, "-B", str(Path(__file__).resolve()), "--observe-workers",
-                       node, str(package[backend]), backend, identities[backend]["version"],
-                       str(output / name / "spec.json"), str(dest)]
-            with (dest / "observer-stdout.txt").open("xb") as stdout, (dest / "observer-stderr.txt").open("xb") as stderr:
-                code = observer_process(command, stdout, stderr, observer)
-            ensure(code == 0, f"Separate CLI worker probe failed; see {dest}")
-            observations[name][backend] = file_digest(dest / "observation.json").hexdigest()
-    return observations
 
 
 def verify_process_original(directory, arm, run):
@@ -786,205 +515,36 @@ def verify_cli_worker_probes(directory, seal, run, outcomes):
             verify_report_identity(raw, backend, run[backend]["tool"], run[backend]["version"])
 
 
-def observer_process(command, stdout, stderr, observer):
-    child = subprocess.Popen(command, stdout=stdout, stderr=stderr, start_new_session=sys.platform == "linux")
-    try:
-        return child.wait(timeout=150)
-    finally:
-        if child.poll() is None:
-            if sys.platform == "linux":
-                child.send_signal(signal.SIGTERM)
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    observer["stop_linux_scope"](child.pid)
-                    child.wait(timeout=5)
-            else:
-                child.kill()
-                child.wait(timeout=5)
+def reject_retired_version(version):
+    ensure(version != "4.0.1", "The 4.0.1 performance comparison is retired.")
 
 
-def run_series(args):
-    host = actual_host_facts()
-    lane = lane_for(host["system"], host["architecture"])
-    provenance = None
-    if lane == UBUNTU:
-        provenance = ubuntu_provenance(args.ubuntu_provenance, args.ubuntu_provenance_sha256, host)
-    else:
-        ensure(args.ubuntu_provenance is None and args.ubuntu_provenance_sha256 is None,
-               "Ubuntu provenance can only accompany the matching running guest.")
-    observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
-    args.corpora = args.corpora.resolve(strict=True)
-    node = str(args.node.resolve(strict=True))
-    npm = args.npm_cli.resolve(strict=True)
-    ensure(subprocess.check_output([node, "--version"], timeout=15).decode().strip() == REFERENCE_NODE,
-           "Unexpected reference Node runtime.")
-    runtime = json.loads(subprocess.check_output(
-        [node, "-p", "JSON.stringify([process.platform,process.arch])"], timeout=15))
-    ensure(runtime == [host["system"], "x64"], "Node and the reference host architecture must agree.")
-    npm_version = subprocess.check_output([node, str(npm), "--version"], timeout=15).decode().strip()
-    ensure(npm_version == CONSUMER_NPM, "Qualification requires the pinned consumer npm 11.21.2.")
-    signed_commit(args.source_repository, NATIVE_COMMIT)
-    signed_commit(args.source_repository, args.candidate_commit)
-    native, native_lock, native_identity = validate_install(
-        args.native_consumer, args.native_manifest, args.native_manifest_sha256,
-        NATIVE_COMMIT, "native", lane, args.native_lock_sha256)
-    wasm, wasm_lock, wasm_identity = validate_install(
-        args.wasm_consumer, args.wasm_manifest, args.wasm_manifest_sha256,
-        args.candidate_commit, "wasm", lane, args.wasm_lock_sha256)
-    ensure(native_lock == wasm_lock, "The installed comparison dependency graphs differ.")
-    output = args.output.resolve()
-    output.mkdir()
-    retain_package_originals(output / "native-originals", native_identity, args.native_manifest, args.native_consumer)
-    retain_package_originals(output / "wasm-originals", wasm_identity, args.wasm_manifest, args.wasm_consumer)
-    shared_path = output / "dependency-lock-records.json"
-    write(shared_path, native_lock)
-    dependency_readback = json.loads(subprocess.check_output([
-        node, str(ROOT / "verify-paired-dependencies.mjs"), str(npm),
-        str(args.dependency_cache.resolve(strict=True)), str(shared_path),
-        str(args.native_consumer.resolve(strict=True)), str(args.wasm_consumer.resolve(strict=True)),
-        json.dumps(native_identity["installedWrappers"]), json.dumps(wasm_identity["installedWrappers"]),
-    ], timeout=300))
-    ensure(set(dependency_readback["records"]) == set(native_lock), "Incomplete installed dependency readback.")
-    write(output / "dependency-readback.json", dependency_readback)
-    if provenance:
-        destination = output / "ubuntu-provenance"
-        destination.mkdir()
-        original_path = args.ubuntu_provenance
-        receipt = pinned_bytes(original_path / "provenance.json", provenance["provenanceSha256"])
-        (destination / "provenance.json").write_bytes(receipt)
-        for name, digest in json.loads(receipt)["originals"].items():
-            (destination / name).write_bytes(pinned_bytes(original_path / name, digest))
-    git_sources = {"owlapi": args.owlapi_source, "webvowl": args.webvowl_source}
-    specs, corpora = materialize(output, args.corpora, git_sources)
-    package = {"native": native, "wasm": wasm}
-    identities = {"native": native_identity, "wasm": wasm_identity}
-    if not args.prepare_only:
-        parity = prove_parity(node, package, output, observer)
-        parity_record = verify_parity(parity, identities)
-        write(parity / "verification.json", parity_record)
-        # The timed second pass uses the actual first-pass bytes retained by the
-        # independently verified real second-pass check, not an authored approximation.
-        specs["sdk-idempotent-format"]["root"] = str(parity / "native/second-pass-data")
-    run = {
-        "schemaVersion": 2, "lane": lane, "node": REFERENCE_NODE, "npm": npm_version,
-        "host": host, "ubuntuProvenance": provenance,
-        **identities, "corpora": corpora,
-        "dependencyGraphSha256": canonical_digest(native_lock), "dependencyCount": len(native_lock),
-        "dependencyReadbackSha256": file_digest(output / "dependency-readback.json").hexdigest(),
-        "workloadPreimages": specs, "workloadPreimageSha256": workload_preimage(specs, corpora),
-        "workloadLimits": WORKLOAD_LIMITS, "firstPairs": FIRST_PAIRS, "extendedPairs": EXTENDED_PAIRS,
-        "memoryMetric": observer["MEMORY_METRICS"][host["system"]],
-        "nodeExecutableSha256": file_digest(Path(node)).hexdigest(),
-        "npmEntrypointSha256": file_digest(npm).hexdigest(),
-        "method": "Sequential fresh Node process for every public arm; staged warm filesystem with no cache reset; "
-                  "correctness validation after measurement. Dirty SDK ratios use only the initialized runQuality call. "
-                  "Process wall time remains separately recorded and gates the public ceiling. "
-                  "Each direct adapter warms once in its own worker.",
-        "workerMetric": "Worker creation events in SDK and corpus processes; direct adapter has one dedicated worker. "
-                        "Separate unmeasured CLI probes trace worker starts and exits in the actual supervised child.",
-    }
-    write(output / "run.json", run)
-    if args.prepare_only:
-        print(json.dumps({"prepared": True, "lane": lane, "output": str(output)}))
-        return 0
-    six_corpus = output / "six-corpus"
-    observer["qualify"](node, cli_path(wasm), args.corpora, six_corpus, git_sources)
-    six_corpus_sha256 = file_digest(six_corpus / "qualification.json").hexdigest()
-    # Apply the same frozen lane admission used by guard replay before timing pairs.
-    verify_six_corpora(six_corpus, six_corpus_sha256, run, observer)
-    decisions = {}
-    for name, spec in specs.items():
-        workload = output / name
-        workload.mkdir()
-        spec_path = workload / "spec.json"
-        write(spec_path, spec)
-        ledger = workload / "pairs.ndjson"
-        pairs = []
-
-        def observe_pair(index):
-            order = pair_order(index)
-            arms = []
-            for backend in order:
-                observation = workload / f"{index:02d}-{backend}"
-                observation.mkdir()
-                command = [sys.executable, "-B", str(Path(__file__).resolve()), "--observe",
-                           node, str(package[backend]), backend, identities[backend]["version"],
-                           str(spec_path), str(observation)]
-                with (observation / "observer-stdout.txt").open("xb") as stdout, \
-                        (observation / "observer-stderr.txt").open("xb") as stderr:
-                    code = observer_process(command, stdout, stderr, observer)
-                ensure(code == 0, f"Observer failed; see {observation}")
-                arms.append(read(observation / "observation.json"))
-            pair = {"index": index, "arms": arms}
-            if spec["method"] != "direct":
-                pair["resultFieldDifferences"] = result_field_differences(arms, spec)
-            with ledger.open("a", encoding="utf-8", newline="\n") as out:
-                out.write(json.dumps(pair, separators=(",", ":")) + "\n")
-            pairs.append(pair)
-
-        for index in range(1, FIRST_PAIRS + 1):
-            observe_pair(index)
-        initial = evaluate_completed(name, pairs)
-        write(workload / "first-decision.json", initial)
-        if initial["status"] == "extend":
-            for index in range(FIRST_PAIRS + 1, EXTENDED_PAIRS + 1):
-                observe_pair(index)
-        decisions[name] = evaluate_completed(name, pairs)
-        write(workload / "decision.json", decisions[name])
-
-    cli_worker_observations = collect_cli_worker_probes(output, specs, node, package, identities, observer)
-    for name, archived in corpora.items():
-        ensure(observer["manifest"](args.corpora / name, archived["revision"], git_sources[name]) == archived,
-               f"Original corpus changed during qualification: {name}")
-        for record in archived["files"]:
-            path = output / (name + "-data") / record["path"]
-            ensure(file_digest(path).hexdigest() == record["sha256"],
-                   f"Staged corpus data changed: {name}/{record['path']}")
-    passed = all(result["status"] in ("passed", "recorded") for result in decisions.values())
-    write(output / "gate.json", {"schemaVersion": 2, "passed": passed, "workloads": decisions})
-    write(output / "evidence.json", {
-        "schemaVersion": 1, "lane": lane,
-        "runSha256": file_digest(output / "run.json").hexdigest(),
-        "gateSha256": file_digest(output / "gate.json").hexdigest(),
-        "sixCorpusSha256": six_corpus_sha256,
-        "parityVerificationSha256": file_digest(output / "parity/verification.json").hexdigest(),
-        "cliWorkerObservations": cli_worker_observations,
-        "ledgerSha256": {name: file_digest(output / name / "pairs.ndjson").hexdigest()
-                         for name in WORKLOAD_LIMITS},
-    })
-    print(json.dumps({"passed": passed, "lane": lane, "output": str(output),
-                      "evidenceSha256": file_digest(output / "evidence.json").hexdigest()}))
-    return 0 if passed else 2
-
-
-def verify_corpus_outcome(quality, incumbent, observer):
+def verify_corpus_outcome(quality, incumbent):
     ensure(quality["selection"]["files"] == incumbent["selection"]["files"]
            and quality["diagnostics"] == incumbent["diagnostics"]
            and quality["exitCode"] == incumbent["exitCode"]
-           and observer["outcome"](quality) == incumbent["outcome"],
+           and history.outcome(quality) == incumbent["outcome"],
            "Corpus output differs from the frozen ordered result oracle.")
 
 
-def verify_six_corpora(source, summary_sha256, run, observer):
+def verify_six_corpora(source, summary_sha256, run, *, incumbents, expected_node=REFERENCE_NODE):
     """Admit the six-run corpus originals against the frozen lane and expected summary digest."""
     summary = json.loads(pinned_bytes(source / "qualification.json", summary_sha256))
-    ensure(summary["node"] == REFERENCE_NODE and summary["platform"] == run["host"]["system"]
-           and set(summary["corpora"]) == set(run["corpora"]) == set(observer["CORPORA"]),
+    ensure(summary["node"] == expected_node and summary["platform"] == run["host"]["system"]
+           and set(summary["corpora"]) == set(run["corpora"]) == set(history.ORACLES["corpora"]),
            "Both six-run reference corpus observations are required.")
     for name, result in summary["corpora"].items():
         observations = result["observations"]
-        incumbent = observer["load_incumbent"](name)
+        incumbent = incumbents[name]
         original = run["corpora"][name]
-        verify_corpus_identity(name, original, observer["ORACLES"]["corpora"][name])
-        policy = (json.dumps(observer["translate_policy"](observer["POLICIES"][name]), indent=2) + "\n").encode("utf-8")
-        verify_corpus_staging(source / (name + "-data"), original, policy)
-        ensure(result["policySource"] == observer["ORACLES"]["policySource"]
-               and result["invocationLimits"] == observer["ORACLES"]["invocationLimits"]
-               and result["trustedFixturePolicySha256"] == sha256(policy),
+        verify_corpus_identity(name, original, history.ORACLES["corpora"][name])
+        history.verify_staging(source / (name + "-data"), name, original)
+        ensure(result["policySource"] == history.ORACLES["policySource"]
+               and result["invocationLimits"] == history.ORACLES["invocationLimits"]
+               and result["trustedFixturePolicySha256"] == history.ORACLES["corpora"][name]["policySha256"],
                f"Full corpus report has the wrong predeclared controls: {name}.")
         ensure(result["incumbentResultSha256WithoutVersion"] ==
-               observer["ORACLES"]["corpora"][name]["resultSha256WithoutVersion"],
+               history.ORACLES["corpora"][name]["resultSha256WithoutVersion"],
                f"Full corpus report has the wrong retained oracle: {name}")
         ensure(len(observations) == 6 and result["manifest"] == run["corpora"][name]
                and result["retainedIncumbentFullResultOracleVerified"] is True
@@ -1006,7 +566,7 @@ def verify_six_corpora(source, summary_sha256, run, observer):
                    f"Full corpus resource original differs: {name} sample {index}.")
             quality = json.loads(raw)
             verify_public_workload(quality, run["workloadPreimages"][name], record["exitCode"])
-            verify_corpus_outcome(quality, incumbent, observer)
+            verify_corpus_outcome(quality, incumbent)
             ensure(record["activeDescendants"] == 0 and record["memoryMetric"] == run["memoryMetric"]
                    and record["exitCode"] == quality["exitCode"] and record["version"] == run["wasm"]["version"]
                    and record["diagnostics"] == quality["diagnostics"] and not quality["errors"],
@@ -1026,12 +586,14 @@ def verify_report_identity(report, backend, tool, version):
         ensure("engine" not in report, "A native result reported a different backend.")
 
 
-def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
+def replay_gate(directory, evidence_sha256, commit, manifest_sha256, *, for_promotion=False):
     """Reopen a sealed lane and recompute its policy from the original observations."""
     seal = json.loads(pinned_bytes(directory / "evidence.json", evidence_sha256))
     run = json.loads(pinned_bytes(directory / "run.json", seal["runSha256"]))
     gate = json.loads(pinned_bytes(directory / "gate.json", seal["gateSha256"]))
     candidate = run["wasm"]
+    if for_promotion:
+        reject_retired_version(candidate["version"])
     lane = run["lane"]
     host = run["host"]
     ensure(seal["schemaVersion"] == 1 and run["schemaVersion"] == 2 and seal["lane"] == lane
@@ -1052,10 +614,13 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
     ensure(native["source"]["head"] == NATIVE_COMMIT and native["source"]["clean"] is True
            and native["tool"]["platforms"][key]["sha256"] == digest,
            "Gate evidence belongs to a different native control.")
-    observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
-    ensure(run["workloadLimits"] == WORKLOAD_LIMITS and run["node"] == REFERENCE_NODE and run["npm"] == CONSUMER_NPM
+    expected_node, expected_npm = REFERENCE_NODE, CONSUMER_NPM
+    if not for_promotion and (evidence_sha256, commit, manifest_sha256) == WINDOWS_400_PINS:
+        ensure(lane == WINDOWS and candidate["version"] == "4.0.0", "Invalid historical Windows receipt.")
+        expected_node, expected_npm = "v26.14.0", "11.21.2"
+    ensure(run["workloadLimits"] == WORKLOAD_LIMITS and run["node"] == expected_node and run["npm"] == expected_npm
            and run["firstPairs"] == FIRST_PAIRS and run["extendedPairs"] == EXTENDED_PAIRS
-           and run["memoryMetric"] == observer["MEMORY_METRICS"][host["system"]]
+           and run["memoryMetric"] == history.MEMORY_METRICS[host["system"]]
            and set(run["workloadPreimages"]) == set(seal["ledgerSha256"]) == set(WORKLOAD_LIMITS),
            "Gate evidence changed the accepted workload policy.")
     locked_dependencies = read(directory / "dependency-lock-records.json")
@@ -1073,8 +638,9 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
                and type(actual["files"]) is int and actual["files"] > 0
                and re.fullmatch(r"[a-f0-9]{64}", actual["inventorySha256"]),
                f"Installed dependency receipt differs: {name}")
-    verify_workload_preimages(directory, run, observer)
-    verify_six_corpora(directory / "six-corpus", seal["sixCorpusSha256"], run, observer)
+    incumbents = verify_workload_preimages(directory, run)
+    verify_six_corpora(directory / "six-corpus", seal["sixCorpusSha256"], run,
+                       expected_node=expected_node, incumbents=incumbents)
     observed_parity = verify_parity(directory / "parity", run)
     archived_parity = json.loads(pinned_bytes(directory / "parity/verification.json", seal["parityVerificationSha256"]))
     ensure(observed_parity == archived_parity, "The original prototype, fault and write evidence changed.")
@@ -1086,7 +652,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
         pairs = [json.loads(line) for line in pinned_bytes(
             root / "pairs.ndjson", seal["ledgerSha256"][name]).decode("utf-8").splitlines()]
         decisions[name] = evaluate_completed(name, pairs)
-        incumbent = observer["load_incumbent"](name) if spec["method"] == "corpus" else None
+        incumbent = incumbents[name] if spec["method"] == "corpus" else None
         outcome_hashes = set()
         for pair in pairs:
             ensure(pair.get("resultFieldDifferences") == result_field_differences(pair["arms"], spec),
@@ -1116,7 +682,7 @@ def replay_gate(directory, evidence_sha256, commit, manifest_sha256):
                     identity = run[arm["backend"]]
                     verify_report_identity(result, arm["backend"], identity["tool"], identity["version"])
                     if incumbent is not None:
-                        verify_corpus_outcome(result, incumbent, observer)
+                        verify_corpus_outcome(result, incumbent)
                 outcome_hashes.add(arm["outcomeSha256"])
         ensure(len(outcome_hashes) == 1, f"{name}: product outcomes changed across observations.")
         outcomes[name] = outcome_hashes.pop()
@@ -1137,7 +703,7 @@ def admit_release_evidence(receipts, pins, source_repository, candidate_commit, 
     ensure(set(receipts) == set(pins) == set(LANES) and all(receipts.get(lane) and pins.get(lane) for lane in LANES),
            "Windows and hardware-backed Ubuntu 26.04 performance evidence are both required.")
     signed_commit(source_repository, candidate_commit)
-    results = {lane: replay_gate(receipts[lane], pins[lane], candidate_commit, candidate_manifest_sha256)
+    results = {lane: replay_gate(receipts[lane], pins[lane], candidate_commit, candidate_manifest_sha256, for_promotion=True)
                for lane in LANES}
     ensure(all(result["lane"] == lane and result["passed"] is True for lane, result in results.items()),
            "Both performance gates must pass under their own lane.")
@@ -1177,35 +743,13 @@ def main():
         parser.add_argument("--wasm-manifest-sha256", required=True)
         args = parser.parse_args()
         signed_commit(args.source_repository, args.candidate_commit)
-        result = replay_gate(args.gate, args.evidence_sha256, args.candidate_commit, args.wasm_manifest_sha256)
+        result = replay_gate(args.gate, args.evidence_sha256, args.candidate_commit, args.wasm_manifest_sha256, for_promotion=True)
         print(json.dumps(result))
         return 0 if result["passed"] else 2
-    if len(sys.argv) > 1 and sys.argv[1] in ("--observe", "--observe-workers"):
-        observer = runpy.run_path(str(ROOT / "qualify-performance.py"))
-        node, package, backend, expected_version, spec_path, output = sys.argv[2:]
-        observer["observe_in_owned_scope"](
-            observe, node, package, backend, expected_version, Path(spec_path), Path(output), observer,
-            sys.argv[1] == "--observe-workers",
-        )
-        return 0
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("node", "npm-cli", "source-repository", "native-consumer", "native-manifest",
-                 "wasm-consumer", "wasm-manifest", "corpora", "output", "dependency-cache"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("native-manifest-sha256", "wasm-manifest-sha256", "candidate-commit",
-                 "native-lock-sha256", "wasm-lock-sha256"):
-        parser.add_argument("--" + name, required=True)
-    for name in ("owlapi-source", "webvowl-source", "ubuntu-provenance"):
-        parser.add_argument("--" + name, type=Path)
-    parser.add_argument("--ubuntu-provenance-sha256")
-    parser.add_argument("--prepare-only", action="store_true",
-                        help="Authenticate inputs and record work specifications without measuring any arms")
-    return run_series(parser.parse_args())
+    parser.parse_args()
+    parser.error("Choose --gate or --admit-release.")
 
 
 if __name__ == "__main__":
-    if sys.platform == "linux":
-        def interrupted(signum, frame):
-            raise InterruptedError("Paired qualification interrupted")
-        signal.signal(signal.SIGTERM, interrupted)
     sys.exit(main())

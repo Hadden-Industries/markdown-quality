@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import fs, {
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runQuality } from "../src/quality.js";
@@ -18,7 +19,11 @@ import {
   recheckObservations,
 } from "../src/configuration.js";
 import { createLinkGraph } from "../src/link-graph.js";
-import { createSpellingObserver } from "../src/local-links.js";
+import { OperationError } from "../src/contracts.js";
+import {
+  createLinkTargetGuard,
+  createSpellingObserver,
+} from "../src/local-links.js";
 import { consumer } from "./helpers.js";
 
 const findings = (report, rules) =>
@@ -149,6 +154,18 @@ test("path components require exact directory-entry spelling on every platform",
   assert.equal(findings(report, ["local-target"]).length, 0);
 });
 
+test("named link check reports incomplete spelling observation through the SDK", async (t) => {
+  const root = consumer(t, { "a.md": "[B](b.md)\n", "b.md": "Plain.\n" });
+  const report = await runQuality({
+    root,
+    files: ["a.md"],
+    analyzerLimits: { maxEnumeratedEntries: 1 },
+  });
+  assert.equal(report.exitCode, 2);
+  assert.equal(report.errors[0].code, "LINK_LIMIT");
+  assert.deepEqual(findings(report, linkRules), []);
+});
+
 test("dependency ceilings and freshness are enforced for link targets", async (t) => {
   const root = consumer(
     t,
@@ -246,6 +263,103 @@ test("a dependency replaced with equal bytes invalidates its observation", (t) =
   });
 });
 
+test("spelling stops at the first excess entry and closes on write deadlines", (t) => {
+  const root = consumer(t, {
+    "Docs/B.md": "B",
+    "Docs/Alpha.md": "A",
+    "Docs/private.tmp": "",
+    "Docs/q.txt": "",
+    "Docs/z.txt": "",
+  });
+  const open = fs.opendirSync;
+  const streams = [];
+  const eager = t.mock.method(fs, "readdirSync");
+  try {
+    fs.opendirSync = (...args) => {
+      const directory = open(...args);
+      const read = directory.readSync.bind(directory);
+      const close = directory.closeSync.bind(directory);
+      const stream = { reads: 0, closes: 0 };
+      streams.push(stream);
+      directory.readSync = () => {
+        stream.reads++;
+        return read();
+      };
+      directory.closeSync = () => {
+        stream.closes++;
+        return close();
+      };
+      return directory;
+    };
+    syncBuiltinESMExports();
+    const spelling = (maxEnumeratedEntries) =>
+      createSpellingObserver(root, { maxEnumeratedEntries });
+    assert.throws(() => spelling(0)("Docs"), { code: "LINK_LIMIT" });
+    // The configuration and Docs consume two slots, leaving two for five names.
+    assert.throws(() => spelling(4)("Docs/B.md"), { code: "LINK_LIMIT" });
+    assert.equal(eager.mock.callCount(), 0);
+    assert.deepEqual(streams, [
+      { reads: 1, closes: 1 },
+      { reads: 3, closes: 1 },
+      { reads: 3, closes: 1 },
+    ]);
+
+    const expired = new OperationError("EXECUTION_TIMEOUT", "deadline");
+    let stopAfter;
+    const guard = createLinkTargetGuard(
+      root,
+      { maxEnumeratedEntries: null },
+      {
+        checkpoint() {
+          if (stopAfter && streams.at(-1)?.reads === stopAfter) throw expired;
+        },
+      },
+    );
+    spelling(null)("Docs", (actual, identity) =>
+      guard.add([["Docs", { actual, identity }]]),
+    );
+    guard.recheck();
+    // Interrupt after one name and immediately after the root's EOF read.
+    for (const reads of [1, 3]) {
+      stopAfter = reads;
+      const count = streams.length;
+      assert.throws(
+        () => guard.recheck(),
+        (error) => error === expired,
+      );
+      assert.deepEqual(streams.slice(count), [{ reads, closes: 1 }]);
+    }
+  } finally {
+    eager.mock.restore();
+    fs.opendirSync = open;
+    syncBuiltinESMExports();
+  }
+});
+
+test("spelling excludes only the staged entry from the shared budget and index", (t) => {
+  const root = consumer(t, {
+    "private.tmp": "",
+    "Docs/private.tmp": "",
+    "Docs/B.md": "B",
+  });
+  const staged = join(root, "Docs", "private.tmp");
+  const spelling = createSpellingObserver(
+    root,
+    { maxEnumeratedEntries: 4 },
+    undefined,
+    staged,
+  );
+  assert.equal(spelling("Docs/B.md"), null);
+  assert.equal(spelling("docs/b.md"), "Docs/B.md");
+  assert.equal(spelling("Docs/private.tmp"), undefined);
+  assert.equal(spelling("Docs/PRIVATE.TMP"), undefined);
+  assert.equal(spelling("private.tmp"), null);
+  const unlimited = createSpellingObserver(root, {
+    maxEnumeratedEntries: null,
+  });
+  assert.equal(unlimited("Docs/private.tmp"), null);
+});
+
 test("spelling snapshots reuse enumeration budgets while checking live components", (t) => {
   const root = consumer(t, { "Docs/B.md": "# B\n", "plain.txt": "data" });
   const spelling = createSpellingObserver(root, { maxEnumeratedEntries: 4 });
@@ -269,15 +383,18 @@ test("spelling snapshots reuse enumeration budgets while checking live component
 });
 
 test("exact spelling wins over ambiguous case-folded entries", (t) => {
-  const root = consumer(t, { "Name.txt": "one" });
-  writeFileSync(join(root, "name.txt"), "two");
+  // JS expands dotted capital I to two code points. Even a case-insensitive
+  // Windows directory can hold these distinct names with one lowercase key.
+  const first = "İmage.txt";
+  const second = "i\u0307mage.txt";
+  const ambiguous = "I\u0307MAGE.TXT";
+  const root = consumer(t, { [first]: "one", [second]: "two" });
   const names = readdirSync(root);
-  if (!(names.includes("Name.txt") && names.includes("name.txt"))) {
-    t.skip("requires a case-sensitive directory");
-    return;
-  }
+  assert.ok(names.includes(first) && names.includes(second));
+  assert.equal(first.toLowerCase(), second.toLowerCase());
+  assert.equal(ambiguous.toLowerCase(), second.toLowerCase());
   const spelling = createSpellingObserver(root, { maxEnumeratedEntries: 3 });
-  assert.equal(spelling("Name.txt"), null);
-  assert.equal(spelling("name.txt"), null);
-  assert.equal(spelling("NAME.txt"), undefined);
+  assert.equal(spelling(first), null);
+  assert.equal(spelling(second), null);
+  assert.equal(spelling(ambiguous), undefined);
 });

@@ -25,6 +25,7 @@ import {
   requireResults,
 } from "./ci-proof.js";
 import { nodeSupport, resolveQualificationMatrix } from "./node-matrix.js";
+import { runtimeIdentity } from "../src/result-construction.js";
 import { hostIdentity } from "./ci-host.js";
 import { budgets } from "./qualification-process.js";
 import { artifactLimits } from "./artifact-policy.js";
@@ -214,17 +215,33 @@ async function main(mode) {
       process.env.CI_CONSUMER_DIRECTORY,
       process.env.CI_INSTALLED_EVIDENCE_DIRECTORY,
     );
+    const host = {
+      ...hostIdentity(),
+      node: process.versions.node,
+      npm: report.npm,
+      runtime: runtimeIdentity(),
+    };
+    if (release.buildSource)
+      assert.equal(release.buildSource.tree, ctx.snapshot.tree);
     validateConsumer(report, {
+      host,
       source: ctx.sha,
       node: process.versions.node,
       os: process.env.CI_OS,
       release,
       requireInstalled: true,
       lockSha256: installed.receipt.lockSha256,
-      readRetainedPerformance: () =>
-        retainedArchivePerformance(archiveDirectory, release.core).comparison,
+      ...(release.engine.backend === "wasm" && {
+        readRetainedPerformance: () =>
+          retainedArchivePerformance(archiveDirectory, release.core).comparison,
+      }),
       readMeasuredCorpusEvidence: () =>
         releaseBytes(process.env.CI_PERFORMANCE_REPORT, 64 * 1024 * 1024),
+      readMeasuredCorpusSampleBytes: (name, maximum) =>
+        releaseBytes(
+          join(dirname(process.env.CI_PERFORMANCE_REPORT), name),
+          maximum,
+        ),
       readInstallation: (layout) =>
         readInstalledLayoutEvidence(layout, installed),
       readLayout: (filename) =>
@@ -262,7 +279,7 @@ async function main(mode) {
       runAttempt: ctx.runAttempt,
       snapshot: ctx.snapshot,
       lane: { os: process.env.CI_OS, node: process.versions.node },
-      host: { ...hostIdentity(), node: process.versions.node, npm: report.npm },
+      host,
       consumer: { ...report, archiveSha256: report.manifestSha256 },
       transport,
       consumerTransport,

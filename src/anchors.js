@@ -2,7 +2,7 @@
 // One package anchor model for same- and cross-document fragment checks and for
 // normalization's anchor impact. GFM itself defines no heading identifiers; this is
 // the package's documented renderer-compatible contract.
-import GithubSlugger from "github-slugger";
+import { createHeadingAnchorAllocator } from "./heading-slug.js";
 import { htmlFacts } from "./html-policy.js";
 
 /** A trailing `{#id}` heading suffix is a package extension retained for parity
@@ -19,12 +19,12 @@ export function headingText(node) {
   return (node.children ?? []).map(headingText).join("");
 }
 
-/** Collect generated and explicit anchors in source order. Generated heading anchors
- * use maintained github-slugger duplicate allocation; explicit HTML id/name values
- * keep their exact spelling in a separate namespace and duplicates are ambiguous.
+/** Collect anchors in source order. Markdown and HTML headings share one allocator.
+ * Explicit HTML id/name values keep their exact spelling in a separate namespace
+ * and duplicates are ambiguous.
  */
 export function collectAnchors(tree) {
-  const slugger = new GithubSlugger();
+  const allocateHeadingAnchor = createHeadingAnchorAllocator();
   const generated = new Set(["top"]);
   const explicit = new Map();
   const headings = [];
@@ -32,7 +32,7 @@ export function collectAnchors(tree) {
     if (node.type === "heading") {
       const text = headingText(node);
       const custom = customHeadingId.exec(text);
-      const anchor = slugger.slug(custom ? custom.groups.id : text);
+      const anchor = allocateHeadingAnchor(custom ? custom.groups.id : text);
       generated.add(anchor);
       headings.push({
         ordinal: headings.length + 1,
@@ -43,7 +43,8 @@ export function collectAnchors(tree) {
     } else if (node.type === "html") {
       const facts = htmlFacts(node.value);
       for (const id of facts.ids) explicit.set(id, (explicit.get(id) ?? 0) + 1);
-      for (const text of facts.headingTexts) generated.add(slugger.slug(text));
+      for (const text of facts.headingTexts)
+        generated.add(allocateHeadingAnchor(text));
       return;
     }
     if (["code", "inlineCode", "yaml", "toml", "json"].includes(node.type))

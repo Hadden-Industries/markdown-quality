@@ -32,6 +32,8 @@ import {
   verifyArchiveBytes,
 } from "./release-bytes.js";
 import {
+  consumerReleaseIdentity,
+  validateConsumer,
   verifyCandidateReportAgainstCiLane,
   verifyMeasuredCorpusEvidence,
 } from "./ci-consumer.js";
@@ -275,6 +277,7 @@ export async function reuseQualification({
       await transfer(artifact, directory);
       return directory;
     };
+    const release = consumerReleaseIdentity(promoted, hash(manifestBytes));
     const maximumReportBytes = 64 * 1024 * 1024;
     for (const os of matrix.os) {
       for (const node of matrix.node) {
@@ -284,34 +287,57 @@ export async function reuseQualification({
           reference ? `candidate-${os}` : `candidate-${os}-${node}`,
           producer,
         );
-        const candidate = JSON.parse(
-          releaseBytes(
+        let candidateBytes;
+        try {
+          candidateBytes = releaseBytes(
             join(directory, "candidate-qualification.json"),
             maximumReportBytes,
-          ),
-        );
-        const { consumer } = receipt.lanes.find(
+          );
+        } catch (error) {
+          if (error.code === "ENOENT")
+            throw new Error("Missing original candidate-qualification.json", {
+              cause: error,
+            });
+          throw error;
+        }
+        const candidate = JSON.parse(candidateBytes);
+        const { consumer, host } = receipt.lanes.find(
           ({ lane }) => lane.os === os && lane.node === node,
         );
         verifyCandidateReportAgainstCiLane(candidate, consumer);
         if (!reference) continue;
         await retainEvidence(`recipient-${os}`, producer);
-        if (candidate.performance === undefined) continue;
-        const measurements = await retainEvidence(
-          `performance-${os}`,
-          producer,
-        );
-        verifyMeasuredCorpusEvidence(candidate.performance, {
-          version: promoted.version,
-          platform: candidate.platform,
-          node: candidate.node,
-          wasmSha256: promoted.wasm.engine.wasm.sha256,
-          readMeasuredCorpusEvidence: () =>
-            releaseBytes(
-              join(measurements, "qualification.json"),
-              maximumReportBytes,
-            ),
-        });
+        const measurements =
+          candidate.performance === undefined
+            ? undefined
+            : await retainEvidence(`performance-${os}`, producer);
+        const readMeasuredCorpusEvidence = () =>
+          releaseBytes(
+            join(measurements, "qualification.json"),
+            maximumReportBytes,
+          );
+        if (release.buildSource) {
+          validateConsumer(candidate, {
+            source: release.source,
+            os,
+            node,
+            host,
+            release,
+            policy: promoted.runtimePolicy,
+            requireInstalled: true,
+            readMeasuredCorpusEvidence,
+            readMeasuredCorpusSampleBytes: (name, maximum) =>
+              releaseBytes(join(measurements, name), maximum),
+          });
+        } else if (measurements) {
+          verifyMeasuredCorpusEvidence(candidate.performance, {
+            version: promoted.version,
+            platform: candidate.platform,
+            node: candidate.node,
+            wasmSha256: promoted.wasm?.engine.wasm.sha256,
+            readMeasuredCorpusEvidence,
+          });
+        }
       }
     }
     const distribution = execution("Distribution");

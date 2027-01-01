@@ -13,6 +13,7 @@ import {
   limits,
 } from "./dependency-graph.js";
 import { stageCore } from "./core-package-stage.js";
+import { releaseContract } from "./release-coordinates.js";
 import { producerNpmCommand } from "./commands.js";
 import { verifyCoreShipment } from "./bundled-dependencies.js";
 
@@ -51,6 +52,8 @@ export function shipmentErrors(root, core, files, graph, metadata) {
   const modules = new Map(
     graph.modules.map((module) => [module.source, module]),
   );
+  const firstParty =
+    releaseContract(metadata.version).backend === "first-party";
   for (const source of runtime) {
     if (!modules.has(source))
       errors.push(`Missing runtime graph root: ${source}`);
@@ -59,7 +62,7 @@ export function shipmentErrors(root, core, files, graph, metadata) {
     for (const edge of modules.get(source)?.dependencies ?? [])
       if (
         !edge.coreModule &&
-        !edge.resolved.startsWith("node_modules/") &&
+        (firstParty || !edge.resolved.startsWith("node_modules/")) &&
         !admitted.has(edge.resolved)
       )
         errors.push(`Unshipped dependency: ${source} -> ${edge.resolved}`);

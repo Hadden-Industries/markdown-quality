@@ -20,5 +20,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
+          package-manager-cache: false
+      - name: Select the pinned producer npm
+        run: node scripts/qualification-process.js producer-npm
+      - name: Install locked producer tools for schema comparison
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
       - name: Qualify anonymous registry tuple and both consumer layouts
         run: node scripts/qualify-public-registry.mjs --manifest test/registry-alpha.4.json

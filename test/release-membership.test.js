@@ -15,12 +15,17 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { readStageInventory } from "../scripts/release-stage-guards.js";
 import { stageCore } from "../scripts/core-package-stage.js";
+import {
+  releaseContract,
+  releaseQualificationDirectory,
+  verifyReleaseManifestMembership,
+} from "../scripts/release-coordinates.js";
 import { admitCli } from "../src/cli-admission.js";
 import {
   loadExecutionProfile,
   readExecutionProfile,
 } from "../src/execution-profile.js";
-import { snapperEngineIdentity } from "../src/snapper-tool.js";
+import { engineIdentity } from "../src/engine-identity.js";
 
 const core = "@hadden-industries/markdown-quality";
 const nativeMembers = [`${core}-win32-x64`, `${core}-linux-x64`, core];
@@ -50,7 +55,36 @@ test("the verified release version chooses the exact stage-inventory membership"
   );
   assert.throws(() => readStageInventory(native, { version: "4.0.0" }));
   assert.throws(() => readStageInventory(standalone, { version: "3.0.4" }));
-  assert.throws(() => readStageInventory(standalone, { version: "5.0.0" }));
+  assert.deepEqual(
+    Object.keys(readStageInventory(standalone, { version: "5.0.0" })),
+    [core],
+  );
+  assert.throws(() => readStageInventory(native, { version: "5.0.0" }));
+  assert.throws(() => readStageInventory(standalone, { version: "6.0.0" }));
+});
+
+test("v5 uses its own manifest, consumer report and qualification generations", () => {
+  const manifest = {
+    version: "5.0.0",
+    schemaVersion: 3,
+    archives: [{ name: "core", package: core, version: "5.0.0" }],
+  };
+  const contract = verifyReleaseManifestMembership(manifest, "5.0.0");
+  assert.equal(contract.backend, "first-party");
+  assert.equal(contract.consumerReportSchemaVersion, 3);
+  assert.deepEqual(contract.qualificationSchemaVersions, [4]);
+  assert.equal(
+    releaseQualificationDirectory("5.0.0"),
+    "dist/json-qualification-v5",
+  );
+  assert.equal(releaseContract("4.0.0").backend, "wasm");
+  assert.equal(
+    releaseQualificationDirectory("4.0.0"),
+    "dist/json-qualification-v4",
+  );
+  assert.throws(() =>
+    verifyReleaseManifestMembership({ ...manifest, schemaVersion: 2 }, "5.0.0"),
+  );
 });
 
 test("the public registry qualifier rejects a historical core-only tuple before acquisition", (t) => {
@@ -164,27 +198,27 @@ test("the v4 pack staging boundary admits only the declared engine and recipient
   );
 });
 
-test("the v4 profile and Git CLI enforce a closed trusted engine tuple", () => {
+test("the v5 profile and Git CLI enforce a closed trusted engine tuple", () => {
   const profile = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     toolchain: { coreArchive: "core.tgz", lockFile: "package-lock.json" },
     trustedProducer: {
-      packageVersion: "4.0.0",
+      packageVersion: engineIdentity.version,
       sourceCommitId: "a".repeat(40),
       coreArchiveSha256: "b".repeat(64),
       coreArchiveIntegrity: "sha512-" + Buffer.alloc(64).toString("base64"),
       lockSha256: "c".repeat(64),
-      engine: snapperEngineIdentity,
+      engine: engineIdentity,
     },
   };
   assert.deepEqual(loadExecutionProfile({ profile }).value, profile);
   assert.deepEqual(
     readExecutionProfile({ root: process.cwd(), profile: {} }).engine,
-    snapperEngineIdentity,
+    engineIdentity,
   );
-  const declared = { ...profile, engine: snapperEngineIdentity };
+  const declared = { ...profile, engine: engineIdentity };
   assert.deepEqual(loadExecutionProfile({ profile: declared }).value, declared);
-  const different = { ...snapperEngineIdentity, wasmSha256: "f".repeat(64) };
+  const different = { ...engineIdentity, sourceSha256: "f".repeat(64) };
   assert.throws(
     () => loadExecutionProfile({ profile: { ...profile, engine: different } }),
     /execution engine differs from the trusted producer/u,
@@ -192,12 +226,13 @@ test("the v4 profile and Git CLI enforce a closed trusted engine tuple", () => {
   assert.throws(
     () =>
       loadExecutionProfile({
-        profile: { schemaVersion: 3, engine: different },
+        profile: { schemaVersion: 4, engine: different },
       }),
     /execution engine differs from the installed formatter/u,
   );
   for (const change of [
-    (candidate) => (candidate.trustedProducer.engine.wasmSha256 = "truncated"),
+    (candidate) =>
+      (candidate.trustedProducer.engine.sourceSha256 = "truncated"),
     (candidate) =>
       (candidate.trustedProducer.engine.nativeExecutableSha256 = "e".repeat(
         64,
@@ -211,6 +246,10 @@ test("the v4 profile and Git CLI enforce a closed trusted engine tuple", () => {
       code: "INVALID_PROFILE",
     });
   }
+  assert.throws(
+    () => loadExecutionProfile({ profile: { ...profile, schemaVersion: 3 } }),
+    { code: "UNSUPPORTED_PROFILE_VERSION" },
+  );
   assert.throws(
     () => admitCli(["--native-archive-sha256", "d".repeat(64)], true),
     /--native-archive-sha256 was removed/u,

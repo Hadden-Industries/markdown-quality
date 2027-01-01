@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -29,7 +30,7 @@ function scratch(t) {
   return root;
 }
 
-test("the normal source test entry needs no private build and the explicit pack still refuses missing originals", (t) => {
+test("source tests need no private build and only historical v4 packing requires formatter originals", (t) => {
   const directory = scratch(t);
   const root = fileURLToPath(new URL("../", import.meta.url));
   const checkout = join(directory, "source-checkout");
@@ -44,6 +45,7 @@ test("the normal source test entry needs no private build and the explicit pack 
     "package-lock.json",
     ".node-version",
     ".python-version",
+    ".json-quality.json",
   ])
     cpSync(join(root, name), join(checkout, name), { recursive: true });
   mkdirSync(join(checkout, "test"));
@@ -87,6 +89,25 @@ test('genuine development test reached', () => assert.equal(process.env.MARKDOWN
   assert.deepEqual(readdirSync(temporary), []);
   delete env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY;
   env.FROZEN_MATRIX = JSON.stringify(resolveQualificationMatrix());
+  // The incomplete v5 fixture advances to its ordinary source checks.
+  const current = run([
+    "scripts/installed-diagnostic.js",
+    "pack",
+    join(directory, "incomplete-source"),
+  ]);
+  assert.ifError(current.error);
+  assert.notEqual(current.status, 0);
+  assert.match(current.stderr, /release-versions\.json/u);
+  assert.doesNotMatch(
+    current.stderr,
+    /Provide MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY/u,
+  );
+  // A v4 producer must still refuse absent originals before considering a pack.
+  const metadata = join(checkout, "package.json");
+  writeFileSync(
+    metadata,
+    JSON.stringify({ ...JSON.parse(readFileSync(metadata)), version: "4.0.1" }),
+  );
   const output = join(directory, "missing-original-pack");
   const failed = run(["scripts/installed-diagnostic.js", "pack", output]);
   assert.ifError(failed.error);
@@ -134,18 +155,26 @@ test("a real checkout refuses a frozen manifest for another source or runtime po
   assert.throws(check, /policy differs from this source/u);
 });
 
-test("a full run refuses an active JSON cache from a different frozen generation", (t) => {
-  const root = scratch(t);
-  const cache = join(root, "dist", "json-qualification-v4");
-  mkdirSync(cache, { recursive: true });
-  const manifest = { version: "4.0.0", source: { head: "a".repeat(40) } };
-  const required = Buffer.from(JSON.stringify(manifest) + "\n");
-  writeFileSync(
-    join(cache, "release-manifest.json"),
-    JSON.stringify({ ...manifest, source: { head: "b".repeat(40) } }),
+for (const major of [4, 5])
+  test(
+    "a full run refuses the wrong frozen v" + major + " JSON generation",
+    (t) => {
+      const root = scratch(t);
+      const cache = join(root, "dist", "json-qualification-v" + major);
+      mkdirSync(cache, { recursive: true });
+      const manifest = {
+        version: major + ".0.0",
+        source: { head: "a".repeat(40) },
+      };
+      const required = Buffer.from(JSON.stringify(manifest) + "\n");
+      writeFileSync(
+        join(cache, "release-manifest.json"),
+        JSON.stringify({ ...manifest, source: { head: "b".repeat(40) } }),
+      );
+      assert.throws(
+        () =>
+          admitVerificationJsonGeneration({ root, manifest, bytes: required }),
+        /active JSON cache differs from the frozen archive generation/u,
+      );
+    },
   );
-  assert.throws(
-    () => admitVerificationJsonGeneration({ root, manifest, bytes: required }),
-    /active JSON cache differs from the frozen archive generation/u,
-  );
-});

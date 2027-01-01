@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parse } from "./analysis.js";
+import { diagnosticPosition } from "./markdown-inlines.js";
 import { qualityRuleDefaults } from "./preset.js";
 import { diagnosticCollector } from "./contracts.js";
 import { collectProse, proseValue, isNfc } from "./prose-runs.js";
@@ -52,7 +53,7 @@ export function checkQualityRules(text, config, memo) {
     longLinesEnabled = enabled("quality/long-prose-line"),
     placeholderEnabled = enabled("quality/placeholder-image-alt"),
     unlabeledEnabled = enabled("quality/unlabeled-image-link"),
-    // The upstream require-alt-text rule also reports absent HTML alt attributes;
+    // The Markdown require-alt-text rule also reports absent HTML alt attributes;
     // the parser-based package rule takes over only when that rule is disabled,
     // so one missing alternative never yields two findings.
     missingHtmlAltEnabled =
@@ -121,6 +122,7 @@ export function checkQualityRules(text, config, memo) {
           "quality/non-nfc-prose",
           unit.kind === "alt" ? unit.node : unit.parts[0],
           "Prose contains non-NFC Unicode; run normalize to repair eligible prose.",
+          unit.blockStart,
         );
   function visit(node) {
     if (node.type === "html") {
@@ -248,7 +250,8 @@ export function checkQualityRules(text, config, memo) {
             "imageReference",
           ].includes(child.type)
         ) {
-          exempt.push([child.position.start.offset, child.position.end.offset]);
+          const range = diagnosticPosition(child);
+          if (range) exempt.push([range.start.offset, range.end.offset]);
           return;
         }
         for (const descendant of child.children ?? []) exclusions(descendant);

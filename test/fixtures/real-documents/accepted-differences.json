@@ -1,0 +1,5725 @@
+{
+  "separateLine": "Snapper joins a line that another tool reads on its own, such as a line of colons, a template command or a link definition below one. RD-21 and RD-22 keep it apart.",
+  "differences": [
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 239,
+      "reason": "Snapper joins two finished sentences across an HTML line break. The first ends with a period and the next starts with a capital, so the authored break keeps one sentence per line."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 236,
+      "reason": "Snapper joins a finished quotation to the next sentence across closing emphasis and a comment. RD-05 and RD-07 keep the break."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 46,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 67,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 58,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 37,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "9be7f646301e2a6b353e0ccea5928e555f9aa35954d1edf31d626a3f81c9451a",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "Snapper joins a finished sentence inside HTML insertion tags to the next sentence. RD-05 retains the authored break before the capital letter."
+    },
+    {
+      "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
+      "paragraph": 10,
+      "kind": "authoredRemoval",
+      "offset": 507,
+      "reason": "The lowercase verb continues the same bracketed phrase after an ellipsis."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 724,
+      "reason": "Snapper joins across a finished sentence and a bracketed omission before a capital letter. RD-05 retains the authored boundary."
+    },
+    {
+      "id": "08f074570e7c64cc31acb9e411499b1103301c5f49ed0bcece6072b3f432929a",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 386,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "08f074570e7c64cc31acb9e411499b1103301c5f49ed0bcece6072b3f432929a",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 296,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "0bba349641ec92b9c16be9bb37bb7c1abb4dafc5c48e99d7e22e2a17693f1360",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 460,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 59,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 42,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 42,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 25,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "Snapper joins two sentences across an invisible HTML comment. The stop ends the first sentence and the next line starts a new one."
+    },
+    {
+      "id": "124ca915a4634e46161bbd0286684f92d2606467da68897f83c864b12001cd77",
+      "paragraph": 12,
+      "kind": "snapperSplit",
+      "offset": 1030,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "124ca915a4634e46161bbd0286684f92d2606467da68897f83c864b12001cd77",
+      "paragraph": 13,
+      "kind": "snapperSplit",
+      "offset": 831,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "1a240946b27f30d4afe054498bd3d18f123dadeb91ff3600ebd24e3500ea6c1d",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 511,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "1a240946b27f30d4afe054498bd3d18f123dadeb91ff3600ebd24e3500ea6c1d",
+      "paragraph": 6,
+      "kind": "snapperSplit",
+      "offset": 430,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 750,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 13,
+      "kind": "snapperSplit",
+      "offset": 649,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "cfe78527bb12651e01c684c30384c9bd28da5d5e717f2d077959ed5051c8b24f",
+      "paragraph": 12,
+      "kind": "snapperSplit",
+      "offset": 493,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "cfe78527bb12651e01c684c30384c9bd28da5d5e717f2d077959ed5051c8b24f",
+      "paragraph": 14,
+      "kind": "snapperSplit",
+      "offset": 839,
+      "reason": "Snapper separates a parenthetical transcript or video citation from the sentence it documents."
+    },
+    {
+      "id": "d1a84d90ba4ee0e7a50ca4440d07425c8cc005f85a3a8d56da01a1629077a3d3",
+      "paragraph": 77,
+      "kind": "snapperSplit",
+      "offset": 60,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "2c3789bcbb7fd59f03db7d2f179e185f3debcf8c58180ac0db62cb77af738fc7",
+      "paragraph": 7,
+      "kind": "snapperSplit",
+      "offset": 52,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "00f0047eefb41228d82400f792081fa83555ee0a094785409180d4e6bb7d0f6b",
+      "paragraph": 9,
+      "kind": "snapperSplit",
+      "offset": 328,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "6cb93bd7c9cb68b3f8bbc0dbbda802ca8feed8eacf61036e2e919013f2104746",
+      "paragraph": 30,
+      "kind": "snapperSplit",
+      "offset": 30,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "42e5f0cc94b31f352c5b37716082cb0f49c90f5655b0d95dcfc302b68b0b2897",
+      "paragraph": 9,
+      "kind": "snapperSplit",
+      "offset": 19,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "c52ef4cf6529fb95e0eb0aaf34cbe8a87cfd7d2fac71f16e728a6dc4f0c3499d",
+      "paragraph": 102,
+      "kind": "snapperSplit",
+      "offset": 106,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "d8c852cd50dd928415a5b2e2037a51f2dadbc5c23764ff6cc74a7629520d0feb",
+      "paragraph": 10,
+      "kind": "snapperSplit",
+      "offset": 630,
+      "reason": "Snapper splits a comparison operator from its operand inside an inline code span."
+    },
+    {
+      "id": "399323ccd2d5e6a2c69fdc3aceb85e400b166ad53b4ed4f9217cebb17e62cb42",
+      "paragraph": 90,
+      "kind": "snapperSplit",
+      "offset": 91,
+      "reason": "Snapper splits an abbreviation from the example it introduces."
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 72,
+      "kind": "snapperSplit",
+      "offset": 89,
+      "reason": "Snapper splits a citation's author list at an ellipsis."
+    },
+    {
+      "id": "001de323eb0eeaea6de9125ae3c37983d1d33b84d9bffdd99f9fc4bbc6b4476d",
+      "paragraph": 47,
+      "kind": "snapperSplit",
+      "offset": 314,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 46,
+      "kind": "snapperSplit",
+      "offset": 77,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 47,
+      "kind": "snapperSplit",
+      "offset": 150,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 48,
+      "kind": "snapperSplit",
+      "offset": 27,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "e89cfd52c85e2494084ed9accde06c7a5450c29eb0a45555aa8280d57a615b63",
+      "paragraph": 49,
+      "kind": "snapperSplit",
+      "offset": 41,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "00790a6798ab1571f27421dce4c3a42c20dc0e4d96ec2e0eefb0791f8a0eea13",
+      "paragraph": 64,
+      "kind": "snapperSplit",
+      "offset": 377,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "a6f6dbb09b344c929575b15e2fec3121dac7b531ab89accabd41f5bf74574619",
+      "paragraph": 20,
+      "kind": "snapperSplit",
+      "offset": 164,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "a6f6dbb09b344c929575b15e2fec3121dac7b531ab89accabd41f5bf74574619",
+      "paragraph": 24,
+      "kind": "snapperSplit",
+      "offset": 330,
+      "reason": "Snapper separates a parenthetical source URL from the statement it supports."
+    },
+    {
+      "id": "7c6d58fd38fbd5429a38e193e7b6d9efeb4086dce18c1d7ae5eaafc42bee56b5",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 271,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9d07ccdea444bc4f33249f9d0fc55703fe9e8ead1830557ea9b16d64d93e00d0",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "52fe448dd8147338522de87153f455153b267ae953ef2da4f09ac3b3265753ad",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 168,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "7377383f80bd618d71c7af5b8d01557ff79c9217bed081302c2c1794d21c209e",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 333,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
+      "paragraph": 20,
+      "kind": "snapperJoin",
+      "offset": 332,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ab6bce6a9eba1c4a7e18603fda1c9f542f12a332e2844ecedc59a3fec462d6ce",
+      "paragraph": 20,
+      "kind": "snapperJoin",
+      "offset": 403,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "19d2931726e784f2c3d9944307d99d659edaa3fe6d460071ca8c5bbf7cf96ac1",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 205,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "05816dcf236ac82253f6cd6420ba63c5a243a87e4fd0dbef0cb0f1dad5d6384c",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "168264da97ed5c3f4ff8ea91458fb99a66eafece7c70cf1e829b028749b27499",
+      "paragraph": 30,
+      "kind": "snapperJoin",
+      "offset": 69,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "772c291a71bd6b38294a1bd0b37b7ab6efc2d59f673e6efafd40c126f9ba665e",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 254,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "2dd01a2ce5dc6210b926238748b67e19143772268bce85d275b15e678c3b235b",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 131,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0f0ae60d6224109ac7b01371c898032d12ea5f8454c870b104b408ed7c219835",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 960,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "e3bc11df1ed0f29d2e9bbded21b080626ab7816a17e59f6d8d47e9d7dd43f5c8",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 340,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "75fe54c3bccfbd89b672df8e78c0f2c6e6499dc07d99f7601a154a4a8a440de4",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 73,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "c5f59aeca3874bb893e281374635035c67889940ae66ae6e79908782f897cc39",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "c5f59aeca3874bb893e281374635035c67889940ae66ae6e79908782f897cc39",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 153,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "12f895afed676135a2702867b03ee9ae05c1a420f3f729a6b3b5db26b6e0bdff",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 225,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "036e5e2b403dda2fa624e8b20db7d675d568b26b815338bf7737b21233b1cb6a",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "528432253e5d52f4bd0b08de53b634026f85ff993200639f378af9a82295408b",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 152,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 79,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 74,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 154,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "61369f359b84b646fc3773eb569a26bc18ba6edb4cf2be06a84472c7054c0e39",
+      "paragraph": 34,
+      "kind": "snapperJoin",
+      "offset": 72,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "e7e7b8a143345a7deaf64163ea8a728526fe6d6af6e42f3a5191cd682ae0f268",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 158,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dcf589530b27653579874f189bf572600a3061712964f525a06844642a2defb6",
+      "paragraph": 41,
+      "kind": "snapperJoin",
+      "offset": 224,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "344424e680093f9fd0291e895cd1002c5645a769d3b928de541d78148b93caa7",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 234,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "bebb0dfbd5dd94bfcd19f9d2f6216fcac10a9b168eef6a07a1d753ae85512557",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 1,
+      "kind": "snapperJoin",
+      "offset": 235,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 231,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "f6fcaea8b33c8a39aedc4209b7b8bb57a389ab8c64ff051a1793f0c0e025e1da",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9a47196bd42516d57eaa32a2813db3f89d404ef3a02f78fb465329acc9c95571",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 71,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9a47196bd42516d57eaa32a2813db3f89d404ef3a02f78fb465329acc9c95571",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 224,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9a47196bd42516d57eaa32a2813db3f89d404ef3a02f78fb465329acc9c95571",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 148,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 62,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 260,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 388,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "705ae11758c687175e47104a302a9b5f694d04d683bffc28dcc61ffe9a0dc80e",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "8660fe043e6ca70645f6734f357dc61224ecd4e3454ebde7b696f89d6a0d6e91",
+      "paragraph": 32,
+      "kind": "snapperJoin",
+      "offset": 313,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "8660fe043e6ca70645f6734f357dc61224ecd4e3454ebde7b696f89d6a0d6e91",
+      "paragraph": 57,
+      "kind": "snapperJoin",
+      "offset": 301,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "8660fe043e6ca70645f6734f357dc61224ecd4e3454ebde7b696f89d6a0d6e91",
+      "paragraph": 58,
+      "kind": "snapperJoin",
+      "offset": 159,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 229,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 305,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 302,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 215,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 67,
+      "kind": "snapperJoin",
+      "offset": 309,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 70,
+      "kind": "snapperJoin",
+      "offset": 155,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 70,
+      "kind": "snapperJoin",
+      "offset": 233,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 71,
+      "kind": "snapperJoin",
+      "offset": 157,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 74,
+      "kind": "snapperJoin",
+      "offset": 75,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 75,
+      "kind": "snapperJoin",
+      "offset": 157,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b6131ddfce33ee37534fde3116a1bc7dd191747a645e2a0272faf7c18a9f8942",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 151,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b6131ddfce33ee37534fde3116a1bc7dd191747a645e2a0272faf7c18a9f8942",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 146,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b6131ddfce33ee37534fde3116a1bc7dd191747a645e2a0272faf7c18a9f8942",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 59,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "51b686ec16b974ffef5494fbaaaf84342322f080cfe28764df78f682f13c6a9f",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 152,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "51b686ec16b974ffef5494fbaaaf84342322f080cfe28764df78f682f13c6a9f",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 527,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "82cdffa0023c7c3a3a8a8f5658cf305e09f123c1e5b08713d1a19ebda80a3582",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 471,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "a20cbb0b6af2a985486d9ec88f5be83dac27fd45893983bfe600a08c5faf7b6e",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 157,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0ba736d1914be507b6ab06bdd64ede35dc4d5ce57836b09c87dd84c177681cc9",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 151,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0ba736d1914be507b6ab06bdd64ede35dc4d5ce57836b09c87dd84c177681cc9",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 144,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dc30b41f9c5d8c5ae3ff2e13d193a7466709483e90ca8d4939b663e39c450a79",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 517,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dc30b41f9c5d8c5ae3ff2e13d193a7466709483e90ca8d4939b663e39c450a79",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 586,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "b7be9004339b812131797124d5afc0658b35197e21de39d39ba7af814ad7488c",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 152,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "44b89630fd7ba91ef3916854e849623118219d900adb94ad1e13a870a3dba8ed",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "9aa8adf23ccf6ceaf7586b9aac35c30769bd13ebfbb8950a185d9b136104f10b",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 224,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "0f8675202aba9f931af209bb9a4cce659af4686719ba54e9c9904ac6fd8264f4",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 229,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "c839d2eb1a7051a3719a948f4aa972577bd6e3def82e08c6d903931dcb29cad5",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 393,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "2f87e2bda9a748c973642b0c7f9ded2ac0467059a708aecabe7bd11e08eb305a",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 450,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "2f87e2bda9a748c973642b0c7f9ded2ac0467059a708aecabe7bd11e08eb305a",
+      "paragraph": 41,
+      "kind": "snapperJoin",
+      "offset": 231,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "815644eaa08948e0adb23fe62c64d1359cd1f6eddbb923af294f7028f5b9e5e2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 386,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 381,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 231,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ac319cf753fedbff44163411b0ed93df81781bfe970666d5f68e5478134ca1af",
+      "paragraph": 32,
+      "kind": "snapperJoin",
+      "offset": 465,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "403fb3429c4c11ef118a31477aae7ce73cfcc0a2776289faac1a797c7f57f173",
+      "paragraph": 31,
+      "kind": "snapperJoin",
+      "offset": 444,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ea94b0a16b87464290058c5c650d4e859d3d5d796af955742068a915ee97cd14",
+      "paragraph": 96,
+      "kind": "snapperJoin",
+      "offset": 46,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "ea94b0a16b87464290058c5c650d4e859d3d5d796af955742068a915ee97cd14",
+      "paragraph": 96,
+      "kind": "snapperJoin",
+      "offset": 271,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "dee71368181be7082a1b1d658c2811c72cb14b579801f959e8397f0967035257",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 154,
+      "reason": "RD-07 keeps authored line endings inside an inline code span."
+    },
+    {
+      "id": "d23942ecce25e72488e0bf0704706ffb1160dd464feb80624cf287ca80acfdf9",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "313fa153a058cf895ad7214a97aafc66905ab56a04cbe3892125ef0ccb7e0394",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 21,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 18,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 20,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "85498731d99f87bc33297b33b4700b1cd27a2cf64d9a6412df7acf31e91e25b6",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 62,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 191,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 90,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 213,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 334,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c2d1ecfb013158136692ff8e657a4084d65c9de8f24d07da2cbc2ef864471a",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 482,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e15b4333a040406d93abdf1a2b448231ba4f76dc5bd7160f0e225994d1665dc1",
+      "paragraph": 1,
+      "kind": "snapperJoin",
+      "offset": 109,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "777ba5ea672fe6e3e479483b437aa43d44d1c8196453503dfbfc69e2e9d5b258",
+      "paragraph": 32,
+      "kind": "snapperJoin",
+      "offset": 34,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 133,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 25,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 26,
+      "kind": "snapperJoin",
+      "offset": 70,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 148,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 76,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 44,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "8fbe793a3631ce3e179ab1542ce8198a025be360c508768e6bdab1f20e604349",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 10,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "8fbe793a3631ce3e179ab1542ce8198a025be360c508768e6bdab1f20e604349",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "An explicit HTML line break separates the lines, so this is not a soft prose wrap."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 11,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "a2c463c35637298952c817cf2c8f3be9aa1c1aa8f8778515b5239abae12825cc",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 15,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 11,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 15,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "9cb701ebf96a66f70ccec2bc1d902d32b8f08568ac84cc14f288a75ccad77bd2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 23,
+      "reason": "Linked badges occupy separate source lines."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 5,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 7,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "d9cc263ee9c2b7669aa709e9178168191f3339a48690ee0cf7e16abc4c6a6fa4",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "b96049c0a3729bfbfe7535c379727a843d074352602659d178599b72bbdd49f3",
+      "paragraph": 17,
+      "kind": "snapperJoin",
+      "offset": 5,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "c62a24332cea34b49164f4d9a1c74b63b83e5a734593022117a6230b3845dc04",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "c62a24332cea34b49164f4d9a1c74b63b83e5a734593022117a6230b3845dc04",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 4,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "756fe95f599ae590023c6d87423e1f04721007d6944dbd9873b569950f977403",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "e6a444dba25593d2e6c8c57498715c3ef901e347a203d85c7c2b1083bf498e4e",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "4df4516e4d9a42ecf3eb9a4bb51cf2403f9320f0d012cc186c9ce74de5fdf0d4",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 3,
+      "reason": "Consecutive standalone figures or linked previews form a gallery."
+    },
+    {
+      "id": "836b200bc61d3444d6e5442215c11c8a658e6f536049ed2611f5fd5ead1dc3e7",
+      "paragraph": 3,
+      "kind": "snapperJoin",
+      "offset": 80,
+      "reason": "A Liquid assignment or branch boundary introduces a figure."
+    },
+    {
+      "id": "5c94205af77e617525595865ef62aa35c903b917fc0a0321fe2c148cc2439e5d",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "f518e8de161196be5f28185bf9d587d4d72f07caf5d8832688d98a092cc97ae0",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "2b7d841f35c3be336a97f242a99f97136c3595c81f76e7f2085ce89e74b47aad",
+      "paragraph": 64,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "f3fa470d43842c9bf730d16c3b75e1c817b612fb3033320e3fa6a2aa234e5e49",
+      "paragraph": 58,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "088a5305913fae433f58cbbe88cdd5b67f216691d94d68976428f0958f5a8bc0",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "60ebc83302ebfc112fd72f2a48ca419df58a1de27622acccea254bc16ff533ae",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 1059,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "60ebc83302ebfc112fd72f2a48ca419df58a1de27622acccea254bc16ff533ae",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "cc8a1eec70598abd92e9a3717760a708a2a3897775e5e94428a768b420b1bf6a",
+      "paragraph": 18,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 38,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "7bf95e24aa2fb6ab9d33b835a0f4fa5b352b4b43e8286ac7bb0ee3a773165fbb",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A standalone figure precedes its caption or a separate explanatory sentence."
+    },
+    {
+      "id": "587c27069a993195af741d1b1a151f36d7f1b0d8c0576e203ed59125bb175230",
+      "paragraph": 56,
+      "kind": "snapperJoin",
+      "offset": 49,
+      "reason": "One dashboard illustration ends before the next dashboard label."
+    },
+    {
+      "id": "c409c2240f8c8e547c2741bedc0f185d5cd17f562c126a87dd782adc245d5450",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A complete image precedes an isolated unmatched closing parenthesis. No prose continues across the gap."
+    },
+    {
+      "id": "c409c2240f8c8e547c2741bedc0f185d5cd17f562c126a87dd782adc245d5450",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 1,
+      "reason": "A complete image precedes an isolated unmatched closing parenthesis. No prose continues across the gap."
+    },
+    {
+      "id": "9de09fd790b9395804c151297ce97e93d117aba4b4be63a5f4243c3a639c0117",
+      "paragraph": 35,
+      "kind": "snapperJoin",
+      "offset": 90,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "9de09fd790b9395804c151297ce97e93d117aba4b4be63a5f4243c3a639c0117",
+      "paragraph": 38,
+      "kind": "snapperJoin",
+      "offset": 121,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "c76cade6351f81f12016d5ce94a3cbed743a77970a786871c5bf448980464d37",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 14,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 17,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 32,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "4ac2f08a8b6eeda3c20ba28d6c7986bac30027119ffdcc718f24548b109feb5b",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "45a142a16c8f9b10216a26bd0d7705c6cf0effd9a60d54c8b8b9acc18ebd35ec",
+      "paragraph": 52,
+      "kind": "snapperJoin",
+      "offset": 37,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "45a142a16c8f9b10216a26bd0d7705c6cf0effd9a60d54c8b8b9acc18ebd35ec",
+      "paragraph": 53,
+      "kind": "snapperJoin",
+      "offset": 36,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "45a142a16c8f9b10216a26bd0d7705c6cf0effd9a60d54c8b8b9acc18ebd35ec",
+      "paragraph": 54,
+      "kind": "snapperJoin",
+      "offset": 25,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "2744de0e8db546d02bbba4aa3d3124db8ecfca65991071675674f02f0ef14573",
+      "paragraph": 95,
+      "kind": "snapperJoin",
+      "offset": 168,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 51,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 35,
+      "kind": "snapperJoin",
+      "offset": 12,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 36,
+      "kind": "snapperJoin",
+      "offset": 22,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 39,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 38,
+      "kind": "snapperJoin",
+      "offset": 35,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 39,
+      "kind": "snapperJoin",
+      "offset": 25,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 40,
+      "kind": "snapperJoin",
+      "offset": 15,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 82,
+      "kind": "snapperJoin",
+      "offset": 68,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "f20d09eef83fca6f6277493e417ac7777773e390a5cb1473db7e1e2e6263b6a4",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 207,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "f20d09eef83fca6f6277493e417ac7777773e390a5cb1473db7e1e2e6263b6a4",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 23,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 59,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 30,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 21,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "954ad46aec78e47978fe1335124fa639cc886c0bc5632dd8f31f5c45826c0277",
+      "paragraph": 122,
+      "kind": "snapperJoin",
+      "offset": 8,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "3280170757ce48d11772fc85818c5761908064aef5fca4a6db5548fabaaceb7c",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 33,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "3280170757ce48d11772fc85818c5761908064aef5fca4a6db5548fabaaceb7c",
+      "paragraph": 51,
+      "kind": "snapperJoin",
+      "offset": 216,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "3280170757ce48d11772fc85818c5761908064aef5fca4a6db5548fabaaceb7c",
+      "paragraph": 101,
+      "kind": "snapperJoin",
+      "offset": 245,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "197873e257867db9efbc06001e95869a7cf19748f694aeb8a772e21e8a0e47ea",
+      "paragraph": 43,
+      "kind": "snapperJoin",
+      "offset": 76,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "c62a24332cea34b49164f4d9a1c74b63b83e5a734593022117a6230b3845dc04",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 57,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 26,
+      "kind": "snapperJoin",
+      "offset": 80,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 71,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 56,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 47,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "a48346ba0aac2cd65fca041f1a449f04e87c2da884c61ba198c96c94570f4d09",
+      "paragraph": 42,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "587c27069a993195af741d1b1a151f36d7f1b0d8c0576e203ed59125bb175230",
+      "paragraph": 56,
+      "kind": "snapperJoin",
+      "offset": 85,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "587c27069a993195af741d1b1a151f36d7f1b0d8c0576e203ed59125bb175230",
+      "paragraph": 72,
+      "kind": "snapperJoin",
+      "offset": 47,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "b69f20f913f15e3e633fc052d5e3a2a2d2eb6044612e9c38b4caf5e8ae55d536",
+      "paragraph": 27,
+      "kind": "snapperJoin",
+      "offset": 13,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "b69f20f913f15e3e633fc052d5e3a2a2d2eb6044612e9c38b4caf5e8ae55d536",
+      "paragraph": 28,
+      "kind": "snapperJoin",
+      "offset": 9,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "f559788e4858d49929e4f01184d7d0abb1899d5466a39b13ad7738c0a7e3f229",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 41,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "0b604fc5d1586068e08b9cbbe5d47d8d702a569dc456b7bf363bc58515592f86",
+      "paragraph": 37,
+      "kind": "snapperJoin",
+      "offset": 19,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "8fbe793a3631ce3e179ab1542ce8198a025be360c508768e6bdab1f20e604349",
+      "paragraph": 29,
+      "kind": "snapperJoin",
+      "offset": 8,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "503d133f5884a03f894540ef6922d5c2ca426bf1453bf12b64e87611b81a3855",
+      "paragraph": 84,
+      "kind": "snapperJoin",
+      "offset": 16,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "88905be507350b905f206144361a84e65d441541336152cd8e7e8caa727e1297",
+      "paragraph": 25,
+      "kind": "snapperJoin",
+      "offset": 12,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "acb98d0820c2e1f4c6f51905fe0294fad1934e9633b0dbcfa130c2b3ede625d4",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 82,
+      "reason": "A label, instruction or figure introduction precedes a standalone illustration."
+    },
+    {
+      "id": "5c4ca6f879ad8df5a20811e435c39162c14555a200d99ca150be05b1c61b8d81",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "9302ebcf804b8b29039724648078d3057df899f77ee9e6000d0059f6c165ebe1",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "4e29a61bf40799992799d26db874b160da92d727eb1020ff320cdc12cbf89663",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "605cac0c7003df95cd1937bd24c7194aad3caeb70bf978a6dcd936c0b0ff6b87",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "1f1c910bb36ad87c2c55a4bb413b9e90be3fad3d7bfe8d0642a06f0050b2d9f9",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "0c90cc91a5eff85f947d9714555670349ec9ff9f62117a4f3368762807bef521",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 164,
+      "reason": "Hindi danda ends the emphasized statement before another project listing. Joining would erase an authored sentence boundary."
+    },
+    {
+      "id": "bb0166bd94091de446dcc77d7c2ca52c5a30829252ab4f0b1e9dde73ca52249e",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "b77e9f217d1e5f0cb75867863961cb0063520d6e6d032e763c177f82debcef8c",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "8629e47dae9d5f1437d4cf2519ca984d4d33c9d97bd1d93dc46cbc9731b5b322",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "7b2500cdd738ea7dc271fa6a7a08328d1e8be8c0e94ab7a70b418d31d31adf8f",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d2d36f3b6542269e11fb53c7db237539da7b968e130c2c6107c00e685c6fface",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d93a1d6c1c3ce948a162521894f9318c837f53821d94b20586d1e0002dd83545",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "5b6ba40d0c30dae3691fda0a7212cc788b45086ad81b5c6d0fd7fda96181e481",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 82,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "1d431ca2c2b3ef403404861504439a2e5526407904e17acaf6442e0a74db6fab",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d2bfa69b8d4ab19b0405f0573d25fffcdcebe084f65974e9558de099bc15154f",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 76,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "d2bfa69b8d4ab19b0405f0573d25fffcdcebe084f65974e9558de099bc15154f",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "6f3d8e04f8333a7546de65559e78a2163adbc0f59c4e2336cbe5d59e4b41fe95",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 80,
+      "reason": "Japanese full stop separates complete sentences inside emphasis."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 65,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 45,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 13,
+      "kind": "snapperJoin",
+      "offset": 77,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 14,
+      "kind": "snapperJoin",
+      "offset": 37,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 15,
+      "kind": "snapperJoin",
+      "offset": 17,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "311c2f68a7c6b8445aea9d66121686767ceb08719ca5e1137c55efb3a859c088",
+      "paragraph": 16,
+      "kind": "snapperJoin",
+      "offset": 28,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 26,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 42,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 11,
+      "kind": "snapperJoin",
+      "offset": 24,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "a0b7acc5d969dc5332df00bc3bd78055c7f25f31ca319104f5fb143b9fb96cde",
+      "paragraph": 12,
+      "kind": "snapperJoin",
+      "offset": 40,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 33,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 30,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 58,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 27,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 51,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "4c738698dafa3f6b0814ff503ed4e00282ace9cd622c896b34b8cfc25d166776",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 21,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 4,
+      "kind": "snapperJoin",
+      "offset": 39,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 5,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 6,
+      "kind": "snapperJoin",
+      "offset": 30,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 31,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "606af3243353e52fa990ae6f675b480802c461f40fbb4aad9fd2dc35f6919c1d",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 55,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 33,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 8,
+      "kind": "snapperJoin",
+      "offset": 61,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "74f6ad02e7883afd37638144ad64f1a5b39410b3cd4386790be119f8443dc5f4",
+      "paragraph": 9,
+      "kind": "snapperJoin",
+      "offset": 32,
+      "reason": "Japanese linked question ends with a full-width question mark. The answer starts on the next line."
+    },
+    {
+      "id": "7abcaf6cb07c58d2fe09d6b65cd7c0cdf17c5a9fc8358a96483b7bcd6e277fc2",
+      "paragraph": 0,
+      "kind": "snapperJoin",
+      "offset": 48,
+      "reason": "Trailing newline immediately before the closing link-label delimiter. No following text inside the label forms a prose gap. The expressionGap end guard excludes this whitespace."
+    },
+    {
+      "id": "3b09ef0e489540198c90b279cb55346f9a4a8a1b8afbeabec7017994c72742ed",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 292,
+      "reason": "Trailing newline immediately before the closing link-label delimiter. No following text inside the label forms a prose gap. The expressionGap end guard excludes this whitespace."
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 19,
+      "kind": "snapperJoin",
+      "offset": 465,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 21,
+      "kind": "snapperJoin",
+      "offset": 100,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 22,
+      "kind": "snapperJoin",
+      "offset": 62,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 23,
+      "kind": "snapperJoin",
+      "offset": 31,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "5fd938ef6b6b0ecb76c1321e163a742db15bfb168a363780707bc8f98638c50a",
+      "paragraph": 24,
+      "kind": "snapperJoin",
+      "offset": 41,
+      "reason": "Explicit HTML line break separates a list instruction from a bold prompt or inline command. Preserve the authored break."
+    },
+    {
+      "id": "11a0c59dc3c39cc9a22ad9c9ad1b0e7aeda907d839fc8ca4c327194dd92eaab9",
+      "paragraph": 65,
+      "kind": "snapperJoin",
+      "offset": 78,
+      "reason": "Snapper joins an interrupted utterance ending in an ellipsis to a new capitalized sentence."
+    },
+    {
+      "id": "14d04e752652c14b0978944990f19b1b6d765c86864f2eab576a095b7e0ea69c",
+      "paragraph": 2,
+      "kind": "snapperSplit",
+      "offset": 180,
+      "reason": "Accepted by the maintainer for 5.0.0. The boundary falls inside a quotation that the existing quotation rule keeps together."
+    },
+    {
+      "id": "14d04e752652c14b0978944990f19b1b6d765c86864f2eab576a095b7e0ea69c",
+      "paragraph": 2,
+      "kind": "snapperSplit",
+      "offset": 263,
+      "reason": "Accepted by the maintainer for 5.0.0. The boundary falls inside a quotation that the existing quotation rule keeps together."
+    },
+    {
+      "id": "bdad701f6ad0b2b9de31284c110e9fa6f8a96ad31ae3abb4776924c9a8b8e42a",
+      "paragraph": 24,
+      "kind": "snapperSplit",
+      "offset": 114,
+      "reason": "Accepted by the maintainer for 5.0.0. The boundary falls inside a quotation that the existing quotation rule keeps together."
+    },
+    {
+      "id": "bc2a8b5dc8ddfcdc2ce6dcce18f1c103a3194273a0ebeb2b13b7bbb9af32c289",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 244,
+      "reason": "Accepted by the maintainer for 5.0.0. The text following the period is an unresolved reference beginning with a lowercase name or a numbered label. A rendered link or an uppercase starter would give different evidence."
+    },
+    {
+      "id": "168264da97ed5c3f4ff8ea91458fb99a66eafece7c70cf1e829b028749b27499",
+      "paragraph": 32,
+      "kind": "snapperSplit",
+      "offset": 469,
+      "reason": "Accepted by the maintainer for 5.0.0. The text following the period is an unresolved reference beginning with a lowercase name or a numbered label. A rendered link or an uppercase starter would give different evidence."
+    },
+    {
+      "id": "f4409ee1c634444cc9731d3e6677cf7bd83b3db3a442879a9b82757927df9bb9",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 730,
+      "reason": "Accepted by the maintainer for 5.0.0. The text following the period is an unresolved reference beginning with a lowercase name or a numbered label. A rendered link or an uppercase starter would give different evidence."
+    },
+    {
+      "id": "d59e6fdd50e44020bb0be1e46e60cb75b2a97203da9b2f86da1d8da563f0de4f",
+      "paragraph": 112,
+      "kind": "snapperSplit",
+      "offset": 680,
+      "reason": "Accepted by the maintainer for 5.0.0. An open quotation has no matching closer at these boundaries. The formatter retains its sentence placement."
+    },
+    {
+      "id": "d59e6fdd50e44020bb0be1e46e60cb75b2a97203da9b2f86da1d8da563f0de4f",
+      "paragraph": 112,
+      "kind": "snapperSplit",
+      "offset": 737,
+      "reason": "Accepted by the maintainer for 5.0.0. An open quotation has no matching closer at these boundaries. The formatter retains its sentence placement."
+    },
+    {
+      "id": "050990c838bca93f31b940778556ae12adcdf1ae2fe04bf683cab2f6ff1a84b9",
+      "paragraph": 28,
+      "kind": "snapperSplit",
+      "offset": 285,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 74,
+      "kind": "snapperSplit",
+      "offset": 68,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 85,
+      "kind": "snapperSplit",
+      "offset": 151,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "981bb83db01309ba92e908986a029cc2550b295290ef88e616e5256787776441",
+      "paragraph": 35,
+      "kind": "snapperSplit",
+      "offset": 277,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "e694d8a2859822488e83fef1ad6984e0145a9f6fe454aedd75faa88d653da785",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 94,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "e694d8a2859822488e83fef1ad6984e0145a9f6fe454aedd75faa88d653da785",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 147,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "dac4ba8a455b245e4e0d75e2768d4e95fa884993ab49aadfc9e590be6780d8a4",
+      "paragraph": 12,
+      "kind": "snapperSplit",
+      "offset": 108,
+      "reason": "Accepted by the maintainer for 5.0.0. A product name, identifier or citation starts with a lowercase letter after a period. The current case rule keeps the gap."
+    },
+    {
+      "id": "dee71368181be7082a1b1d658c2811c72cb14b579801f959e8397f0967035257",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 48,
+      "reason": "Accepted by the maintainer for 5.0.0. The proposed split is inside styled text in a block quote. The approved extension admits only joins in styled text outside quotations."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "kind": "snapperSplit",
+      "offset": 336,
+      "reason": "Accepted by the maintainer for 5.0.0. An unmatched opening parenthesis keeps the following sentences inside a group."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "kind": "snapperSplit",
+      "offset": 422,
+      "reason": "Accepted by the maintainer for 5.0.0. An unmatched opening parenthesis keeps the following sentences inside a group."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "kind": "snapperSplit",
+      "offset": 545,
+      "reason": "Accepted by the maintainer for 5.0.0. An unmatched opening parenthesis keeps the following sentences inside a group."
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 88,
+      "kind": "snapperSplit",
+      "offset": 97,
+      "reason": "Accepted by the maintainer for 5.0.0. The title begins with a right double quotation mark. The directional rule treats it as a closer."
+    },
+    {
+      "id": "6f872fc16dff69cf8a962f5e5113c0a4a57a6902d22215d7d7e3033852f26207",
+      "paragraph": 8,
+      "kind": "snapperSplit",
+      "offset": 181,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "6f872fc16dff69cf8a962f5e5113c0a4a57a6902d22215d7d7e3033852f26207",
+      "paragraph": 8,
+      "kind": "snapperSplit",
+      "offset": 220,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "e49cbaf8441dbb6528274415210d5becae591069dea8ce473a81a189588b7794",
+      "paragraph": 1,
+      "kind": "snapperSplit",
+      "offset": 258,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5f1e0202900d3c4cdaa846271bafe79ebb9b73bbb358a905f8a427b4baab7b8d",
+      "paragraph": 4,
+      "kind": "snapperSplit",
+      "offset": 121,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5d8cfbababec8c3d4c2267e1d5a80b39725aa1b34a563a5bf24b18f86ecc16fa",
+      "paragraph": 11,
+      "kind": "snapperSplit",
+      "offset": 315,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "022c971657754d60441beb6dcee0234fc689eea8b06b848bc62a634375737b15",
+      "paragraph": 16,
+      "kind": "snapperSplit",
+      "offset": 157,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 101,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 391,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 6,
+      "kind": "snapperSplit",
+      "offset": 1043,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5c1a5d44dc06d61b1f15c1ae3d3ac5b72d687f9caba76c38bbf3ce8f3d36d0ed",
+      "paragraph": 6,
+      "kind": "snapperSplit",
+      "offset": 1239,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "ee34d43a8195803d485da9e78905f5b93666641c72db82c9a7f40445486d13ce",
+      "paragraph": 5,
+      "kind": "snapperSplit",
+      "offset": 223,
+      "reason": "Snapper splits inside paired Czech speech. The equivalent high-quote control keeps the quoted sentences together."
+    },
+    {
+      "id": "5d8cfbababec8c3d4c2267e1d5a80b39725aa1b34a563a5bf24b18f86ecc16fa",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 144,
+      "reason": "The line ends with an omission in brackets. RD-15 keeps every authored break after a stop and its closing marks, although a lowercase word continues the sentence."
+    },
+    {
+      "id": "e225e779384ce38837b087f4674442fbdca4b69c4348764b5e1eaaa8ead727e8",
+      "paragraph": 7,
+      "kind": "snapperJoin",
+      "offset": 254,
+      "reason": "Only stray quotation marks stand between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "974fcb311f8752ac732044eb7114645b789e29361464b117024d483534aef56d",
+      "paragraph": 20,
+      "kind": "snapperJoin",
+      "offset": 138,
+      "reason": "Only an invisible zero-width space stands between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "974fcb311f8752ac732044eb7114645b789e29361464b117024d483534aef56d",
+      "paragraph": 71,
+      "kind": "snapperJoin",
+      "offset": 352,
+      "reason": "Only an invisible zero-width space stands between the stop of the previous sentence and this break, so RD-15 keeps it."
+    },
+    {
+      "id": "bdb5d553bdc8bb068228025a2b82cc5793deb47607d803f47a3dcd8e44993a9e",
+      "paragraph": 2,
+      "kind": "snapperJoin",
+      "offset": 82,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    },
+    {
+      "id": "bdb5d553bdc8bb068228025a2b82cc5793deb47607d803f47a3dcd8e44993a9e",
+      "paragraph": 10,
+      "kind": "snapperJoin",
+      "offset": 43,
+      "reason": "Snapper joins completed Japanese sentences across an authored break following an ideographic full stop."
+    }
+  ],
+  "sample": [
+    {
+      "id": "7b81271cbe759624b576db8f189d5628a60a71edba3e65477be7da08a049ec31",
+      "paragraph": 1,
+      "offset": 139,
+      "verdict": "right"
+    },
+    {
+      "id": "755a4a19ccb63a47c450a5d5fa9ed27cdcfc56baec858ad7a20cc17e373b5e53",
+      "paragraph": 29,
+      "offset": 440,
+      "verdict": "right"
+    },
+    {
+      "id": "45f6beabbf885e3f95199a7ec763a9483d6de61ad689e00fd8e6121c136e991f",
+      "paragraph": 5,
+      "offset": 2,
+      "verdict": "wrong",
+      "reason": "The period belongs to an alphabetical list marker."
+    },
+    {
+      "id": "baa7946b876bbb573aa92661563bd3bfac948845f5ecbc63dc84e851bcaf595f",
+      "paragraph": 4,
+      "offset": 559,
+      "verdict": "right"
+    },
+    {
+      "id": "eb6970b6d1f73eb834fd3f4fb4445163bd604f148c83148b980b45a9e3dc740d",
+      "paragraph": 24,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "038b0f95bc1bf51bbc00a36f2f017c03ca4ab143806f10ad8bddc8c0f671821e",
+      "paragraph": 110,
+      "offset": 137,
+      "verdict": "right"
+    },
+    {
+      "id": "c75a57575165fd583e3184bf3d58dc2131f08478b4850474d0b5134c1c093184",
+      "paragraph": 10,
+      "offset": 115,
+      "verdict": "right"
+    },
+    {
+      "id": "7149e08d82626e78f598bbaadb277ac6542e762e6f750ee1f244d1b4e6fd0fa6",
+      "paragraph": 5,
+      "offset": 155,
+      "verdict": "right"
+    },
+    {
+      "id": "da6681098a42b6a0f338b159e3280356ad2d41d05622b5e2d72eeb3ac802f3e6",
+      "paragraph": 11,
+      "offset": 105,
+      "verdict": "right"
+    },
+    {
+      "id": "e8521f8a9f05457fb77316286ec565bb011488708e95e3c032a0b211f445b82c",
+      "paragraph": 28,
+      "offset": 146,
+      "verdict": "right"
+    },
+    {
+      "id": "4034eb588d2f26e9893097b1a9fa70b94ae5819a3264d0c00188c16e7cdadf07",
+      "paragraph": 5,
+      "offset": 352,
+      "verdict": "right"
+    },
+    {
+      "id": "651ea9d4bb72612d58c9a23ef49e0ae0c068fb5125a3c573ea03bb3b5075af57",
+      "paragraph": 15,
+      "offset": 381,
+      "verdict": "right"
+    },
+    {
+      "id": "dad3342d70251e1ce301cad63e899b0a57f85f15a9d3ec15cd8cd92f5d99a84e",
+      "paragraph": 1,
+      "offset": 307,
+      "verdict": "right"
+    },
+    {
+      "id": "3ceacce4b09b5a2cecc28551cf54501a3abd3d411ebd20e4a2b15db94a1d0997",
+      "paragraph": 0,
+      "offset": 79,
+      "verdict": "taste"
+    },
+    {
+      "id": "e7c2a101e9eeaa39936ef93b3834dfe1e48293b1ad61183de26f401d23e667b8",
+      "paragraph": 23,
+      "offset": 171,
+      "verdict": "taste"
+    },
+    {
+      "id": "d7bf5cf6d8c28149f8cd9b03b7066c4a54687071f75819fbcb301d056d45406a",
+      "paragraph": 1,
+      "offset": 98,
+      "verdict": "right"
+    },
+    {
+      "id": "ccdbd4b58a13308c52229842a8533c19dcbc5a92dcec269fefa7936ab9fe26a0",
+      "paragraph": 1,
+      "offset": 254,
+      "verdict": "right"
+    },
+    {
+      "id": "c341c110156f3b98a418cbb4cad4585747ab9f9918b28c1cc484fe7d87eee01a",
+      "paragraph": 22,
+      "offset": 488,
+      "verdict": "right"
+    },
+    {
+      "id": "80dfceb9af5d47b864b0d449c4a6a32011a86673e4e6d7f13dbfa54537e6a23f",
+      "paragraph": 113,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "50f0459b5e41db42f992dcff76735f71ce5eae2ee3e6fe722235d04f8975b630",
+      "paragraph": 49,
+      "offset": 488,
+      "verdict": "right"
+    },
+    {
+      "id": "e6791977f25e011f165bc61c55f0f7288240c202f96479a54fc5e21ea21b435e",
+      "paragraph": 19,
+      "offset": 123,
+      "verdict": "right"
+    },
+    {
+      "id": "3cbb2cb35a3cad95001abd7e037b55dc155027f8a8d8591c65dbe86ce8bdd5f1",
+      "paragraph": 13,
+      "offset": 230,
+      "verdict": "right"
+    },
+    {
+      "id": "5c4edb2bd7805d84ef1bf0375230f12f36ed1a8a345c35ba780024f6ec4e5d8f",
+      "paragraph": 59,
+      "offset": 169,
+      "verdict": "right"
+    },
+    {
+      "id": "fb48aa11b11e596d51748761b47abb39ac090995940cb9be23786512f13a1301",
+      "paragraph": 97,
+      "offset": 18,
+      "verdict": "right"
+    },
+    {
+      "id": "431cc6e41caf5e4ada27a3a94e55af40cc9bec7434502c05e87fbeabdade346e",
+      "paragraph": 11,
+      "offset": 131,
+      "verdict": "right"
+    },
+    {
+      "id": "03cec10df505d25d37717447f906d392506c18f4af1ba7ef9cc32f05cfc15359",
+      "paragraph": 16,
+      "offset": 258,
+      "verdict": "right"
+    },
+    {
+      "id": "aa4ec218bc7f9ffaf388022d80d5ca1d838e7ca9b94cbff21b9ddeadd4ea5cd2",
+      "paragraph": 2,
+      "offset": 265,
+      "verdict": "right"
+    },
+    {
+      "id": "1b728c5405565b5b45c368f3f8413a1a00cb501a48aeb704c39d179e24625ea6",
+      "paragraph": 27,
+      "offset": 382,
+      "verdict": "right"
+    },
+    {
+      "id": "42f9f32ff7b51c1016b17c7c3388b8f0ea45040f92d2cc913400fd8f07c42a90",
+      "paragraph": 3,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "21ea2098bba52d5837781d44b6a6d3f345dbe9bf89dbcb5c2d5e9a2634285616",
+      "paragraph": 20,
+      "offset": 132,
+      "verdict": "right"
+    },
+    {
+      "id": "ab14ff4ade4ad7d475ba0cbd7bbd2e78b58c34a7c8a53a8fdedbbf583c2af512",
+      "paragraph": 4,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "76f685f971aac59256f889ec1ed46dbc6af5f25f62747372a14db75347d3bb4a",
+      "paragraph": 0,
+      "offset": 83,
+      "verdict": "right"
+    },
+    {
+      "id": "1290bcde6821aae721a316ff8a6c5c65d6a7bb26ab2f7836e417ca6b1c29c2f3",
+      "paragraph": 25,
+      "offset": 172,
+      "verdict": "right"
+    },
+    {
+      "id": "1bd37f0a851adb71da8d58984bfc052cdd06eb5b1c2effeca478d8f74d259bf4",
+      "paragraph": 5,
+      "offset": 261,
+      "verdict": "right"
+    },
+    {
+      "id": "59b998a877f7a93d323e2b075627225282a7a0a758f5ca04da79b9745af93304",
+      "paragraph": 46,
+      "offset": 45,
+      "verdict": "wrong",
+      "reason": "The break divides a multi-part corporate suffix."
+    },
+    {
+      "id": "e15b4333a040406d93abdf1a2b448231ba4f76dc5bd7160f0e225994d1665dc1",
+      "paragraph": 4,
+      "offset": 267,
+      "verdict": "right"
+    },
+    {
+      "id": "16c446d081dd7c1696b737ce5a7fe74de8da29fa265d9516010156315277e21e",
+      "paragraph": 54,
+      "offset": 186,
+      "verdict": "right"
+    },
+    {
+      "id": "3161d91ca65786f4453e62f99f225743395a859c1dbb0028141f0f55e50e1442",
+      "paragraph": 10,
+      "offset": 132,
+      "verdict": "right"
+    },
+    {
+      "id": "264fe31b58cc7ab2c4e473c730eaf72b91561009824469edc0acbd3be2bdc898",
+      "paragraph": 34,
+      "offset": 144,
+      "verdict": "right"
+    },
+    {
+      "id": "86584997f777e53ebdce42b296235ffb4ed835690bf10c1f47c29ccffe36f549",
+      "paragraph": 1,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "cc8b098538391d5e5f28e66c126209262e9aaf55d12f99056950be043d748679",
+      "paragraph": 75,
+      "offset": 143,
+      "verdict": "right"
+    },
+    {
+      "id": "bdaeddd01d4a6e31875abd4ed8f320c234568e7a4033adbbf5010ec82c7f9de1",
+      "paragraph": 8,
+      "offset": 188,
+      "verdict": "right"
+    },
+    {
+      "id": "bdbcc650fdab04345e42602c8199040d22cb5652559e9df74f8cc8e39fe444b2",
+      "paragraph": 34,
+      "offset": 64,
+      "verdict": "right"
+    },
+    {
+      "id": "7ed743d81517d91bccde1bd3a08f287fefaaf05b278b02d76bc9b05508da0f7b",
+      "paragraph": 35,
+      "offset": 119,
+      "verdict": "right"
+    },
+    {
+      "id": "5796f74894f69e71d937ef93be972815294c6047c65038981d4d155e89d890c4",
+      "paragraph": 9,
+      "offset": 264,
+      "verdict": "right"
+    },
+    {
+      "id": "3b8fcdf7b0c61bc0897e6e7d8cac65025e0e0e01090088e667db80bbb0c0e1a6",
+      "paragraph": 67,
+      "offset": 130,
+      "verdict": "right"
+    },
+    {
+      "id": "b1a1ea2779d50053938b5fd4b0f43474084df0a03f99751ea4efe85fa5039fdb",
+      "paragraph": 24,
+      "offset": 196,
+      "verdict": "right"
+    },
+    {
+      "id": "148c9ebedac44e36a39054da47d1a3c96108dad5beda842aa4dec3bdfab25c01",
+      "paragraph": 4,
+      "offset": 203,
+      "verdict": "right"
+    },
+    {
+      "id": "21e67fabb2f77f796eea1fe6939d4b09601442a0f758c2d291c4e195da943386",
+      "paragraph": 23,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "c1ca14410d5a4227a34b72a982e27b519615a92266e443ea24b842fe7b1b5a75",
+      "paragraph": 22,
+      "offset": 121,
+      "verdict": "right"
+    },
+    {
+      "id": "bedde57e60fa327203f5e15a4ae4c6daac6bfecf454a1fc21886ff1add02aa6d",
+      "paragraph": 0,
+      "offset": 157,
+      "verdict": "right"
+    },
+    {
+      "id": "ea4d96fe21c8513f29a3bf454c992ff2776fc081ca40439adfdd927bfbf5e4ca",
+      "paragraph": 30,
+      "offset": 154,
+      "verdict": "right"
+    },
+    {
+      "id": "884370684f5e9dc69769269f37abdf1619a008302e40b7eab39c00305e2652bd",
+      "paragraph": 30,
+      "offset": 326,
+      "verdict": "right"
+    },
+    {
+      "id": "7345c394b8726383a667b3e5114fa0916410c95de3c1a031663a8e07cbe40e03",
+      "paragraph": 48,
+      "offset": 63,
+      "verdict": "right"
+    },
+    {
+      "id": "6d19398880efd8a0f6b4e7a11c082c5b1a0d397fec58760ef4458607dab5f82f",
+      "paragraph": 8,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "1f03624be59fb2ca7de7d70579ba35fc9d6ff0c8a1dbde59fc9e130ef9b93053",
+      "paragraph": 25,
+      "offset": 404,
+      "verdict": "right"
+    },
+    {
+      "id": "ecd0e0d048e604fcd88d36010b531a06f0c56f4e26f15b06e54de0e6b30974c4",
+      "paragraph": 0,
+      "offset": 418,
+      "verdict": "right"
+    },
+    {
+      "id": "1c6b65ea16676301a01f277aa28875f34677cd65e4cc834b26c2802940329a3b",
+      "paragraph": 49,
+      "offset": 509,
+      "verdict": "right"
+    },
+    {
+      "id": "80a0898a1802ff25d16af3cc92939117ff0c14f5466431221a36372b732e2e57",
+      "paragraph": 0,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "f708dfb4bc04d66124f93059095c26cac4c7f5a4ade97ce814f8ed496aff9a2c",
+      "paragraph": 2,
+      "offset": 429,
+      "verdict": "right"
+    },
+    {
+      "id": "f4891740661d6e53a1e062794b4f3c0cc520baf24c10f230ba4b7f304599cc24",
+      "paragraph": 48,
+      "offset": 113,
+      "verdict": "wrong",
+      "reason": "The parenthesis credits the publication of a linked title ending in a question mark."
+    },
+    {
+      "id": "01e33363cdad54cfbec34ef695fe4bd57cc0072c994470ffad37d9755ab78cd5",
+      "paragraph": 14,
+      "offset": 176,
+      "verdict": "right"
+    },
+    {
+      "id": "3c844c342809c10aad75e059a2fe024d6a8bafa049f5b6149248cfb5c06daed2",
+      "paragraph": 11,
+      "offset": 257,
+      "verdict": "right"
+    },
+    {
+      "id": "800c3744d3997ef217e5056e1b11a337aafc9f5d5fa6b32a9c15fb2b68922acc",
+      "paragraph": 35,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "700caf36acb0755221f0eddf85bbf5dd9096e1c7965eb1daa126937e09c653e9",
+      "paragraph": 23,
+      "offset": 124,
+      "verdict": "right"
+    },
+    {
+      "id": "beccc21a2721926222f2f968756aab7bf317ece82b0484bdc85fa41cf8131de7",
+      "paragraph": 4,
+      "offset": 280,
+      "verdict": "right"
+    },
+    {
+      "id": "b49f86c09d5bef0606c7ed381bc412c0ecc3958eb854765d45fae5c5cc98b595",
+      "paragraph": 0,
+      "offset": 171,
+      "verdict": "right"
+    },
+    {
+      "id": "6fcd3349d27fe0a8c1e8487ff688c7baf34c0b6f4745a5174a882be958846811",
+      "paragraph": 22,
+      "offset": 193,
+      "verdict": "right"
+    },
+    {
+      "id": "ea59c16a3418e9a1c33ae17c4a9cfec4cc830f1ba915ebc04cba1aad5809454a",
+      "paragraph": 5,
+      "offset": 336,
+      "verdict": "right"
+    },
+    {
+      "id": "4abd6ee68619bd924c06b716e0f879d3fef79caae66561180cdae33af57ab14a",
+      "paragraph": 26,
+      "offset": 287,
+      "verdict": "right"
+    },
+    {
+      "id": "ed2983fd0159ef67dd3f676518225df07bb0214c69ed84c3403f16d752efb9be",
+      "paragraph": 44,
+      "offset": 125,
+      "verdict": "right"
+    },
+    {
+      "id": "6ef57fac8c6761145827130b75257a8e5634d1d784b5e80a7364c7f7988b7c27",
+      "paragraph": 1,
+      "offset": 126,
+      "verdict": "right"
+    },
+    {
+      "id": "6fdd8e8ca43ce4b168150bb42a5833c4ffdc75ef6ce77dbf4dfd10107e8e8b32",
+      "paragraph": 1,
+      "offset": 140,
+      "verdict": "right"
+    },
+    {
+      "id": "6876066c474cc5cbf01b6944b86416889d9b7908180eec66d1095d724504a1dd",
+      "paragraph": 114,
+      "offset": 98,
+      "verdict": "right"
+    },
+    {
+      "id": "693f9e52618391d4d482525d5aed627efb0402f0426747e9e56b915e5d7e5745",
+      "paragraph": 60,
+      "offset": 71,
+      "verdict": "taste"
+    },
+    {
+      "id": "ad074c0507552b396bd5d506a7e80875c5664dd7e6f0e496f5a1dbc1bd039810",
+      "paragraph": 3,
+      "offset": 249,
+      "verdict": "right"
+    },
+    {
+      "id": "ec4ec6e60788e70129488b089592e5c9e84dbbdd5f62d0cb7a38395cccf96cb8",
+      "paragraph": 0,
+      "offset": 198,
+      "verdict": "right"
+    },
+    {
+      "id": "ef8b273036abdec0d4107f81bd2016a1f068cab100c66c207959be172cb0ea5c",
+      "paragraph": 0,
+      "offset": 232,
+      "verdict": "right"
+    },
+    {
+      "id": "b51ea2a9befcdb2ba2d64b955504d56fac3dc841ddafc1192e624760620d22a3",
+      "paragraph": 4,
+      "offset": 204,
+      "verdict": "right"
+    },
+    {
+      "id": "868ede12bb30932c7700f765a34988874611236de39ba5f77c8dbe9d87fc6ded",
+      "paragraph": 42,
+      "offset": 117,
+      "verdict": "right"
+    },
+    {
+      "id": "6729cb2e3d711424037acbc42424a26faa2875e167268f4b8b87101e82585ef4",
+      "paragraph": 20,
+      "offset": 509,
+      "verdict": "right"
+    },
+    {
+      "id": "3496f0480bbc5b2778a10a6169c522c96f2356b682497b2288106f6a978f1d66",
+      "paragraph": 5,
+      "offset": 89,
+      "verdict": "right"
+    },
+    {
+      "id": "c1e4894cc894e488700898023690c89024a7fc6873e1c7561cabb32b3016f23b",
+      "paragraph": 34,
+      "offset": 169,
+      "verdict": "right"
+    },
+    {
+      "id": "bddd8ad3269b0fbce02f127150fa40c434d74128e90822172c7d0f13be2dcb9e",
+      "paragraph": 28,
+      "offset": 221,
+      "verdict": "right"
+    },
+    {
+      "id": "6750cfd670599e3bfdf606d887b50fa00d8df8c3c715c5f9ea437df02557e646",
+      "paragraph": 43,
+      "offset": 125,
+      "verdict": "right"
+    },
+    {
+      "id": "2588825afb8c1fa18a4ab8b4b5ba6c49976fbda23e25d304ab916576c41b63d8",
+      "paragraph": 26,
+      "offset": 520,
+      "verdict": "right"
+    },
+    {
+      "id": "67822be0c96dcae16057dadf4cb17d685586a8165f42134871c3e0590b5adf09",
+      "paragraph": 5,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "026235971c29e9100486d43c5b2ce659befff09bae3bcf577bef8ca52f10004f",
+      "paragraph": 57,
+      "offset": 37,
+      "verdict": "right"
+    },
+    {
+      "id": "aad177e5558d9093c0ae32d4acbce3ab232d6e9f2f07f2abe13a95e156c34574",
+      "paragraph": 36,
+      "offset": 159,
+      "verdict": "right"
+    },
+    {
+      "id": "4d7bcf4c8af16539276abc52f1f06d9b3f33dd6f2a8a109d3de038b739eecf53",
+      "paragraph": 0,
+      "offset": 104,
+      "verdict": "right"
+    },
+    {
+      "id": "cbc21730572ff19e31a06fba6222ef843c8cf6dd95fbe03a2fed7060afd1b7f3",
+      "paragraph": 1,
+      "offset": 177,
+      "verdict": "right"
+    },
+    {
+      "id": "1d2deacdb137cc418b779b1e5434fe118a01771647230cba9f22e7c27b56fe9c",
+      "paragraph": 4,
+      "offset": 216,
+      "verdict": "right"
+    },
+    {
+      "id": "09a8162cac1e2396d2648de89f271ba78a2aa6cb07874317dec4917518edd73b",
+      "paragraph": 16,
+      "offset": 249,
+      "verdict": "right"
+    },
+    {
+      "id": "a2fa2fb39cfbc96a79ff6859bb0ada1b461b8f6edc14edaca37d701c96a15dac",
+      "paragraph": 26,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "acf7d9c40b439c76fad6e079940d9d7f2bd8d9aadb19236ee722c8aaa6c1f4e1",
+      "paragraph": 2,
+      "offset": 237,
+      "verdict": "right"
+    },
+    {
+      "id": "f3f7adeca767af3460d51770fa4c538bb2b379468a54e1caff26e6c44719555b",
+      "paragraph": 72,
+      "offset": 111,
+      "verdict": "right"
+    },
+    {
+      "id": "0324ec240fa750026ca9e56ca8f6418fa767b79a057592a80ea1bfdf2ac70c06",
+      "paragraph": 97,
+      "offset": 41,
+      "verdict": "right"
+    },
+    {
+      "id": "a629c00cd62ecc129c657179935a8b0ce6695152bc1d7075e34b36c0f172dd6c",
+      "paragraph": 0,
+      "offset": 232,
+      "verdict": "right"
+    },
+    {
+      "id": "89392a589d2f0ab7153412b3c9ab8b0afb06fae0ad569f4600a0d0547b8c5022",
+      "paragraph": 6,
+      "offset": 558,
+      "verdict": "right"
+    },
+    {
+      "id": "5d9a2fe8d758307c38dbaa244dea9b17ad84def0c2eb4e9f5698bc4bb859ec0b",
+      "paragraph": 57,
+      "offset": 44,
+      "verdict": "right"
+    },
+    {
+      "id": "7e4cbe0531f34b5915e6bd294490c19006326cce8a772d9dc013788af0419d5f",
+      "paragraph": 9,
+      "offset": 24,
+      "verdict": "right"
+    },
+    {
+      "id": "d55b876e5a675a8cc35bd62663de0040ce15e47a14f5c1010e9e0557b11bf3b6",
+      "paragraph": 2,
+      "offset": 162,
+      "verdict": "right"
+    },
+    {
+      "id": "bca6e04de74030bd64b7cebf8ed4a1942c14cca30dba950133e7c2f5dc53fb3b",
+      "paragraph": 5,
+      "offset": 193,
+      "verdict": "right"
+    },
+    {
+      "id": "694856a378a72359f4d105325a602d66b35f0d9c1be81398bd7551f0529beff5",
+      "paragraph": 9,
+      "offset": 236,
+      "verdict": "right"
+    },
+    {
+      "id": "f74e4992e913c25325cc2c0ab4db99edbb81f9381ca6b944771c3c7f55ecdb26",
+      "paragraph": 19,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "5d12024d82179c11c9a8ec0d44a2e1c1038c549d608bad75b07c945dac715f70",
+      "paragraph": 37,
+      "offset": 370,
+      "verdict": "right"
+    },
+    {
+      "id": "a65b0c6d504f31f705ce0244c7a8ab7120ba4877c1620ce6d8012706253a419a",
+      "paragraph": 58,
+      "offset": 158,
+      "verdict": "right"
+    },
+    {
+      "id": "36e43f3cb296d1aa8492520a6c439b7089a19d736f482cbb4d754685fb505a13",
+      "paragraph": 10,
+      "offset": 90,
+      "verdict": "right"
+    },
+    {
+      "id": "4a0c0227c52e53738eb1f2375ed33c165a463e1487a7e11bb0f7aaa0f8d7a0af",
+      "paragraph": 10,
+      "offset": 342,
+      "verdict": "right"
+    },
+    {
+      "id": "ccabc9ebdbeeb10dfb12dd330e52214e3fdf96a7d4987daecf76c7cb59064d0c",
+      "paragraph": 80,
+      "offset": 110,
+      "verdict": "right"
+    },
+    {
+      "id": "22b7e5b8300b500c4e05467ac69af69aa84c5310fa5351368c59d6282a71adec",
+      "paragraph": 4,
+      "offset": 426,
+      "verdict": "right"
+    },
+    {
+      "id": "25daf67c34d5b9fe5e52f79544bd51df7b026944f94d833848a5672763949793",
+      "paragraph": 29,
+      "offset": 127,
+      "verdict": "right"
+    },
+    {
+      "id": "4b742b26c5644bfece21df2edb1884d4f63c933e2dbb5de034a68a398a97eac6",
+      "paragraph": 26,
+      "offset": 141,
+      "verdict": "right"
+    },
+    {
+      "id": "7b81271cbe759624b576db8f189d5628a60a71edba3e65477be7da08a049ec31",
+      "paragraph": 5,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "702a5eda69c0a4e6f7903983e7e6d8a7eedcf1391d40966ce639d8a1470a687c",
+      "paragraph": 37,
+      "offset": 109,
+      "verdict": "right"
+    },
+    {
+      "id": "3b3a30e85bcbd38e0a34a40225d623b8a1522e0ff6760a86be2c7b39a5055605",
+      "paragraph": 16,
+      "offset": 97,
+      "verdict": "right"
+    },
+    {
+      "id": "9d68b6670efa1ce22157bd367042aee00746223eaaf598fad57c211b495475dc",
+      "paragraph": 0,
+      "offset": 227,
+      "verdict": "right"
+    },
+    {
+      "id": "05eea8b494768d357c37cf536d238276e2989912fa0c13a4f747befdfcca77fd",
+      "paragraph": 26,
+      "offset": 109,
+      "verdict": "right"
+    },
+    {
+      "id": "3fc47c5f01f5298780532ec09339b8597ce3fdaeb131264c950bdbe16ff3df69",
+      "paragraph": 60,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "3254015da7b2016f27d1299ce71b9e1e6e0833e4e3f79080af1c9695199ff915",
+      "paragraph": 3,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "c3ff70df21a580be652c89d8013b22730d23d69108cbc4946c55849ab695c87c",
+      "paragraph": 4,
+      "offset": 419,
+      "verdict": "right"
+    },
+    {
+      "id": "c98367a10143ecf10739df1b493fba02c6547dd233d2dbb5f13c02a80301d935",
+      "paragraph": 42,
+      "offset": 694,
+      "verdict": "right"
+    },
+    {
+      "id": "f4558ee00fdcf770c754f6a05d7f38b0b4fef8cbf6683a1c2f774a02bb99f312",
+      "paragraph": 4,
+      "offset": 316,
+      "verdict": "right"
+    },
+    {
+      "id": "d3ad90c565ad18e39a1a6d606363712482b4b8ce27c6918e0a0f621552cee339",
+      "paragraph": 47,
+      "offset": 31,
+      "verdict": "right"
+    },
+    {
+      "id": "a309a97a7f7fe0e96f26c029e604f1e4d75cb2a38ffd726102346465eb765ca3",
+      "paragraph": 28,
+      "offset": 155,
+      "verdict": "right"
+    },
+    {
+      "id": "d9ee72d3beaa251591d523aee4848facec3d1cf5eb8fe4a1eed546de237b6949",
+      "paragraph": 85,
+      "offset": 207,
+      "verdict": "right"
+    },
+    {
+      "id": "75a71a4187fb0ee82b23f034170d8f7dd683abc4e77481937438c1e33d8f647c",
+      "paragraph": 1,
+      "offset": 322,
+      "verdict": "right"
+    },
+    {
+      "id": "8171a066b8367437658f8f5c0a55cc49fc1cdce4034de18d7f3f84a3d27a1f48",
+      "paragraph": 60,
+      "offset": 117,
+      "verdict": "right"
+    },
+    {
+      "id": "7edc018ba87053a6aaf0b8bc6d3729c8e32c8fa2b391586c7b0de52e26e7ed92",
+      "paragraph": 20,
+      "offset": 150,
+      "verdict": "right"
+    },
+    {
+      "id": "1b6549cd2d93ea47e2c694bb65000973ff556b78ff6ddf51d6f0ec740224ca97",
+      "paragraph": 7,
+      "offset": 266,
+      "verdict": "right"
+    },
+    {
+      "id": "2f6fd2624930ce1424bc9985988e023a4211ee4de8c4b624c07bbcab29257270",
+      "paragraph": 2,
+      "offset": 436,
+      "verdict": "right"
+    },
+    {
+      "id": "dd8cf0f4fac8ac86af7bfd76329048d40ecaddfc1cb8d8948f3ec9337a9c3eda",
+      "paragraph": 2,
+      "offset": 412,
+      "verdict": "right"
+    },
+    {
+      "id": "b6762019b93872dfd1426be628b8544c393a211a0890c8d7896ae4c4c10b4cf6",
+      "paragraph": 1,
+      "offset": 162,
+      "verdict": "right"
+    },
+    {
+      "id": "72c9b83ded1a610368f912ed6e9872822418ab84514022bb582c926349b73b11",
+      "paragraph": 2,
+      "offset": 103,
+      "verdict": "right"
+    },
+    {
+      "id": "050990c838bca93f31b940778556ae12adcdf1ae2fe04bf683cab2f6ff1a84b9",
+      "paragraph": 28,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "a867f37552a624b0e9f0b160974eeed6a1bdc9a1c8f08ecdd7f28925fe0a35ef",
+      "paragraph": 47,
+      "offset": 93,
+      "verdict": "right"
+    },
+    {
+      "id": "0265573251197d870465737df3212c00b751202ef7bb176fd3632474d11025bb",
+      "paragraph": 0,
+      "offset": 191,
+      "verdict": "right"
+    },
+    {
+      "id": "f8be98761da180cc487cadf31c6b785d53b69766efc3ca0463e638fe48fc82dd",
+      "paragraph": 4,
+      "offset": 194,
+      "verdict": "right"
+    },
+    {
+      "id": "7c481d28eef0e9392c3674238e5c7a6dceb2052a089352df11cf45fd76e3175d",
+      "paragraph": 7,
+      "offset": 132,
+      "verdict": "right"
+    },
+    {
+      "id": "0174507073ba8f1484e226c227c198c5d7d7455efad7b93a71ebe8950d2f2796",
+      "paragraph": 29,
+      "offset": 241,
+      "verdict": "right"
+    },
+    {
+      "id": "1df0f4552fafd3fa44c084e520688f4c54985fc962c3a5b61f1a1f6ff3c81fbe",
+      "paragraph": 2,
+      "offset": 192,
+      "verdict": "right"
+    },
+    {
+      "id": "0eb94c4c75fd6fc0cf8f4f13170b277888f72da4d1603a3f6094859e1de95a8f",
+      "paragraph": 34,
+      "offset": 163,
+      "verdict": "right"
+    },
+    {
+      "id": "cebbc1351b78f71c69797921fcfd9f608695ab9d51f55c47ed63e25e4b99df7f",
+      "paragraph": 23,
+      "offset": 142,
+      "verdict": "right"
+    },
+    {
+      "id": "10f520cfe595da70b151ef6de386023c644feeb77badba071fc06479db7a4928",
+      "paragraph": 22,
+      "offset": 161,
+      "verdict": "right"
+    },
+    {
+      "id": "7de855710d65260e5af9064ec1f8c4cb8a6ec0d1789e3340f8b569498b475b14",
+      "paragraph": 1,
+      "offset": 102,
+      "verdict": "right"
+    },
+    {
+      "id": "794d500cd57d32b28ed30adb2c96a3b7ff1116699a4c270cd51d771264c0dece",
+      "paragraph": 10,
+      "offset": 298,
+      "verdict": "right"
+    },
+    {
+      "id": "347158a5797f9a2326c69ee1a1d162f4375257619bd1c09dd8e82c9290654f96",
+      "paragraph": 3,
+      "offset": 511,
+      "verdict": "right"
+    },
+    {
+      "id": "279d557b1c31db1a97bfde22d38f072eb05472663aadda7ec9a153ee84b782c3",
+      "paragraph": 0,
+      "offset": 351,
+      "verdict": "right"
+    },
+    {
+      "id": "ae6839e2366466d812cbafe7ee70fb37f6941ae63d6c6da64ea0059700a709ff",
+      "paragraph": 32,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "3629375fd60e618b835ee3e80d6bd4fba51578bba76fdedee1e75c4c68cc65dc",
+      "paragraph": 48,
+      "offset": 242,
+      "verdict": "right"
+    },
+    {
+      "id": "1f3812bfce887191d815c458296f46f8a2d8c3fa7dfb536707ff752a84e281a7",
+      "paragraph": 48,
+      "offset": 456,
+      "verdict": "right"
+    },
+    {
+      "id": "c90783aa2edccc27e198ebbd70ee8b66d2ae93f7d49b3ee470eaa85783fb2197",
+      "paragraph": 7,
+      "offset": 105,
+      "verdict": "right"
+    },
+    {
+      "id": "0f9e7b22eca540bdd36aed30bedd64dcb789d4edced8e664a19dcc4038410763",
+      "paragraph": 23,
+      "offset": 389,
+      "verdict": "right"
+    },
+    {
+      "id": "71a780fe04b061c3a28c187d35f744c56bde6d18c4b7346e63ca826199471c2b",
+      "paragraph": 41,
+      "offset": 140,
+      "verdict": "right"
+    },
+    {
+      "id": "a89cbdd3433985c699e970d598df0121c14fa5cfcede22ece06059a70da32fad",
+      "paragraph": 25,
+      "offset": 231,
+      "verdict": "right"
+    },
+    {
+      "id": "ea091c9a183e42eb4f90023744ec17df5997b8df8193dbbd34749b9d9d366d07",
+      "paragraph": 0,
+      "offset": 181,
+      "verdict": "right"
+    },
+    {
+      "id": "cfe78527bb12651e01c684c30384c9bd28da5d5e717f2d077959ed5051c8b24f",
+      "paragraph": 20,
+      "offset": 113,
+      "verdict": "right"
+    },
+    {
+      "id": "248fe4b214e3859b2bf4143a8ba5935439e6006eb2a6a483b9870a07fdb47936",
+      "paragraph": 3,
+      "offset": 212,
+      "verdict": "right"
+    },
+    {
+      "id": "7ec302325c9170b5a8c050642a683066c8ba98d0dacefa8f6da77905a421f2ac",
+      "paragraph": 8,
+      "offset": 569,
+      "verdict": "right"
+    },
+    {
+      "id": "10253d6fcfa879cf37e30f6475023efa09e1b17a47892de0b22947175d92c9be",
+      "paragraph": 22,
+      "offset": 116,
+      "verdict": "right"
+    },
+    {
+      "id": "14362b9ac36a79f05e391d136595979d09f6999881d8461ad363650745f90f21",
+      "paragraph": 13,
+      "offset": 723,
+      "verdict": "right"
+    },
+    {
+      "id": "36828aad7a96a2634a7e9dccb18c7d91bbca169c5a3732d5f1d11e841ee7c3ed",
+      "paragraph": 5,
+      "offset": 656,
+      "verdict": "right"
+    },
+    {
+      "id": "24ac408078235ae5f275652000c4fda8e2da5c9615e993d048491c444dc80ec9",
+      "paragraph": 89,
+      "offset": 23,
+      "verdict": "wrong",
+      "reason": "The break divides a multi-part corporate suffix."
+    },
+    {
+      "id": "4d597b21cef2aa2c0503edd29385b3896498682afd6b2fefdeab91eaf1245e2a",
+      "paragraph": 0,
+      "offset": 296,
+      "verdict": "right"
+    },
+    {
+      "id": "830f26829f5c6d33c21fbb97d6c9cd5ba7afa77b374d9b10d2b05702fdf98de4",
+      "paragraph": 13,
+      "offset": 151,
+      "verdict": "right"
+    },
+    {
+      "id": "09a72e5ba84688f703779056d6f70058d6408fb13c69b158cda96e21bb99c2a9",
+      "paragraph": 4,
+      "offset": 75,
+      "verdict": "right"
+    },
+    {
+      "id": "578c4c50a386fd523df46e2c36d11365989404982dccfaeb5ca4930336e08371",
+      "paragraph": 4,
+      "offset": 292,
+      "verdict": "right"
+    },
+    {
+      "id": "7cefc67ef55d00e6c67a0426620b63da7ecc72f23da6bd2868d79b9aa9093a9a",
+      "paragraph": 3,
+      "offset": 108,
+      "verdict": "right"
+    },
+    {
+      "id": "eea36f388b2fd8376c8e5eabbc06570f7cf6a025dd82206d8308d153e8952aad",
+      "paragraph": 54,
+      "offset": 440,
+      "verdict": "right"
+    },
+    {
+      "id": "eb1b1010f5e4f97c8446948f3424a68d89256b0236c3466c7518a733253480fc",
+      "paragraph": 86,
+      "offset": 415,
+      "verdict": "taste"
+    },
+    {
+      "id": "e7a114e4a129bf6d4298892a9a3ac059b9b07a9482c3b419e93bc3397695400a",
+      "paragraph": 24,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "2a367ab32b2045e03b53c032e3fe4d0f161c4a2e3f13f3fa0003b9a6a3aebc29",
+      "paragraph": 8,
+      "offset": 127,
+      "verdict": "right"
+    },
+    {
+      "id": "0120bb007677b2914ea54ae2960db136b6310daffc3a0fa179f654529958ba48",
+      "paragraph": 8,
+      "offset": 236,
+      "verdict": "right"
+    },
+    {
+      "id": "7c64e48d7f49324a062b3cd808f2552b6c48f20c24350135572a592f390b7a42",
+      "paragraph": 12,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "e8667781abea386eafebb7dae188970fdcfbf1954a35e8b86a18700368735de3",
+      "paragraph": 19,
+      "offset": 89,
+      "verdict": "right"
+    },
+    {
+      "id": "9d55feca6d2522741e2a2f5c33ef0cd5d57fc378429b9e5d62ecf134ce91baea",
+      "paragraph": 26,
+      "offset": 258,
+      "verdict": "right"
+    },
+    {
+      "id": "b3517d03777c5dafd2fb468fb614a03ab7883927e727e77b584b48f431922dad",
+      "paragraph": 7,
+      "offset": 267,
+      "verdict": "right"
+    },
+    {
+      "id": "6bd798de4df76b0d99cf08994864b6572491ff3d057fb9c2df4b4ade6aaf3008",
+      "paragraph": 3,
+      "offset": 189,
+      "verdict": "right"
+    },
+    {
+      "id": "3db90301d45e7a442850e2ca740e34477878faffd05ebd98618edf74208ed76d",
+      "paragraph": 1,
+      "offset": 429,
+      "verdict": "right"
+    },
+    {
+      "id": "31accbc76e19742004af6a1ca696066538d4eb9f9dda3087754fee8d56f58037",
+      "paragraph": 27,
+      "offset": 119,
+      "verdict": "right"
+    },
+    {
+      "id": "0c48a718f9c1cae3dc9abfc92a5c2da91c4f0dc1c58f1e481278283312ac4c59",
+      "paragraph": 98,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "b8f411f88e673ab3d7de185ed7a703e718ca8460287288b2b41e732f8e3198a8",
+      "paragraph": 17,
+      "offset": 168,
+      "verdict": "right"
+    },
+    {
+      "id": "fb5c4e6be73e0689509d810b03bb98f6a94a3ac351c3ff50ad09b2bbf81cee06",
+      "paragraph": 84,
+      "offset": 102,
+      "verdict": "right"
+    },
+    {
+      "id": "1b11d1a4e1d52242020a1d035606bdd6a379264926874bec18ab63efccb81797",
+      "paragraph": 0,
+      "offset": 442,
+      "verdict": "right"
+    },
+    {
+      "id": "ea1dd2f9e3ad1dfb592fab4f5d992777d144f8269a76d6d12e982ba10f6921a7",
+      "paragraph": 0,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "40dcfb7aa011f2a44bd9c69556e223b3de8c989ac9b13ec4b2cec8571943d815",
+      "paragraph": 13,
+      "offset": 133,
+      "verdict": "right"
+    },
+    {
+      "id": "a470a398cbf5209da1d1982bd585966902fda6a698985ca7e5954346672a697b",
+      "paragraph": 0,
+      "offset": 124,
+      "verdict": "right"
+    },
+    {
+      "id": "f8056b511a5b605a49ca963d82fc4a5e2e3730662349eb84ca35497a7c01515d",
+      "paragraph": 5,
+      "offset": 379,
+      "verdict": "right"
+    },
+    {
+      "id": "5170b4f9d6aa8952ec46e0735a33905a7c7c2d7f86854ee1777863f3d7b7adc5",
+      "paragraph": 46,
+      "offset": 201,
+      "verdict": "right"
+    },
+    {
+      "id": "5cddce473e4d97100494004cd8d29e07c7b71066dc90784a5336d5dd521d1b52",
+      "paragraph": 1,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "9263db0729946a02595882f30beec63f4dd50f02e9292b1752250eed1c8d944a",
+      "paragraph": 2,
+      "offset": 327,
+      "verdict": "right"
+    },
+    {
+      "id": "7324668e64a7ea82dda90a80303ff6b264b61928775c4bd278a9b191b4cd54bc",
+      "paragraph": 0,
+      "offset": 317,
+      "verdict": "right"
+    },
+    {
+      "id": "27e824fb318fb8d3acd4dd1e1774492fdd63d5f113c7735880748fa598a5bf45",
+      "paragraph": 42,
+      "offset": 94,
+      "verdict": "right"
+    },
+    {
+      "id": "b7301ca4b84d52fed48412fe296c0eeb8dcb37278dbf17d139530e6659c707ad",
+      "paragraph": 3,
+      "offset": 300,
+      "verdict": "right"
+    },
+    {
+      "id": "0690908c53b9de0f8e830a0ad7c214a9fea35164b3bf3dc542fc183360095647",
+      "paragraph": 6,
+      "offset": 353,
+      "verdict": "right"
+    },
+    {
+      "id": "57ecf5a2875c894d088692437cc4ff49a310241178d07a6edd1a22028bdd6194",
+      "paragraph": 15,
+      "offset": 30,
+      "verdict": "wrong",
+      "reason": "The period belongs to a numbered reference with an HTML anchor."
+    },
+    {
+      "id": "6d3e2fe2d7739ad060785a2b937e72dae3834748120c26c9ddad5ddaf5c5bdc0",
+      "paragraph": 0,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "71439544cd3499173a8f196d08bf00a0d48b4335be21793b1d8b192c059a18a6",
+      "paragraph": 14,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "5def696244c0bc300adf532acdb4d4a40ae0eabd0c218afbc969a028847c3e1b",
+      "paragraph": 15,
+      "offset": 293,
+      "verdict": "right"
+    },
+    {
+      "id": "8788aa5e23a3fe7af29519aea2da4f8cbda0bb144bc9b8772b033c1dd65ab885",
+      "paragraph": 17,
+      "offset": 129,
+      "verdict": "right"
+    },
+    {
+      "id": "5ff073708c48f52ce74fe0259f5e394185a394310ba61879477cd6fe74c6e6cf",
+      "paragraph": 109,
+      "offset": 196,
+      "verdict": "right"
+    },
+    {
+      "id": "5c00e3c14260daa1dd533faae57a43d038bc06a0f7a0513113bdb8588434d177",
+      "paragraph": 29,
+      "offset": 141,
+      "verdict": "right"
+    },
+    {
+      "id": "6b4500f8aa5a97009258831476efa1de89c4b1c0dfce760b6ccd9a75a415e470",
+      "paragraph": 4,
+      "offset": 52,
+      "verdict": "right"
+    },
+    {
+      "id": "acd345e3eac541ee197b09bbde2fe418b99ca6a9d6ef78f70b7cf1c2bb229e8d",
+      "paragraph": 109,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "5ab7597f76df7da70806003e7a3a4ee1167442a766af868d4d321429fe38de6b",
+      "paragraph": 4,
+      "offset": 368,
+      "verdict": "right"
+    },
+    {
+      "id": "9c206abb3ac686b6f2e16eb2274a7c8580a41e8a1f1db74410c13c15dceea425",
+      "paragraph": 39,
+      "offset": 118,
+      "verdict": "right"
+    },
+    {
+      "id": "c6c15009dfb03e18112ba1287989a5de1b907cae7ba0c3cf7471bc014749e635",
+      "paragraph": 69,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "8bfa95cc10536ce22cc45b4e176b795e01f29ac9437f52063dcba9d3ecd844a5",
+      "paragraph": 58,
+      "offset": 612,
+      "verdict": "right"
+    },
+    {
+      "id": "ee0037770b2f319a26000bce956ea7038ac853328ae6f6b888adce01debfe1a5",
+      "paragraph": 0,
+      "offset": 262,
+      "verdict": "right"
+    },
+    {
+      "id": "67408ef5b0f5c567f3416a17f6d4f77a172f831d1e99d433b54932c4cb93c6c3",
+      "paragraph": 4,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "1e8443c5184585962dca0e6f36691195224eb03afd06d6a19e10a70f25ec8c07",
+      "paragraph": 3,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "50228ac0fb782a17a840edcd3a01e5dc52843bff71d613978af1b04bf8d803fd",
+      "paragraph": 58,
+      "offset": 544,
+      "verdict": "right"
+    },
+    {
+      "id": "5fd4aade64400a8bb6957281e90e6ec642d760e4fffbcdca6f052f7bd1620555",
+      "paragraph": 27,
+      "offset": 129,
+      "verdict": "right"
+    },
+    {
+      "id": "00f0047eefb41228d82400f792081fa83555ee0a094785409180d4e6bb7d0f6b",
+      "paragraph": 2,
+      "offset": 228,
+      "verdict": "right"
+    },
+    {
+      "id": "c4e664948422e8f95ede68fa0fecc0c3ad2f2757867ef9482d908389297b55cb",
+      "paragraph": 2,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "1e63656a38faeddfe7c6a543ec67a87a8b300f0477a51d0eda79bf04837f925a",
+      "paragraph": 6,
+      "offset": 250,
+      "verdict": "right"
+    },
+    {
+      "id": "c4b84a7af5e9f27f36ecce8deb9b80e19e49c72ebdcc769798dc3a79e8d71db3",
+      "paragraph": 22,
+      "offset": 210,
+      "verdict": "right"
+    },
+    {
+      "id": "7463991c234b7f3275927df27555af36fd444ad60f7bdcc08b951466b2a6aecf",
+      "paragraph": 4,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "0a82ce8de1bfae930f1772c15fb9573a0b99fe765c2365a756c9454012468d86",
+      "paragraph": 3,
+      "offset": 291,
+      "verdict": "right"
+    },
+    {
+      "id": "d7bdd2f42fea849bf2e12258fdd6e271beb17be68d4553a7137e7a3356d183f9",
+      "paragraph": 5,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "2c7e9a293b81e8b4c6a5b7c9b56630424091ae4970efd45902ead03a838d02a5",
+      "paragraph": 20,
+      "offset": 112,
+      "verdict": "right"
+    },
+    {
+      "id": "1d48a60d8019e90e10f5e70a07761bba016abe71b4e5a7a0d1089c61b21f3a7b",
+      "paragraph": 33,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "c6ac77267f9cb4c04ceac563a77e01f18ff44a8e91e4aa15029acabc49b30a8b",
+      "paragraph": 22,
+      "offset": 184,
+      "verdict": "right"
+    },
+    {
+      "id": "66cb7f05d9ca3bd32f35f4ea6047ef1caaea6da0750d9a8649a3c04246959879",
+      "paragraph": 7,
+      "offset": 153,
+      "verdict": "right"
+    },
+    {
+      "id": "9d97750212fc6bbf366aacdfc3c3a1df6879da9693dfb7ad53472399beea8e32",
+      "paragraph": 9,
+      "offset": 250,
+      "verdict": "right"
+    },
+    {
+      "id": "69ce46d8fcc295228706f443a34551f93cc9960451ccf499546ec5e8c118f53e",
+      "paragraph": 32,
+      "offset": 214,
+      "verdict": "right"
+    },
+    {
+      "id": "fb94cd10c492f2147ce3fd55dd0674d7fcc3e851b830ebc14fa1e5e1e19d2669",
+      "paragraph": 19,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "efa4bc1f7aba5272022b1278d784e77bfe336282db400164279592015148d864",
+      "paragraph": 31,
+      "offset": 72,
+      "verdict": "right"
+    },
+    {
+      "id": "cb3e258a526291808efa50d736f64bfcf29fb7844429f71e01ac979297a72db7",
+      "paragraph": 36,
+      "offset": 234,
+      "verdict": "right"
+    },
+    {
+      "id": "057cb2479503b46afed140a6171c816d176d06b3bf37b0ebb3f4fee9b956531b",
+      "paragraph": 2,
+      "offset": 87,
+      "verdict": "right"
+    },
+    {
+      "id": "fc0d1262f3ec467d83ad0ce6399de83fbcb8bff6c573a4bc27020022dfc7bab3",
+      "paragraph": 30,
+      "offset": 204,
+      "verdict": "right"
+    },
+    {
+      "id": "06fd6750a92f764233bf1dd1a6bc7d8ef138425defafcf7993315c85f5f7232d",
+      "paragraph": 21,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "f6375693cf804b76f7bb9e9da6f073de13a163cbd22a09c9c62f662e3ad03aad",
+      "paragraph": 7,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "7dae55891492480efcb3506529838fd8c8fd0acf3ca4f942f295e211ae4cc349",
+      "paragraph": 3,
+      "offset": 239,
+      "verdict": "right"
+    },
+    {
+      "id": "3574571fc0335975ece0c495194875557c523abc63f37fb15a38be1563adae5d",
+      "paragraph": 32,
+      "offset": 226,
+      "verdict": "right"
+    },
+    {
+      "id": "6f09e9d9e85a2a8927c837c8fa5e6db171f09003d60859c3dbac677c43b858ac",
+      "paragraph": 0,
+      "offset": 446,
+      "verdict": "right"
+    },
+    {
+      "id": "f6bfab7edd5d4538d7ebece5d8b916daf1fd25c2d64ab4cffffd1cc8b56709db",
+      "paragraph": 43,
+      "offset": 560,
+      "verdict": "right"
+    },
+    {
+      "id": "710f22800b2f34e176d5ba06e1b3601e0ec89f574ba25d7cc12ec2318880b8f2",
+      "paragraph": 35,
+      "offset": 221,
+      "verdict": "right"
+    },
+    {
+      "id": "d5f6219149e866a0a4fa8776e31ba769e1106194f3d3b95f5cc1d871c41aea45",
+      "paragraph": 4,
+      "offset": 97,
+      "verdict": "right"
+    },
+    {
+      "id": "ae037614303164c1bbd2bd3a30bf5e8701c329ec9efe2568b99fbed3b426ad42",
+      "paragraph": 17,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "460c70d3d97438cf41027f07e03afd9ba140017b2a0ea9db4ebb7861c02cf55d",
+      "paragraph": 3,
+      "offset": 113,
+      "verdict": "right"
+    },
+    {
+      "id": "6cf35246a4948bd3d25db212896b91191a978015d1a84f10f86f3cc9d89fda98",
+      "paragraph": 3,
+      "offset": 149,
+      "verdict": "right"
+    },
+    {
+      "id": "ec60683f5553e0ba7acb558422ba14206a327e640ffe8198397227ba7235b975",
+      "paragraph": 32,
+      "offset": 220,
+      "verdict": "right"
+    },
+    {
+      "id": "1631ca1468a095fa20d744ea0154fbd0d0389722b7f508a2f8e8823567b34163",
+      "paragraph": 3,
+      "offset": 216,
+      "verdict": "right"
+    },
+    {
+      "id": "403231a8efba28accbb79fa380efb70c0faff0eefedc1790e25fa27ca96701be",
+      "paragraph": 9,
+      "offset": 57,
+      "verdict": "right"
+    },
+    {
+      "id": "08db464bb8cf722e6ea1c498e91e725c54a736a718ecdb36a00eeefab614dc9d",
+      "paragraph": 3,
+      "offset": 148,
+      "verdict": "right"
+    },
+    {
+      "id": "4327f0fa545a0434d00d5360e21752297baa212c3c2f24ac7a16484840008b42",
+      "paragraph": 2,
+      "offset": 186,
+      "verdict": "right"
+    },
+    {
+      "id": "197873e257867db9efbc06001e95869a7cf19748f694aeb8a772e21e8a0e47ea",
+      "paragraph": 59,
+      "offset": 231,
+      "verdict": "right"
+    },
+    {
+      "id": "10d4eb78a750c3f4450af5a872dcc4a2529b9946feec2e6d2ef5a9d93b65c38f",
+      "paragraph": 47,
+      "offset": 139,
+      "verdict": "right"
+    },
+    {
+      "id": "2ae4aa753b92c6bab92a20dac8c4a0822576c359673f005d50cc01a27d2f8ad9",
+      "paragraph": 12,
+      "offset": 208,
+      "verdict": "right"
+    },
+    {
+      "id": "458015b0850c70d888800e2f5f4f0bafa30ddc8e785fc285374bbe8c211fa909",
+      "paragraph": 0,
+      "offset": 85,
+      "verdict": "right"
+    },
+    {
+      "id": "2bcd1db55d82d9fa3e966aec29dd78a9c03979cf19629938523e9e6968f518e7",
+      "paragraph": 46,
+      "offset": 416,
+      "verdict": "right"
+    },
+    {
+      "id": "868f9424ef33b1552484b6e601f004afd2231d8890036784e0e8a96b1707b7ce",
+      "paragraph": 23,
+      "offset": 207,
+      "verdict": "right"
+    },
+    {
+      "id": "84a9fcbe70aa19cb3223a741ccee01031e7e70be9dd705c140074e572b93b1b5",
+      "paragraph": 134,
+      "offset": 245,
+      "verdict": "right"
+    },
+    {
+      "id": "566ace8de30d01b909ae69cb3aa96930e34c381e5f21f388b3e1ae3a9a7b3669",
+      "paragraph": 1,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "0a0dc5ced0a1aa4656de89c07a3c903b92c10c43bbe461a99a7ba608e6792b9d",
+      "paragraph": 20,
+      "offset": 86,
+      "verdict": "right"
+    },
+    {
+      "id": "ab8dfa5330b241e32179bac0bc5f762acc454c0c601df4687b6d145f01b2c578",
+      "paragraph": 0,
+      "offset": 120,
+      "verdict": "right"
+    },
+    {
+      "id": "3bb823d4cf94fae18ae402fea1fc9771043701ae55d83449f6c54eb3002d22f2",
+      "paragraph": 6,
+      "offset": 182,
+      "verdict": "right"
+    },
+    {
+      "id": "7f60e349a4295693cdf0b4b9f38e4f1bc2859c3664026c1a1ea1a26e4ea572a7",
+      "paragraph": 67,
+      "offset": 327,
+      "verdict": "right"
+    },
+    {
+      "id": "f5771e3159cf855e7d5dd70adc24b718dc1508f36a03ee486ccfc4e02e7a1345",
+      "paragraph": 5,
+      "offset": 354,
+      "verdict": "right"
+    },
+    {
+      "id": "4bb4449f0bf16c6780da5caede2a189328e5221b7226dd42abb5fc3ab3fd6c27",
+      "paragraph": 28,
+      "offset": 99,
+      "verdict": "right"
+    },
+    {
+      "id": "76c19ba2061d252b0fb8c5482dd3fecbfcc055ad5cc21059f21de649bd015bc9",
+      "paragraph": 14,
+      "offset": 157,
+      "verdict": "right"
+    },
+    {
+      "id": "124ca915a4634e46161bbd0286684f92d2606467da68897f83c864b12001cd77",
+      "paragraph": 13,
+      "offset": 584,
+      "verdict": "right"
+    },
+    {
+      "id": "5015a8718a5e3ec8337c2fae6c86d7da028f7181eed16d1c5ea44c38475d17b1",
+      "paragraph": 5,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "bf1a8e2cd8c96a97c125b2f5ce5142952cc82b2b8201e3906b2e9ce018dd44ee",
+      "paragraph": 48,
+      "offset": 45,
+      "verdict": "right"
+    },
+    {
+      "id": "3b8ff3656f4736a6acdc707e4560e6470024a49631e2cf7f1a493bc3e912e7cc",
+      "paragraph": 37,
+      "offset": 203,
+      "verdict": "right"
+    },
+    {
+      "id": "317d7de4ec71af81f756d0237a6d3b6776feb497960283e82e8aac75b64ec8b0",
+      "paragraph": 23,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "4b2ddbec0dc76024ef21819b7e54097cb9363104de996af46aa20f65b72aaa59",
+      "paragraph": 18,
+      "offset": 220,
+      "verdict": "right"
+    },
+    {
+      "id": "782d67d75e15796468cc0979e2892a459d1c9369ec1a974564629427a805ae47",
+      "paragraph": 38,
+      "offset": 306,
+      "verdict": "right"
+    },
+    {
+      "id": "60dda43e73452993642f169c3aa84e69c714f0f2ce4ded603ffe4c87096f9b64",
+      "paragraph": 5,
+      "offset": 170,
+      "verdict": "right"
+    },
+    {
+      "id": "3bcf66195f97a872a458bb3ae09c4489b5ea0e9ea879ef35ee4c8c4967afd16a",
+      "paragraph": 0,
+      "offset": 219,
+      "verdict": "right"
+    },
+    {
+      "id": "0aa3ebef4a9e4d86910e4b2f3d19671172ca63be372fd292ebf5c5d9d1dec4c3",
+      "paragraph": 18,
+      "offset": 714,
+      "verdict": "right"
+    },
+    {
+      "id": "d8478a57b70e87a77caac37d369ff2355f6b3d74dcb29599651fc9572888e9ad",
+      "paragraph": 23,
+      "offset": 240,
+      "verdict": "right"
+    },
+    {
+      "id": "af44879724be7ff97c1c14d24f4d942ab31a0ff241be79645196f4c4acdc820d",
+      "paragraph": 72,
+      "offset": 328,
+      "verdict": "right"
+    },
+    {
+      "id": "2d5448e4b1cd923e57eb731f9a0259ba99977663c3c4137ee83634eb4fbab1d4",
+      "paragraph": 39,
+      "offset": 48,
+      "verdict": "right"
+    },
+    {
+      "id": "177b2040bf0376b1182eb5571c7fda7a41b6f594083fa816506d65cfcf2acc4a",
+      "paragraph": 22,
+      "offset": 191,
+      "verdict": "right"
+    },
+    {
+      "id": "1d2a58d61953f83fab080f3e903bc499a74ede6791b2b4a9fe5db78319694a42",
+      "paragraph": 0,
+      "offset": 213,
+      "verdict": "right"
+    },
+    {
+      "id": "2d523baad61eceeff4d66a406e14ec5cc629f5ca9abb42281f61fca58a72e587",
+      "paragraph": 17,
+      "offset": 242,
+      "verdict": "right"
+    },
+    {
+      "id": "a163d218a6ec5b9b0d6183788406cea0012f19faef1b59ff889ed71233cf8ae8",
+      "paragraph": 5,
+      "offset": 592,
+      "verdict": "right"
+    },
+    {
+      "id": "2512e393ec6610427a3534d757a6730febaf5a13e8794c862f5f047c40c21554",
+      "paragraph": 102,
+      "offset": 109,
+      "verdict": "right"
+    },
+    {
+      "id": "e77ecc3f5f5872daf6d4fae552d309b2f5b51753780c829ddd0fcd364ce578cd",
+      "paragraph": 1,
+      "offset": 179,
+      "verdict": "right"
+    },
+    {
+      "id": "ee7a13009214dbcb0dc931e3219d2fa89917bb87756484bf5563660b32c92c9d",
+      "paragraph": 6,
+      "offset": 142,
+      "verdict": "right"
+    },
+    {
+      "id": "876a22bbfd13e2034309f766d97283cf3ff750b0d967a0ecd8d47a546aa7df81",
+      "paragraph": 6,
+      "offset": 322,
+      "verdict": "right"
+    },
+    {
+      "id": "135a3e6ac11c29d85ab4ced672f63959d251eacbe7ff756a9a9a56f6705073a4",
+      "paragraph": 10,
+      "offset": 206,
+      "verdict": "right"
+    },
+    {
+      "id": "10df6708fb60ce2e4741bb707f0e59b8ece4200f8b1b17e79d746fb7669871c8",
+      "paragraph": 1,
+      "offset": 85,
+      "verdict": "right"
+    },
+    {
+      "id": "ea61c55f19ceef200afe8c7c37eb05d617308861ef823b91f0512fa45c43ce5c",
+      "paragraph": 46,
+      "offset": 224,
+      "verdict": "right"
+    },
+    {
+      "id": "f20d09eef83fca6f6277493e417ac7777773e390a5cb1473db7e1e2e6263b6a4",
+      "paragraph": 39,
+      "offset": 290,
+      "verdict": "right"
+    },
+    {
+      "id": "a36ffa00d4c9c8db926aa6cd27c856007ca25aebcb9c4f0c7c5ee578470ef014",
+      "paragraph": 8,
+      "offset": 135,
+      "verdict": "right"
+    },
+    {
+      "id": "57d9d9b075ec6d0ad22dbfefea0866095c03fb81709b584018699660feff494b",
+      "paragraph": 46,
+      "offset": 76,
+      "verdict": "right"
+    },
+    {
+      "id": "76b32f6bd8c5b2935b3d93589f0fe62dbf93c4d2bb6d16831302f0914a67ae00",
+      "paragraph": 9,
+      "offset": 210,
+      "verdict": "right"
+    },
+    {
+      "id": "b991940be17e3265684047d49b0f5758742c3873b88efaa9aa30e4229ea92c33",
+      "paragraph": 10,
+      "offset": 329,
+      "verdict": "right"
+    },
+    {
+      "id": "5083130be9524d50c6bcd21fc3cad44cf4fc45717abeb2eb0de912c002cc2d56",
+      "paragraph": 1,
+      "offset": 190,
+      "verdict": "right"
+    },
+    {
+      "id": "51cbf209ab4ddb2251ac8a8a48bbf13377ec170676b91639f9550712824141b3",
+      "paragraph": 0,
+      "offset": 171,
+      "verdict": "right"
+    },
+    {
+      "id": "eaf707f37ccb0f0a1017e11295585cc2f4dcdd502776aa703e5aca920c2256b6",
+      "paragraph": 106,
+      "offset": 208,
+      "verdict": "right"
+    },
+    {
+      "id": "d935d89c2c12897266b08faba059465273a7741a4da5baa9ae7bf9181231d638",
+      "paragraph": 18,
+      "offset": 101,
+      "verdict": "right"
+    },
+    {
+      "id": "16855022fdfb44c792050c63753d917031487c5bd03830f8cbc041150a24861c",
+      "paragraph": 3,
+      "offset": 31,
+      "verdict": "right"
+    },
+    {
+      "id": "2b8512b615d21a6b01c590fc9f6f0aa9eed0ab3ec82b59944c5eeddd5eabf4e5",
+      "paragraph": 62,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "ddeb853aa872ad899eebf995aa821ef874bd567914c1046c620782f422d725ee",
+      "paragraph": 1,
+      "offset": 215,
+      "verdict": "right"
+    },
+    {
+      "id": "defc817e93dc1a4ef6fb434065fb5c7f20c8ca4c22a561de1fd568450ba831ae",
+      "paragraph": 5,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "b874d0e2bf24ed5ed0d35eeecd15306be62451f484c8814bae20f53eac301709",
+      "paragraph": 36,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "aeca25a78203764483ac899d2505a8b4355abd5c1a2904c386a691afbecb27c3",
+      "paragraph": 104,
+      "offset": 55,
+      "verdict": "right"
+    },
+    {
+      "id": "13a0afe172df3d56797c504bd631049b48eb923d3472587e0933ad0f8ba92554",
+      "paragraph": 14,
+      "offset": 55,
+      "verdict": "right"
+    },
+    {
+      "id": "0361848c984d863b96c326dc8e44ca8439988cb6d268eb3a39a16938774c477a",
+      "paragraph": 3,
+      "offset": 358,
+      "verdict": "right"
+    },
+    {
+      "id": "f9ec78b6a909e76a866ff0714f22f2a99ba5a2fab01a94f5ab06bb07eb4976a5",
+      "paragraph": 22,
+      "offset": 385,
+      "verdict": "right"
+    },
+    {
+      "id": "895e79092daf0912b53d2a28ab4906c85905b3e92a2fc85937db884a66d3c3d4",
+      "paragraph": 13,
+      "offset": 228,
+      "verdict": "right"
+    },
+    {
+      "id": "ac6d804c7d388f1ff4b3d53c885f8cb3b41c89d1948fbe256f6754a73b2b1794",
+      "paragraph": 64,
+      "offset": 97,
+      "verdict": "wrong",
+      "reason": "The break partitions a citation before the publisher or year."
+    },
+    {
+      "id": "e7d6a8e32350451c10c880f97e1751363bd2afa22cd040d2d1cf41126801b3e8",
+      "paragraph": 26,
+      "offset": 63,
+      "verdict": "right"
+    },
+    {
+      "id": "93bd615108c04a01c8fe78bfc23cceae4d102721bd54115cbba33af54b440f12",
+      "paragraph": 1,
+      "offset": 800,
+      "verdict": "right"
+    },
+    {
+      "id": "5f855fb177292a453cd104ce441a9d58ae8cb011d08281daee15858fb1a33a48",
+      "paragraph": 25,
+      "offset": 72,
+      "verdict": "right"
+    },
+    {
+      "id": "b62e756b252869f2794f847835f60620d8e8ed5711ea4de2f480cb5037f09956",
+      "paragraph": 123,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "11cf2ff893064abf0bab1d62eed3a4da901a6ce42b72ccbc259f4b303af3426d",
+      "paragraph": 2,
+      "offset": 159,
+      "verdict": "right"
+    },
+    {
+      "id": "cfd6bfb4d52f8f62a917c263dcb8cbb24fbe539771cacfc6af610a4dd98bb4b2",
+      "paragraph": 16,
+      "offset": 188,
+      "verdict": "right"
+    },
+    {
+      "id": "fa0b4a5370d4f360b79ebd2b48ad17be6ae3eea52334b462f7d6ad0c739a1741",
+      "paragraph": 56,
+      "offset": 32,
+      "verdict": "wrong",
+      "reason": "A quoted question does not end the enclosing conditional."
+    },
+    {
+      "id": "b3bb66cda2e7af0bff85c1f02ffec9aa315cf9178f338ef07ac71b04a52388f1",
+      "paragraph": 23,
+      "offset": 710,
+      "verdict": "right"
+    },
+    {
+      "id": "08367214008a5721a41fcb20407e3cc06bdf36ce72119fd10fe621a385fa771f",
+      "paragraph": 4,
+      "offset": 149,
+      "verdict": "right"
+    },
+    {
+      "id": "58d5b28dac7570a1439ef007a634c4b7d5c11b3e6697453ed08c903c759e7006",
+      "paragraph": 12,
+      "offset": 472,
+      "verdict": "wrong",
+      "reason": "The break separates an abbreviation from its examples."
+    },
+    {
+      "id": "70042283aeeb6c3cad09f9f6dfaa79dba91f5cda3fabcf08406a4e356798f7c2",
+      "paragraph": 1,
+      "offset": 589,
+      "verdict": "right"
+    },
+    {
+      "id": "036e5e2b403dda2fa624e8b20db7d675d568b26b815338bf7737b21233b1cb6a",
+      "paragraph": 25,
+      "offset": 111,
+      "verdict": "right"
+    },
+    {
+      "id": "919fb9f8efdccc2c52882fe7ae6b83c8b1070c08c1267cdd4075c2120bffb4db",
+      "paragraph": 4,
+      "offset": 414,
+      "verdict": "right"
+    },
+    {
+      "id": "c7a35094d2f28792001b4f59a2063a58f72644d74ad9125b54c493d5b6a9880c",
+      "paragraph": 9,
+      "offset": 128,
+      "verdict": "right"
+    },
+    {
+      "id": "82dde5ff2b50691469603ded218f0713d9c523a41c205a38ddf03d4581d5d5e0",
+      "paragraph": 15,
+      "offset": 93,
+      "verdict": "right"
+    },
+    {
+      "id": "83d9fcc21443cd1df9f7b5c4ba61477d376ca50802577dd57028d9bc157eadfc",
+      "paragraph": 0,
+      "offset": 116,
+      "verdict": "right"
+    },
+    {
+      "id": "a2419db7a9ed41dc7c4eeecdaaaa9429c19dc876359a65e410c64b5e6ab46508",
+      "paragraph": 14,
+      "offset": 261,
+      "verdict": "right"
+    },
+    {
+      "id": "b1e2608cbd1ea46bb39ce0951b3b0c64119d7ce46eb99206ff629c0dfb861fce",
+      "paragraph": 9,
+      "offset": 717,
+      "verdict": "right"
+    },
+    {
+      "id": "b9e6d2c9b7865214a1436483f351bed407c19c6b8d722c2416a557d7ceb10a13",
+      "paragraph": 175,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "98a1b6e549f0b949b40282603718c9b91d6c8cd67dd957c691460f56c1e49730",
+      "paragraph": 38,
+      "offset": 214,
+      "verdict": "right"
+    },
+    {
+      "id": "01f461b78ec73dde9c5c49d03a02cc09f7e9e8bf683c57d0bd272c9a7bf73296",
+      "paragraph": 7,
+      "offset": 559,
+      "verdict": "right"
+    },
+    {
+      "id": "84791f9d2995aa2dd763265716b95286fc6a7cd917c5926cd5e86e96dba8b616",
+      "paragraph": 25,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "fbd090bfb7474a00d4b5cf1518ca82fe0e730a19309e8b2d7453782f6e3b8d3c",
+      "paragraph": 0,
+      "offset": 249,
+      "verdict": "right"
+    },
+    {
+      "id": "997c2523e9a6035660324c974b7383a387a3f7e63c623440e936813b7b6830ae",
+      "paragraph": 12,
+      "offset": 664,
+      "verdict": "right"
+    },
+    {
+      "id": "d00db03f7e46b982ec209d4292a5cd05373f2402f9dc93784e5e5772201853eb",
+      "paragraph": 11,
+      "offset": 215,
+      "verdict": "right"
+    },
+    {
+      "id": "84dc1fe5462172c07a57843fe6aa07e3bf95a436f2480a3cea2fe89820d8ce86",
+      "paragraph": 50,
+      "offset": 165,
+      "verdict": "right"
+    },
+    {
+      "id": "5cba020b499d5e85ba6b670738fe12f42eab353463ba434cf952a897af329ef4",
+      "paragraph": 4,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "1f70423db0cbc4c26a72a497dce3f8e47cbc6661eb4945543618cf79403b7a63",
+      "paragraph": 9,
+      "offset": 218,
+      "verdict": "right"
+    },
+    {
+      "id": "f9a26c5fd600c1ddefb5e961baf6ed9cfe407a4e40edbc819bb942fe47d50bf5",
+      "paragraph": 86,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "3af24f50ae5b1fd3358655b0b8fcdd187f2d52801f22b91924fb32c6ab6bfca7",
+      "paragraph": 1,
+      "offset": 114,
+      "verdict": "right"
+    },
+    {
+      "id": "fa8c0da238743fc5fde2e21e89b9dc0ac4d4356bab210572ef034e0f75fc6d14",
+      "paragraph": 25,
+      "offset": 395,
+      "verdict": "right"
+    },
+    {
+      "id": "5d7c0a6d1d671da7d6f547901912b1b9f61cf41cebb6b2cb8c65881415ae2cd4",
+      "paragraph": 5,
+      "offset": 180,
+      "verdict": "right"
+    },
+    {
+      "id": "92dc9d7abbd184f0feeb32503666601ab0108ae8704a34b83f3ac0bff7546859",
+      "paragraph": 26,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "e601296c3774a7c2e5f0f20100a04d7fa9b99c8cd776783909d38777152d5239",
+      "paragraph": 0,
+      "offset": 79,
+      "verdict": "right"
+    },
+    {
+      "id": "158f6b81bd1de6ea2a92f0da79737c6d27deb3ad80b4f87e7acbde6dbfa8fa0c",
+      "paragraph": 23,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "f24561256760036dbbb067e0ffb4a71b1f76763ef215a1d4692c1d3ec16df40c",
+      "paragraph": 20,
+      "offset": 678,
+      "verdict": "right"
+    },
+    {
+      "id": "185a64d59f91bfe2a2471df0a2d9fe7ed8100c7b8a0f94a2434513aeacc6a235",
+      "paragraph": 17,
+      "offset": 84,
+      "verdict": "right"
+    },
+    {
+      "id": "df18125db4325406b28df812b5804f338904bbb4902174521f1505dd3978252f",
+      "paragraph": 5,
+      "offset": 79,
+      "verdict": "right"
+    },
+    {
+      "id": "2896403049d2e8cc1f149ffb53f2f7affabd9c8cb8b7e008b965d8bd9de060de",
+      "paragraph": 7,
+      "offset": 261,
+      "verdict": "right"
+    },
+    {
+      "id": "ede53cd05fd2c774048b7cc190a3696c6e58ac1a93c1c0193a80d7455bd5acc4",
+      "paragraph": 14,
+      "offset": 130,
+      "verdict": "right"
+    },
+    {
+      "id": "45bb4cf8c92f809d0ab9ff1dbc8e21de5cf34ce82df044ddb2481ece0788c985",
+      "paragraph": 38,
+      "offset": 192,
+      "verdict": "right"
+    },
+    {
+      "id": "acbb1b83a2b1e2d26b7b013a58307d0456c936c10f315da8a7c6de65b72b318c",
+      "paragraph": 124,
+      "offset": 90,
+      "verdict": "right"
+    },
+    {
+      "id": "831cd7dc72df2ee3ea9fca8b94cccc7cf71bbc87c371595c537d74c3c37cd647",
+      "paragraph": 9,
+      "offset": 59,
+      "verdict": "right"
+    },
+    {
+      "id": "0552fa1ef438041658143f368b7d0bb9ce70a9b2bbdb84bb3c276bc57b5bc90e",
+      "paragraph": 2,
+      "offset": 179,
+      "verdict": "right"
+    },
+    {
+      "id": "ef78720c006d22c4c2ce02f248a175364f692eab5f9cc855829a731ac6e7f073",
+      "paragraph": 6,
+      "offset": 54,
+      "verdict": "right"
+    },
+    {
+      "id": "2163b988335365d94553956a0277dd1f7f0e72e7fcbc8af3a3945d10f5e4b94b",
+      "paragraph": 29,
+      "offset": 28,
+      "verdict": "right"
+    },
+    {
+      "id": "906e6cd71a867be4b0d87acc6bd40c671539ce734b5fb61239ff1ace02ff7d26",
+      "paragraph": 19,
+      "offset": 124,
+      "verdict": "right"
+    },
+    {
+      "id": "a8b6d3b79df24648ddf64b680f72ae0c18a71400250cffd3e7eb3aee7264e070",
+      "paragraph": 9,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "fc4a1effb7600905a9395eb6456ca055499f69d000d2324562c35604cf4353b6",
+      "paragraph": 24,
+      "offset": 275,
+      "verdict": "right"
+    },
+    {
+      "id": "00a2b913b4c74d9f1e4e4e7444d06ddaa7c32c8746a34f55434316a35d1db311",
+      "paragraph": 12,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "172de7af3e5da6fc5afcde65b81c8914b125e45b1d9408e94daba6901553ba0b",
+      "paragraph": 16,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "99e78678559869393609ae14752762f6c8ebbfda5e9e1ffa2ea87a18a7e9c1ea",
+      "paragraph": 42,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "e14824e338fe5a3460c3f234e919ce1d270de362bf0dc3431da943663d313b6d",
+      "paragraph": 9,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates a postscript marker from its text."
+    },
+    {
+      "id": "ed026bd1ae8b5845efe71bd051b10299e07df2fb3cbdcc4304cebe9c820239d7",
+      "paragraph": 100,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "4dfd3d4e1b8ef46f0b135b86137511d63a99c963e2a4e437501c5e80461dd4c9",
+      "paragraph": 19,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "b70dd9300c0b06b4f5e258f7e3410b612dbfc8e50a24c8bf55a33cc903725c40",
+      "paragraph": 7,
+      "offset": 70,
+      "verdict": "right"
+    },
+    {
+      "id": "34f8a463e3b1bd7b0d2f11ef20a4bbd7e6bc9cf490be59367aed7191853a6e59",
+      "paragraph": 6,
+      "offset": 246,
+      "verdict": "right"
+    },
+    {
+      "id": "3f67a0a94afd57448d8f9515b826c019e1cf0e3f9d050e39b88eb6e7de42a87e",
+      "paragraph": 100,
+      "offset": 338,
+      "verdict": "right"
+    },
+    {
+      "id": "c4b00eb33ff22eecc9399dfb753c7c1a1c71162d53642725ef9aa935898fe3be",
+      "paragraph": 0,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "38adc8ef8ba235608e263e92fa61b161d2fcbdb1ba180858dc98306a10b60723",
+      "paragraph": 46,
+      "offset": 65,
+      "verdict": "right"
+    },
+    {
+      "id": "100f3df94a99334c3c3307c4906dd4f2248026788d025ad7b9377c30596adfa0",
+      "paragraph": 50,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "07ecca68c0ea7e90ff066ca23c72089a998b31f8c0da5d5b286436c8ba2c4c6a",
+      "paragraph": 8,
+      "offset": 83,
+      "verdict": "right"
+    },
+    {
+      "id": "94266e0cb2d42c150963b402ac19d159e54abd5d8804d8a63bbdc88010b2df88",
+      "paragraph": 24,
+      "offset": 342,
+      "verdict": "right"
+    },
+    {
+      "id": "a3878cf7fdc4c2db34425962659f6863bde9a28e26cb5614e94078d10a99f87c",
+      "paragraph": 47,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "820c43d6eeee210f2891cd7084901bd5533faf9014166fe48dfa44983b8b04b2",
+      "paragraph": 6,
+      "offset": 467,
+      "verdict": "right"
+    },
+    {
+      "id": "3f1a9d5334c5720e1ad1d0cdf1c00cef3e21307f15c115c2ded2652ede016193",
+      "paragraph": 9,
+      "offset": 84,
+      "verdict": "wrong",
+      "reason": "The break detaches parenthetical source references."
+    },
+    {
+      "id": "10446c13f311d5accf9b2cf986f7c121b002c3e0f32bdf5dc411f6d9f963fb8d",
+      "paragraph": 25,
+      "offset": 315,
+      "verdict": "right"
+    },
+    {
+      "id": "a2ab9939fdcac9ab572923cb627c03e605682ea0bce5cc4641b9418555c1c13f",
+      "paragraph": 19,
+      "offset": 372,
+      "verdict": "right"
+    },
+    {
+      "id": "4155e08255882c102dbfc735555221f9b9935b7cd9e941a5f5fd9d7fcee42fe5",
+      "paragraph": 54,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "d6504f95661c5c361e632ed4b49cfa4e3a58532132900632e622c44c676728fc",
+      "paragraph": 19,
+      "offset": 144,
+      "verdict": "right"
+    },
+    {
+      "id": "dfa7d92daee89b0b5f984b86385785a6aaacd63be8342aa6bfce930a6d6c876a",
+      "paragraph": 34,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "f047bd1c4bbaf1861bcae078fb3565afe3fd1c626a198dbd224380474e9a0517",
+      "paragraph": 34,
+      "offset": 575,
+      "verdict": "right"
+    },
+    {
+      "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
+      "paragraph": 35,
+      "offset": 141,
+      "verdict": "right"
+    },
+    {
+      "id": "a125557226036e6d49d423797ee94a286c4ccde3c04df902e6e64dedee6ab722",
+      "paragraph": 6,
+      "offset": 92,
+      "verdict": "right"
+    },
+    {
+      "id": "160833f2e3500ebc5c9de7399ac88a9dbb201c5a9b84187a203441489d207743",
+      "paragraph": 23,
+      "offset": 38,
+      "verdict": "right"
+    },
+    {
+      "id": "5602b51a2055f41ac003d5a2ae0e4a299ec919cacfe469e08e84d656f168c629",
+      "paragraph": 31,
+      "offset": 197,
+      "verdict": "right"
+    },
+    {
+      "id": "791925317ded16684c41204683097b3abfc4397acd28edace5dcbebc8de58742",
+      "paragraph": 5,
+      "offset": 200,
+      "verdict": "right"
+    },
+    {
+      "id": "5adfc65f85d8544b7e6efa839e7da2b03ec76ad9afb98d401b86b44374d8f50b",
+      "paragraph": 17,
+      "offset": 10,
+      "verdict": "wrong",
+      "reason": "The break partitions a citation before the publisher or year."
+    },
+    {
+      "id": "29c19c92c7594a33645db1bcdf74f2804b80c7ac6f60eb040e2073e8d4336f41",
+      "paragraph": 28,
+      "offset": 34,
+      "verdict": "wrong",
+      "reason": "A question mark inside inline code names a key within an instruction."
+    },
+    {
+      "id": "8347b93a0d123e688bdac72558f34a6765c3e968e8cdd3d43eb789bc202f228a",
+      "paragraph": 10,
+      "offset": 170,
+      "verdict": "right"
+    },
+    {
+      "id": "94565332b3486b26cef0b856aaf35e56dccf4f898ab56388e0c7e9fa3160e10a",
+      "paragraph": 4,
+      "offset": 218,
+      "verdict": "right"
+    },
+    {
+      "id": "b7783c23979634a89060164d8092e591639198b4460aefbed4ba9f8da478a977",
+      "paragraph": 17,
+      "offset": 128,
+      "verdict": "right"
+    },
+    {
+      "id": "25608ef82de510599baa0e7638446640c3d9d4c801d0efac08885fbac14c600b",
+      "paragraph": 6,
+      "offset": 107,
+      "verdict": "right"
+    },
+    {
+      "id": "2ed8b6bf58547719f742875d8dacd9bbbf64afc910ca331c7fba8574cf5b683b",
+      "paragraph": 27,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "1b307128e48f3975067323ed36fd9c34aa995491a79cfc39d4c84b6cc8b08109",
+      "paragraph": 15,
+      "offset": 592,
+      "verdict": "right"
+    },
+    {
+      "id": "42ba59de2d129fc229be70a983398d6ebfd4a2f5ce428c7551a0fd6e2301b065",
+      "paragraph": 23,
+      "offset": 273,
+      "verdict": "right"
+    },
+    {
+      "id": "032cfc8ce912d07bedd0d6c5248ea2e4fa1fbe6189957095fd322480d8954f82",
+      "paragraph": 8,
+      "offset": 78,
+      "verdict": "right"
+    },
+    {
+      "id": "198918208ac50cb9db9f41a1a568689f2740e2aa56f0f56380fdfc3057818e9c",
+      "paragraph": 32,
+      "offset": 707,
+      "verdict": "right"
+    },
+    {
+      "id": "4b0984c26449b556a193fa6a657946a66234db656fb39d71993caf0e5e6acdd4",
+      "paragraph": 30,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "8a507a12d085c8d21d5307f31c7fee0f7d9bdb4944a83ffff7c61721357e144a",
+      "paragraph": 18,
+      "offset": 244,
+      "verdict": "right"
+    },
+    {
+      "id": "7bcd3c83c5af48b05eeedab9ef5fc31b9d473316c0520138933e5aa99265d0a1",
+      "paragraph": 9,
+      "offset": 222,
+      "verdict": "right"
+    },
+    {
+      "id": "7184cbd6b689d4377d024d07f24dcc0783dab61d6c2cda8ce45aa5f818d8051e",
+      "paragraph": 16,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "30a2b5e6d76e563f6bc094e01d922374c82615c2f5d0426dc1536029c9f31135",
+      "paragraph": 19,
+      "offset": 202,
+      "verdict": "taste"
+    },
+    {
+      "id": "33298930389fe104049af32cde539ecc126e332e869676ff92819869f9d4bf1e",
+      "paragraph": 20,
+      "offset": 88,
+      "verdict": "right"
+    },
+    {
+      "id": "0f3b5f0cc93b6cc594e713a2bd688017f7f136f970b2ce4a9abd40a46b1497d1",
+      "paragraph": 18,
+      "offset": 49,
+      "verdict": "right"
+    },
+    {
+      "id": "f2a514320c013297b9408941733c7a7a70fc09c23795393e01e68a750f7048a4",
+      "paragraph": 29,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "b1034f7b6f46a77c69b8233ee8aceac67c443f879c9446b052a1b593f7da58e6",
+      "paragraph": 4,
+      "offset": 55,
+      "verdict": "right"
+    },
+    {
+      "id": "7e50495e5d11d71252b5874223f54f8780c10a26fcf42ec7ea089c069ba0fd53",
+      "paragraph": 15,
+      "offset": 172,
+      "verdict": "right"
+    },
+    {
+      "id": "bc561d4c739998632781d274aa55fe3d0c609ad9d4cc614bc328c84093ebb35a",
+      "paragraph": 17,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "a04b528155321f8433f7cf612ed17d25343d18a431ec63205c6bf38909f8d1bf",
+      "paragraph": 3,
+      "offset": 358,
+      "verdict": "right"
+    },
+    {
+      "id": "a028a0c14e2140cb21a7979c62fa6069347429552a761cb51e0575b01ca718ad",
+      "paragraph": 7,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "20e2e170e07d620d32cb358a0c225b0b251214bea53b5eec956544d1f5a7a189",
+      "paragraph": 85,
+      "offset": 151,
+      "verdict": "right"
+    },
+    {
+      "id": "2b21df0bbae1a453ae4f1f3fe3f0886e57d16664ea6ddb7979561a05bbd4e3be",
+      "paragraph": 17,
+      "offset": 48,
+      "verdict": "right"
+    },
+    {
+      "id": "aad8cb1a020ee983db50cefc6c8a6da6e7fd22a435cf522a4edb3eb3e1309b02",
+      "paragraph": 73,
+      "offset": 110,
+      "verdict": "right"
+    },
+    {
+      "id": "f38c90038032fdef26b91dede4f8432aac9bab768493fb8b870ad07a604decb5",
+      "paragraph": 34,
+      "offset": 57,
+      "verdict": "right"
+    },
+    {
+      "id": "099172ac7c9a0de641326d04c17b9ec98727a515f3e5e76a7a5e6a75123eca3d",
+      "paragraph": 161,
+      "offset": 190,
+      "verdict": "right"
+    },
+    {
+      "id": "68d7bf886c416879741e40f0fd7ed5f7df8037417c059cce4421c2a469acf077",
+      "paragraph": 20,
+      "offset": 57,
+      "verdict": "right"
+    },
+    {
+      "id": "b12ade119660544c1ac8b3e904afe0c9109e298d0976f37902018ad8fc4f6a82",
+      "paragraph": 34,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "ac0a007b19229e207c5060fa6c7aec2913924d861c904f55e3b29b99d8378f99",
+      "paragraph": 8,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "4b35eea79288e1292b4b426481479a209cd2caaf741371344e7143fced4087a7",
+      "paragraph": 10,
+      "offset": 359,
+      "verdict": "right"
+    },
+    {
+      "id": "14dafabe80e7b927aae4dd368bd77c6bb22a46131536e67b6f2c3f37a8145ca9",
+      "paragraph": 8,
+      "offset": 285,
+      "verdict": "right"
+    },
+    {
+      "id": "e95101d398e2a2b601b468d807e2eed78ff80e12c5af5bd14efe2bb75bea5b8a",
+      "paragraph": 17,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "7753322c78354074522611d6c4e10a32501b5cedde76f866c66dfa5749daf178",
+      "paragraph": 6,
+      "offset": 227,
+      "verdict": "taste"
+    },
+    {
+      "id": "44031c2bf42e644f5df9c9e7077196579e4447d96475c06fda40697a1535e6e6",
+      "paragraph": 8,
+      "offset": 423,
+      "verdict": "right"
+    },
+    {
+      "id": "c6a0929f5c3213b35a5a3755ad076f94a9185b9d16011a3f9cccac71daad1a3f",
+      "paragraph": 2,
+      "offset": 321,
+      "verdict": "right"
+    },
+    {
+      "id": "3daa60a0b2a46e0dc481e6ae6a41ecb3c0d29c244e4ea7506744eb6a7c021fbb",
+      "paragraph": 2,
+      "offset": 224,
+      "verdict": "right"
+    },
+    {
+      "id": "c52dbf2fd5179bdc0814172bb3e45f175f969e9e8f33221658ca80e44b30f99f",
+      "paragraph": 0,
+      "offset": 104,
+      "verdict": "right"
+    },
+    {
+      "id": "4b7d6c47c9c936518b5e9b95b4fce0efae91378edd6fd907ac8e1405853f9ffa",
+      "paragraph": 32,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "2464da65ee2ecf96b1e02490a666bbfa0a10591e7b400e2a4aff5210e2011596",
+      "paragraph": 1,
+      "offset": 60,
+      "verdict": "right"
+    },
+    {
+      "id": "79f7c835ee177fb0ea90aed9361200852bb63432e490198b6c87350aa57d992a",
+      "paragraph": 29,
+      "offset": 150,
+      "verdict": "right"
+    },
+    {
+      "id": "01ca7e32b16477d191354e605fbde8aedad58dd6b196f5e4fd0e1369f35085a7",
+      "paragraph": 24,
+      "offset": 134,
+      "verdict": "right"
+    },
+    {
+      "id": "bba69036fbd6461cf371b99ef523c08e6f111071936d559ed714159f408acdbb",
+      "paragraph": 33,
+      "offset": 171,
+      "verdict": "right"
+    },
+    {
+      "id": "322aae2b5a380d2092b43f6ecb413515a18554eeb2e60e88fcd8fcd75befd0ed",
+      "paragraph": 13,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "bfa1c83d05eddc98a4d4685b232586abfe655acfc02d46575d70957e4d823d06",
+      "paragraph": 3,
+      "offset": 211,
+      "verdict": "right"
+    },
+    {
+      "id": "dc001e5ca6ed915ae2f0a22970bbdf6b2625336c771649f8b0c2a621c8a48b4e",
+      "paragraph": 95,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "c15b980591fb2ac1cb503bb034c0549618008ef55e999486f61f8d3cd0247cfe",
+      "paragraph": 20,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "afde599538142051589047d0ecbc8d147c049e3993e3da490902c327beb4cc64",
+      "paragraph": 11,
+      "offset": 56,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "d2e9aaa7ddf588dbc961dd31acb31008f3431de878e743443bf0b3338f3778fe",
+      "paragraph": 27,
+      "offset": 583,
+      "verdict": "right"
+    },
+    {
+      "id": "82ddf3f6311394efcb87c4eba7d9c9b80117d91049b80e99b7f84b477653f98d",
+      "paragraph": 4,
+      "offset": 293,
+      "verdict": "right"
+    },
+    {
+      "id": "f8d6ea680bc8b83e8d7103e1f0de2d2e189ef026164f8d5c886726abc5cad64f",
+      "paragraph": 24,
+      "offset": 107,
+      "verdict": "right"
+    },
+    {
+      "id": "3bdc280af008ce2413698dc60fccd4df023522691aa4fd6038d73843b3660878",
+      "paragraph": 14,
+      "offset": 129,
+      "verdict": "right"
+    },
+    {
+      "id": "3e6543ac4e506a9bf7f2c2bc679452f77e715313d4a4b121059d0c24a148c635",
+      "paragraph": 44,
+      "offset": 336,
+      "verdict": "right"
+    },
+    {
+      "id": "3e5276e1b0dad125c622754915e072cf79bacf1595db36e644162eef53f55686",
+      "paragraph": 5,
+      "offset": 117,
+      "verdict": "right"
+    },
+    {
+      "id": "4e7a14ae99ebcf387e0a1a806fd031367fad1bd545f1fdbcfec24fd1a5a394c9",
+      "paragraph": 21,
+      "offset": 188,
+      "verdict": "right"
+    },
+    {
+      "id": "eda231ec807eba9d31f4c95b7cf0172ca1500754823e18a59fd9f7bb113edfb3",
+      "paragraph": 18,
+      "offset": 211,
+      "verdict": "right"
+    },
+    {
+      "id": "c6dded8e1f3ee3d456c78d55ae99c16f397bd6abcb2dce65b00628c86f4e15f4",
+      "paragraph": 79,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "2adb2aa11150d8b366171288b33138a8a8ab81cd42852bcbf6cf44093f999d04",
+      "paragraph": 23,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "d2e8e14dec639166788f650c39d56dc9be7ac3351a038bdbdbd135a7b3c5df37",
+      "paragraph": 10,
+      "offset": 395,
+      "verdict": "right"
+    },
+    {
+      "id": "9173f30d226c5eeb8b8d2da30bfe978a2abe1a98b4d6488fb7c83e430dfc8b89",
+      "paragraph": 2,
+      "offset": 157,
+      "verdict": "right"
+    },
+    {
+      "id": "5716d4570be1c8fe3076a5a8e067f3fdede19ed3401bcb2d33037ab904c4e096",
+      "paragraph": 37,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "a7f76171161b8c7be86ceff0997893093a2ff1b8b46ba2691419bc91c1b568f6",
+      "paragraph": 5,
+      "offset": 42,
+      "verdict": "right"
+    },
+    {
+      "id": "36b7a3a399114a32b1b321b3e3d37721cdeb3f6f35dd768c6984c97bf4621ebd",
+      "paragraph": 2,
+      "offset": 458,
+      "verdict": "right"
+    },
+    {
+      "id": "ea970c2ba6b9f8727c1665c56f8a043fc66cf420e024f319a5adbe957eb7ef1d",
+      "paragraph": 12,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "6f29b400aae219dec3e1c28cb3edc03d7505710e7e2d6b20d3ec3aafed3be63b",
+      "paragraph": 147,
+      "offset": 50,
+      "verdict": "taste"
+    },
+    {
+      "id": "1bd6ed0f48fbb625841d0ef1a64c59d1b58071741498e23f81f11735bbd7ec34",
+      "paragraph": 31,
+      "offset": 221,
+      "verdict": "right"
+    },
+    {
+      "id": "afdbed31f8ab034d5d565836227c156d5dea9a1604873ecbe8ae55da67cdbe42",
+      "paragraph": 13,
+      "offset": 102,
+      "verdict": "right"
+    },
+    {
+      "id": "7d1b6cf27212316646aedd0add477b68d80a44523de3401f77b3f0894d02b604",
+      "paragraph": 0,
+      "offset": 194,
+      "verdict": "right"
+    },
+    {
+      "id": "80bcb1c347a02b795f5a721796467c37f712b29ca434b5dcbccbc1570b6a928d",
+      "paragraph": 17,
+      "offset": 260,
+      "verdict": "right"
+    },
+    {
+      "id": "c87118f063b93d29c453dc56516cb5933522f33c2aeed4c899cb4f9e04a1d7a9",
+      "paragraph": 18,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "11e18cb88021363d2545fd0278e7da07fcd02585a5971f0fbbb97719e7b1584a",
+      "paragraph": 7,
+      "offset": 158,
+      "verdict": "right"
+    },
+    {
+      "id": "6fe29cd8147e79541668756b57af1d20300a159371706a8846bd3b8a6daebc38",
+      "paragraph": 14,
+      "offset": 69,
+      "verdict": "right"
+    },
+    {
+      "id": "a81aa4740f5717a2777e6a82d5b26b5d834a32b35945b6ef793221efeddec5d8",
+      "paragraph": 42,
+      "offset": 14,
+      "verdict": "taste"
+    },
+    {
+      "id": "62bf6d44c579161787186b61a239bdf0bd8782d8b1e72653d114bf89695baf38",
+      "paragraph": 1,
+      "offset": 19,
+      "verdict": "right"
+    },
+    {
+      "id": "ada611dd800ccd68ef351dc4df9bcd8984888b7f1ae886ba68c571a93f59f754",
+      "paragraph": 29,
+      "offset": 268,
+      "verdict": "right"
+    },
+    {
+      "id": "f1d71f442853ee473a4a2d8b560c30b5ea5547bafeb1f0c019eab6edf581afa8",
+      "paragraph": 10,
+      "offset": 84,
+      "verdict": "right"
+    },
+    {
+      "id": "b05b2b99e7d24bbc232731cf9bf9fe56a84876d5960a3fb2c077fb2cf343027e",
+      "paragraph": 7,
+      "offset": 553,
+      "verdict": "right"
+    },
+    {
+      "id": "af43ad14bc1015d6357bd9eb6068e7dec14a56061b1c425f7ae697777ac836bd",
+      "paragraph": 33,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "caf7a0b5ad7cd54c660b2f3f2b2ba9abcbac3353f7ccc3ac12de6efae5eda619",
+      "paragraph": 114,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "8685ed86634e1dc310e6ca9d5c3fb54d6c6ed7840a885a5bdf4f0082ef4b242e",
+      "paragraph": 15,
+      "offset": 187,
+      "verdict": "right"
+    },
+    {
+      "id": "f3d7733b3fcdb5a32648edda92012fd8f366b68746b3c6f03b64fe661fa5f919",
+      "paragraph": 56,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "ae75c56be2d7186c3ed2d93fafa428bcb3206db63eba4c062ad8ea75d171f618",
+      "paragraph": 7,
+      "offset": 46,
+      "verdict": "right"
+    },
+    {
+      "id": "e7a5ae6a2bb0a699df4b00ef89ff2ed2a1b5742869247ed89813fe5f03bdfac8",
+      "paragraph": 90,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "fd383c85daedf2edfe861a0404dc30452625940b3750bfa4b535c941a390fac5",
+      "paragraph": 53,
+      "offset": 152,
+      "verdict": "right"
+    },
+    {
+      "id": "74a4a9b2d5bf93ec6e661bbc25cb798c18d6ead8234a4f4351353d8bb64be5a5",
+      "paragraph": 12,
+      "offset": 455,
+      "verdict": "right"
+    },
+    {
+      "id": "5e715572b4dc5a62fc7b52779a9167b6327cda72b1e689b58d3735045408c1fc",
+      "paragraph": 9,
+      "offset": 774,
+      "verdict": "right"
+    },
+    {
+      "id": "f3a2b2de6796d860ff1ff57ba83fa8b3a074c696fd049dfbb32d6a0ecc93fb6d",
+      "paragraph": 49,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "4b89550c9c37b4ce7cb2b2b554f02a1f816814789ff5ef4e01983e67422d1110",
+      "paragraph": 6,
+      "offset": 488,
+      "verdict": "right"
+    },
+    {
+      "id": "82bcdedda9b30436738d9e786807790bfc92c866ad2554df5b4d11a776e59583",
+      "paragraph": 23,
+      "offset": 75,
+      "verdict": "right"
+    },
+    {
+      "id": "103219836a4c8dd88a4a22ac6d709fb0a1c539dd56990558528af0b30cf5e7aa",
+      "paragraph": 64,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "b8d8f9a88ff9840d3e78dd956df4f6a6a04d5ea7eef0d6112149b65d4916ac1e",
+      "paragraph": 1,
+      "offset": 195,
+      "verdict": "right"
+    },
+    {
+      "id": "6f2bcfed3d9e2fcd13a8c9cbbf12e1e9ab558852468f478c6786f43daf90aeea",
+      "paragraph": 11,
+      "offset": 36,
+      "verdict": "right"
+    },
+    {
+      "id": "ef78720c006d22c4c2ce02f248a175364f692eab5f9cc855829a731ac6e7f073",
+      "paragraph": 19,
+      "offset": 43,
+      "verdict": "right"
+    },
+    {
+      "id": "29c19c92c7594a33645db1bcdf74f2804b80c7ac6f60eb040e2073e8d4336f41",
+      "paragraph": 44,
+      "offset": 3,
+      "verdict": "wrong",
+      "reason": "The break separates an admonition opener from its type."
+    },
+    {
+      "id": "bc561d4c739998632781d274aa55fe3d0c609ad9d4cc614bc328c84093ebb35a",
+      "paragraph": 16,
+      "offset": 50,
+      "verdict": "wrong",
+      "reason": "The break separates a numbered marker from its explanation within an admonition."
+    },
+    {
+      "id": "aad8cb1a020ee983db50cefc6c8a6da6e7fd22a435cf522a4edb3eb3e1309b02",
+      "paragraph": 61,
+      "offset": 80,
+      "verdict": "right"
+    },
+    {
+      "id": "79f7c835ee177fb0ea90aed9361200852bb63432e490198b6c87350aa57d992a",
+      "paragraph": 38,
+      "offset": 559,
+      "verdict": "right"
+    },
+    {
+      "id": "e4b48d6b14f681c70fce3138de1ca72ad7f640dc1efdd1b08ee5ce3b921c1c27",
+      "paragraph": 40,
+      "offset": 306,
+      "verdict": "right"
+    },
+    {
+      "id": "281d1724d7f3476cc82e1cf0be1430b5be68ef08f1e590311f488c063280396d",
+      "paragraph": 24,
+      "offset": 175,
+      "verdict": "right"
+    },
+    {
+      "id": "34f8a463e3b1bd7b0d2f11ef20a4bbd7e6bc9cf490be59367aed7191853a6e59",
+      "paragraph": 1,
+      "offset": 440,
+      "verdict": "right"
+    },
+    {
+      "id": "820c43d6eeee210f2891cd7084901bd5533faf9014166fe48dfa44983b8b04b2",
+      "paragraph": 25,
+      "offset": 375,
+      "verdict": "right"
+    },
+    {
+      "id": "f047bd1c4bbaf1861bcae078fb3565afe3fd1c626a198dbd224380474e9a0517",
+      "paragraph": 34,
+      "offset": 120,
+      "verdict": "right"
+    },
+    {
+      "id": "9173f30d226c5eeb8b8d2da30bfe978a2abe1a98b4d6488fb7c83e430dfc8b89",
+      "paragraph": 4,
+      "offset": 281,
+      "verdict": "right"
+    },
+    {
+      "id": "02f54d1539dea3d4b0d51843006525ee67df6b51630d6a0efd5bf3a20afe0b54",
+      "paragraph": 2,
+      "offset": 618,
+      "verdict": "right"
+    },
+    {
+      "id": "f24561256760036dbbb067e0ffb4a71b1f76763ef215a1d4692c1d3ec16df40c",
+      "paragraph": 16,
+      "offset": 374,
+      "verdict": "right"
+    },
+    {
+      "id": "3e5276e1b0dad125c622754915e072cf79bacf1595db36e644162eef53f55686",
+      "paragraph": 8,
+      "offset": 295,
+      "verdict": "right"
+    },
+    {
+      "id": "6f29b400aae219dec3e1c28cb3edc03d7505710e7e2d6b20d3ec3aafed3be63b",
+      "paragraph": 146,
+      "offset": 21,
+      "verdict": "wrong",
+      "reason": "The break separates an author from the title in a bibliography entry."
+    },
+    {
+      "id": "ac6d804c7d388f1ff4b3d53c885f8cb3b41c89d1948fbe256f6754a73b2b1794",
+      "paragraph": 65,
+      "offset": 121,
+      "verdict": "wrong",
+      "reason": "The break separates the abbreviation for the number of a journal from the number."
+    },
+    {
+      "id": "aad177e5558d9093c0ae32d4acbce3ab232d6e9f2f07f2abe13a95e156c34574",
+      "paragraph": 38,
+      "offset": 139,
+      "verdict": "right"
+    },
+    {
+      "id": "dc001e5ca6ed915ae2f0a22970bbdf6b2625336c771649f8b0c2a621c8a48b4e",
+      "paragraph": 115,
+      "offset": 98,
+      "verdict": "wrong",
+      "reason": "The break partitions a citation before the publisher or year."
+    },
+    {
+      "id": "f3a2b2de6796d860ff1ff57ba83fa8b3a074c696fd049dfbb32d6a0ecc93fb6d",
+      "paragraph": 56,
+      "offset": 69,
+      "verdict": "taste"
+    },
+    {
+      "id": "726d5e4e3fbee28cb420569b91bd4531993e65420f89e2cc753aa8dc25de3082",
+      "paragraph": 85,
+      "offset": 22,
+      "verdict": "right"
+    },
+    {
+      "id": "5afd62b818cfad24f470b08feef72393923129dfe89d29a14bf7c2260a850883",
+      "paragraph": 4,
+      "offset": 98,
+      "verdict": "right"
+    },
+    {
+      "id": "2f6fd2624930ce1424bc9985988e023a4211ee4de8c4b624c07bbcab29257270",
+      "paragraph": 1,
+      "offset": 277,
+      "verdict": "right"
+    },
+    {
+      "id": "a3d9acd2632bcbedfe91667a0ab807d37d060400bfca6da890120c8ffab493eb",
+      "paragraph": 35,
+      "offset": 40,
+      "verdict": "right"
+    },
+    {
+      "id": "0312d86573220d545d4eb5d39b47363e40a58f59c037037b929f44a5349724e8",
+      "paragraph": 9,
+      "offset": 108,
+      "verdict": "right"
+    },
+    {
+      "id": "1e2428e068966698da72b1addd3b005ccae78643e279f2570cdc30ee0858dd03",
+      "paragraph": 21,
+      "offset": 25,
+      "verdict": "right"
+    },
+    {
+      "id": "16549ed289ca55ac6af183de5b728798cd053ec150e104b0c946f898e5f66343",
+      "paragraph": 73,
+      "offset": 1009,
+      "verdict": "right"
+    },
+    {
+      "id": "fabe361789345cae99d681b217fe722ca8e6afa6b4b234c987ddb1a84ee52480",
+      "paragraph": 21,
+      "offset": 169,
+      "verdict": "right"
+    },
+    {
+      "id": "a943d828fdc201881c24e70932967503082a28de5f598263e997a75d796f7f28",
+      "paragraph": 8,
+      "offset": 376,
+      "verdict": "right"
+    },
+    {
+      "id": "d4d9126067b50a9aa7ac80025ca10446f0b07ea89ebb8c5e998aee211f23e50d",
+      "paragraph": 21,
+      "offset": 105,
+      "verdict": "right"
+    },
+    {
+      "id": "c30f059d12dc3cec7f5768ed16eb0974e7a952b91a2e3041b32ca82b11c3b6d5",
+      "paragraph": 10,
+      "offset": 180,
+      "verdict": "right"
+    },
+    {
+      "id": "24c0c35eaa2cf513ecc133fbc5b3750d5f54fd5bcadd127e530015df5c5eb592",
+      "paragraph": 6,
+      "offset": 404,
+      "verdict": "right"
+    },
+    {
+      "id": "693d5ad66d32d62b7fc402859328c4e27f5c3cf2d75b54efca9dd0f60cd00ec7",
+      "paragraph": 5,
+      "offset": 28,
+      "verdict": "right"
+    },
+    {
+      "id": "b63b6a67cf5cbf58eac1adf465c29e43242c6c9183589bf0c1eb4b53551020ff",
+      "paragraph": 90,
+      "offset": 175,
+      "verdict": "right"
+    },
+    {
+      "id": "c186312962ae7d4a0658998536bbaf04feff9538dc47dbe32f3e6fdcc332ff1a",
+      "paragraph": 19,
+      "offset": 144,
+      "verdict": "right"
+    },
+    {
+      "id": "04d41235fc110746e35e8c5e559fbfb6bafc3ddd271f38fde2a8edc390915fb0",
+      "paragraph": 7,
+      "offset": 246,
+      "verdict": "right"
+    },
+    {
+      "id": "0361848c984d863b96c326dc8e44ca8439988cb6d268eb3a39a16938774c477a",
+      "paragraph": 23,
+      "offset": 368,
+      "verdict": "right"
+    },
+    {
+      "id": "f9ec78b6a909e76a866ff0714f22f2a99ba5a2fab01a94f5ab06bb07eb4976a5",
+      "paragraph": 24,
+      "offset": 312,
+      "verdict": "right"
+    },
+    {
+      "id": "895e79092daf0912b53d2a28ab4906c85905b3e92a2fc85937db884a66d3c3d4",
+      "paragraph": 10,
+      "offset": 229,
+      "verdict": "right"
+    },
+    {
+      "id": "e7d6a8e32350451c10c880f97e1751363bd2afa22cd040d2d1cf41126801b3e8",
+      "paragraph": 2,
+      "offset": 121,
+      "verdict": "right"
+    },
+    {
+      "id": "5f855fb177292a453cd104ce441a9d58ae8cb011d08281daee15858fb1a33a48",
+      "paragraph": 17,
+      "offset": 210,
+      "verdict": "right"
+    },
+    {
+      "id": "b3bb66cda2e7af0bff85c1f02ffec9aa315cf9178f338ef07ac71b04a52388f1",
+      "paragraph": 2,
+      "offset": 312,
+      "verdict": "right"
+    },
+    {
+      "id": "08367214008a5721a41fcb20407e3cc06bdf36ce72119fd10fe621a385fa771f",
+      "paragraph": 38,
+      "offset": 220,
+      "verdict": "right"
+    },
+    {
+      "id": "70042283aeeb6c3cad09f9f6dfaa79dba91f5cda3fabcf08406a4e356798f7c2",
+      "paragraph": 1,
+      "offset": 432,
+      "verdict": "right"
+    },
+    {
+      "id": "919fb9f8efdccc2c52882fe7ae6b83c8b1070c08c1267cdd4075c2120bffb4db",
+      "paragraph": 4,
+      "offset": 113,
+      "verdict": "right"
+    },
+    {
+      "id": "82dde5ff2b50691469603ded218f0713d9c523a41c205a38ddf03d4581d5d5e0",
+      "paragraph": 17,
+      "offset": 624,
+      "verdict": "right"
+    },
+    {
+      "id": "83d9fcc21443cd1df9f7b5c4ba61477d376ca50802577dd57028d9bc157eadfc",
+      "paragraph": 5,
+      "offset": 521,
+      "verdict": "right"
+    },
+    {
+      "id": "b1e2608cbd1ea46bb39ce0951b3b0c64119d7ce46eb99206ff629c0dfb861fce",
+      "paragraph": 4,
+      "offset": 412,
+      "verdict": "right"
+    },
+    {
+      "id": "01f461b78ec73dde9c5c49d03a02cc09f7e9e8bf683c57d0bd272c9a7bf73296",
+      "paragraph": 20,
+      "offset": 360,
+      "verdict": "right"
+    },
+    {
+      "id": "84dc1fe5462172c07a57843fe6aa07e3bf95a436f2480a3cea2fe89820d8ce86",
+      "paragraph": 61,
+      "offset": 176,
+      "verdict": "right"
+    },
+    {
+      "id": "fa8c0da238743fc5fde2e21e89b9dc0ac4d4356bab210572ef034e0f75fc6d14",
+      "paragraph": 26,
+      "offset": 197,
+      "verdict": "right"
+    },
+    {
+      "id": "92dc9d7abbd184f0feeb32503666601ab0108ae8704a34b83f3ac0bff7546859",
+      "paragraph": 28,
+      "offset": 81,
+      "verdict": "right"
+    },
+    {
+      "id": "ede53cd05fd2c774048b7cc190a3696c6e58ac1a93c1c0193a80d7455bd5acc4",
+      "paragraph": 13,
+      "offset": 60,
+      "verdict": "right"
+    },
+    {
+      "id": "6f2bcfed3d9e2fcd13a8c9cbbf12e1e9ab558852468f478c6786f43daf90aeea",
+      "paragraph": 12,
+      "offset": 92,
+      "verdict": "right"
+    },
+    {
+      "id": "acbb1b83a2b1e2d26b7b013a58307d0456c936c10f315da8a7c6de65b72b318c",
+      "paragraph": 34,
+      "offset": 189,
+      "verdict": "right"
+    },
+    {
+      "id": "ef78720c006d22c4c2ce02f248a175364f692eab5f9cc855829a731ac6e7f073",
+      "paragraph": 45,
+      "offset": 212,
+      "verdict": "right"
+    },
+    {
+      "id": "906e6cd71a867be4b0d87acc6bd40c671539ce734b5fb61239ff1ace02ff7d26",
+      "paragraph": 24,
+      "offset": 193,
+      "verdict": "right"
+    },
+    {
+      "id": "34f8a463e3b1bd7b0d2f11ef20a4bbd7e6bc9cf490be59367aed7191853a6e59",
+      "paragraph": 21,
+      "offset": 119,
+      "verdict": "right"
+    },
+    {
+      "id": "07ecca68c0ea7e90ff066ca23c72089a998b31f8c0da5d5b286436c8ba2c4c6a",
+      "paragraph": 8,
+      "offset": 155,
+      "verdict": "right"
+    },
+    {
+      "id": "820c43d6eeee210f2891cd7084901bd5533faf9014166fe48dfa44983b8b04b2",
+      "paragraph": 1,
+      "offset": 482,
+      "verdict": "right"
+    },
+    {
+      "id": "10446c13f311d5accf9b2cf986f7c121b002c3e0f32bdf5dc411f6d9f963fb8d",
+      "paragraph": 24,
+      "offset": 252,
+      "verdict": "right"
+    },
+    {
+      "id": "a2ab9939fdcac9ab572923cb627c03e605682ea0bce5cc4641b9418555c1c13f",
+      "paragraph": 19,
+      "offset": 217,
+      "verdict": "right"
+    },
+    {
+      "id": "d6504f95661c5c361e632ed4b49cfa4e3a58532132900632e622c44c676728fc",
+      "paragraph": 24,
+      "offset": 286,
+      "verdict": "right"
+    },
+    {
+      "id": "f047bd1c4bbaf1861bcae078fb3565afe3fd1c626a198dbd224380474e9a0517",
+      "paragraph": 14,
+      "offset": 200,
+      "verdict": "right"
+    },
+    {
+      "id": "25d7e54630d26d4f614304250f1ccdcef5cb9f9db3ca230ec3441a334186b9de",
+      "paragraph": 29,
+      "offset": 203,
+      "verdict": "right"
+    },
+    {
+      "id": "791925317ded16684c41204683097b3abfc4397acd28edace5dcbebc8de58742",
+      "paragraph": 6,
+      "offset": 359,
+      "verdict": "right"
+    },
+    {
+      "id": "42ba59de2d129fc229be70a983398d6ebfd4a2f5ce428c7551a0fd6e2301b065",
+      "paragraph": 7,
+      "offset": 205,
+      "verdict": "right"
+    },
+    {
+      "id": "4b0984c26449b556a193fa6a657946a66234db656fb39d71993caf0e5e6acdd4",
+      "paragraph": 25,
+      "offset": 311,
+      "verdict": "right"
+    },
+    {
+      "id": "8a507a12d085c8d21d5307f31c7fee0f7d9bdb4944a83ffff7c61721357e144a",
+      "paragraph": 11,
+      "offset": 457,
+      "verdict": "right"
+    },
+    {
+      "id": "7bcd3c83c5af48b05eeedab9ef5fc31b9d473316c0520138933e5aa99265d0a1",
+      "paragraph": 47,
+      "offset": 237,
+      "verdict": "right"
+    },
+    {
+      "id": "f38c90038032fdef26b91dede4f8432aac9bab768493fb8b870ad07a604decb5",
+      "paragraph": 20,
+      "offset": 64,
+      "verdict": "right"
+    },
+    {
+      "id": "44031c2bf42e644f5df9c9e7077196579e4447d96475c06fda40697a1535e6e6",
+      "paragraph": 22,
+      "offset": 126,
+      "verdict": "right"
+    },
+    {
+      "id": "c52dbf2fd5179bdc0814172bb3e45f175f969e9e8f33221658ca80e44b30f99f",
+      "paragraph": 6,
+      "offset": 415,
+      "verdict": "right"
+    },
+    {
+      "id": "bba69036fbd6461cf371b99ef523c08e6f111071936d559ed714159f408acdbb",
+      "paragraph": 34,
+      "offset": 142,
+      "verdict": "right"
+    },
+    {
+      "id": "bfa1c83d05eddc98a4d4685b232586abfe655acfc02d46575d70957e4d823d06",
+      "paragraph": 6,
+      "offset": 745,
+      "verdict": "right"
+    },
+    {
+      "id": "3bdc280af008ce2413698dc60fccd4df023522691aa4fd6038d73843b3660878",
+      "paragraph": 27,
+      "offset": 225,
+      "verdict": "right"
+    },
+    {
+      "id": "3e6543ac4e506a9bf7f2c2bc679452f77e715313d4a4b121059d0c24a148c635",
+      "paragraph": 12,
+      "offset": 118,
+      "verdict": "right"
+    },
+    {
+      "id": "4e7a14ae99ebcf387e0a1a806fd031367fad1bd545f1fdbcfec24fd1a5a394c9",
+      "paragraph": 12,
+      "offset": 217,
+      "verdict": "right"
+    },
+    {
+      "id": "9173f30d226c5eeb8b8d2da30bfe978a2abe1a98b4d6488fb7c83e430dfc8b89",
+      "paragraph": 4,
+      "offset": 406,
+      "verdict": "right"
+    },
+    {
+      "id": "a7f76171161b8c7be86ceff0997893093a2ff1b8b46ba2691419bc91c1b568f6",
+      "paragraph": 15,
+      "offset": 451,
+      "verdict": "right"
+    },
+    {
+      "id": "36b7a3a399114a32b1b321b3e3d37721cdeb3f6f35dd768c6984c97bf4621ebd",
+      "paragraph": 36,
+      "offset": 322,
+      "verdict": "right"
+    },
+    {
+      "id": "afdbed31f8ab034d5d565836227c156d5dea9a1604873ecbe8ae55da67cdbe42",
+      "paragraph": 22,
+      "offset": 154,
+      "verdict": "right"
+    },
+    {
+      "id": "80bcb1c347a02b795f5a721796467c37f712b29ca434b5dcbccbc1570b6a928d",
+      "paragraph": 7,
+      "offset": 96,
+      "verdict": "right"
+    },
+    {
+      "id": "11e18cb88021363d2545fd0278e7da07fcd02585a5971f0fbbb97719e7b1584a",
+      "paragraph": 2,
+      "offset": 97,
+      "verdict": "right"
+    },
+    {
+      "id": "f1d71f442853ee473a4a2d8b560c30b5ea5547bafeb1f0c019eab6edf581afa8",
+      "paragraph": 9,
+      "offset": 253,
+      "verdict": "right"
+    },
+    {
+      "id": "e4b48d6b14f681c70fce3138de1ca72ad7f640dc1efdd1b08ee5ce3b921c1c27",
+      "paragraph": 82,
+      "offset": 156,
+      "verdict": "right"
+    },
+    {
+      "id": "4b89550c9c37b4ce7cb2b2b554f02a1f816814789ff5ef4e01983e67422d1110",
+      "paragraph": 54,
+      "offset": 74,
+      "verdict": "right"
+    },
+    {
+      "id": "82bcdedda9b30436738d9e786807790bfc92c866ad2554df5b4d11a776e59583",
+      "paragraph": 34,
+      "offset": 126,
+      "verdict": "right"
+    },
+    {
+      "id": "5afd62b818cfad24f470b08feef72393923129dfe89d29a14bf7c2260a850883",
+      "paragraph": 47,
+      "offset": 310,
+      "verdict": "right"
+    },
+    {
+      "id": "c30f059d12dc3cec7f5768ed16eb0974e7a952b91a2e3041b32ca82b11c3b6d5",
+      "paragraph": 21,
+      "offset": 252,
+      "verdict": "right"
+    }
+  ]
+}

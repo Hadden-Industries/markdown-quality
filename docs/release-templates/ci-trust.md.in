@@ -1,53 +1,176 @@
 # CI trust and acquisition
 
-## Update GitHub Action pins
+To check a pull request in your own repository, [separate the trusted checker from the candidate](#check-a-consumer-pull-request).
+To qualify the Markdown Quality package itself, [request a full run](#request-pr-qualification).
 
-In a source checkout, `docs/release/action-versions.json` declares each external action's release tag and full commit SHA.
-After changing a catalog entry, run `node scripts/project-action-versions.mjs --write` to update the literal references and tag comments in workflows and composite actions.
-The source checks run the same drift validation as `node scripts/project-action-versions.mjs --check`.
+- [Interpret a main push](#interpret-the-main-qualification-result) and decide whether you need a new run.
+- [Verify installed results](#verify-the-installed-results) before relying on a passing summary.
+- [Keep the evidence you need](#qualification-evidence-retention) before artifacts expire.
+- [Update GitHub Action pins](#update-github-action-pins) in the producer checkout.
+
+## Check a consumer pull request
+
+Use the [CLI or public API](consumer-guide.md#library-api) for direct integration.
+For hosted checks, version {{release.version}} retains the [SHA-pinned reusable workflow](centralized-contracts.md#reusable-workflow-and-qualification-boundaries) introduced in 2.0.
+Adopt a qualified producer commit with its locked archive and workflow.
+You can do this independently of npm publication.
+
+See the [centralized contracts guide](centralized-contracts.md) for SDK inputs and report versions.
+
+Acquire the exact public tool graph from a trusted source without registry credentials.
+Fetch the candidate data tree separately.
+Use a reviewed configuration schema 4 root policy, or trusted absence for package defaults.
+Translate intended ignore-file exclusions into that policy before adoption.
+
+Ignore files have no authority over the current Markdown selector.
+Treat candidate Markdown and link targets as data.
+Keep application tooling, Git hooks and package lifecycle scripts disabled during checkout and processing.
+Never run candidate JavaScript configuration or a candidate CLI.
+The checking process must not inherit checkout write credentials, npm configuration, or OIDC issuance authority.
+Trusted policy review is required for any change to required scope or exclusions.
+
+### Approve the exact request
+
+Shared qualification requires owner approval through the protected `markdown-quality-trusted-qualification` environment before the trusted graph executes.
+
+Shared qualification requires a single `package-lock.json` at the trusted install root.
+Local dependencies must be pinned archives at relative paths within the trusted checkout.
+The lock must pin integrity for each dependency archive npm can acquire, including bundle fallbacks.
+The driver installs the committed manifest and approved lock into a private directory with lifecycle scripts disabled.
+It compares the installed checker's files with the approved core archive before importing its entry point.
+
+The driver checks required reviewers, disabled administrator bypass and this run's approval history live.
+If the environment exists without these protections, configure the protections before retrying.
+The [Actions analysis model]({{release.sourceUrl}}/.github/codeql/README.md) recognizes this approval sequence for manual workflows.
+The native rules and the requirement for zero results remain unchanged.
+
+The request summary identifies the trusted commit and profile, paired producer and candidate commit.
+Changing those inputs requires a new run and approval.
+
+### Verify a pilot merge
+
+GitHub required checks select a name or context and App identity.
+That combination cannot identify a workflow revision or event.
+App 15368 identifies GitHub Actions, including candidate-controlled jobs.
+Preserve OwlAPI's `CI / required` and WebVOWL's `WebVOWL application`, `Dependency review`, and `CodeQL gate` required checks.
+
+Before a pilot merge, the owner accepts the exact candidate head and tree and the corresponding trusted hosted run.
+Record these details.
+
+- Trusted workflow source, core and engine hashes
+- Policy and ignore-file digests and selected paths
+- Run, job and check IDs, outputs and required-status readback
+
+Any changed candidate, base policy/workflow or tool identity invalidates that acceptance.
+A same-name candidate job or green PR summary cannot substitute for this record.
+The owner enforces this manually.
+The route provides no automatic workflow-specific enforcement.
+The pilot uses no separate App, paid entitlement, write-capable status reporter, OIDC authority or new secret.
+
+Test that malformed links fail and that candidate policies and ignore files cannot change the approved scope.
+Verify that the candidate marker never executes and the checker has no credentials.
+An owner's own PR cannot establish independent human approval.
+Record any necessary integration route explicitly.
+
+Do not give publication or repository-write credentials to a PR-controlled dependency graph.
+Do not execute candidate source in an elevated `pull_request_target` job.
+Public capability archives are available to all recipients.
+Source, notice and integrity obligations still apply.
+Unqualified event isolation or a missing registry tuple blocks pilot cutover.
+
+Before pilot cutover, verify the exact public package and a fresh credential-free install.
+Check event and policy isolation and confirm the consumer accepted the changes.
+
+See [GitHub event trust](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), [public scoped publication](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/) and [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 
 ## Request PR qualification
 
-Ordinary full qualification starts when a PR targeting `main` receives `ready_for_review`, or when an operator dispatches `main-qualification.yml` on `main` with `qualification: full`.
-Selecting `installed-only` runs the packed-recipient diagnostic.
-Opening a ready PR, draft updates and later synchronization do not launch full ordinary qualification.
+For a Markdown Quality PR targeting `main`, the `ready_for_review` transition requests full qualification.
+Opening a ready PR, updating a draft or pushing more changes does not start that run.
+After the head changes, request another deliberate ready checkpoint.
+Strict acceptance prevents a previous result from authorizing the changed tree.
 
-Changed heads require another deliberate ready checkpoint; strict required acceptance prevents stale qualification from authorizing a changed tree.
-`ci.yml` freezes one matrix and coordinates the reference producer, runtime consumers, dependency review, distribution inventories and code scanning.
-The historical `native-qualification.yml` job verifies companion artifacts.
-Core-only hosted qualification requires its own protected job to authenticate the frozen WASM originals and reconcile the inventory extracted from the core archive.
+For a run on `main`, dispatch `main-qualification.yml` on that branch.
 
-`CI / acceptance` requires the complete authenticated successful inventory, both installed layouts and reference corpus evidence; skipped or missing obligations fail.
+- Choose `qualification: full` for full qualification.
+- Choose `qualification: installed-only` for a packed-recipient diagnostic.
+  This covers only the installed package checks.
+
+`ci.yml` freezes one matrix and coordinates the producer and runtime jobs.
+It also runs dependency review, distribution checks and code scanning.
+The v5 producer matches the JavaScript core and engine digest against the installed files.
+It verifies that the core has no runtime dependencies.
+
+### Verify the installed results
+
+`CI / acceptance` requires the complete authenticated successful inventory, both installed layouts and [both generated workloads](performance-qualification.md#packed-and-hosted-qualification) on each reference lane.
+Skipped or missing obligations fail.
+The trusted release contract selects the workload family.
+Reject missing, duplicate, extra, mixed or relabelled workloads even if the report names an older version.
 The policy job runs source admission before the producer builds the shared archive tuple and runs the final JSON check.
+Before packing, a source checkout may have zero JSON members from package archives.
+Once a release manifest exists, verify the exact archives and all eligible members against the package inventory.
+Keep the manifest and SBOM checks mandatory.
 Runtime consumers exercise source behavior and the same archive ID on both operating systems.
+
+If a result is missing or inconsistent, open the authenticated artifact for that platform, Node.js version and attempt.
+Check both `root` (`package-lock.json`) and `isolated` (`tooling/markdown/package-lock.json`).
+
+1. Match `package/installed.json` to the approved fixture, engine, package files and command results.
+2. Review the request, window and original receipts under both `git-qualification/sdk` and `git-qualification/cli`.
+3. For each passing schema-4 window, verify all six samples.
+   Each sample must have zero active descendants and exit code 0.
+   Check the hash of the corresponding receipt and require a completed schema 7 check of `README.md`.
+   Verify that it reports no writes and `result.exitCode` is 0.
+
+A valid upload digest alone cannot establish that the originals are complete.
+If required evidence is unavailable, obtain fresh qualification before relying on a passing result.
 
 ## Interpret the main qualification result
 
-On a main push, `main-qualification.yml` only observes hosted platform contracts and decides `REUSED` or `FULL_REQUIRED`.
-Absent, expired, foreign, malformed or mismatched proof produces `FULL_REQUIRED` with a reason and launches no full product tests.
-Direct, squash, rebase, forced and multi-merge pushes likewise require deliberate full qualification.
+On a push to `main`, `main-qualification.yml` observes the hosted platforms without starting full product tests.
 
-Reuse independently checks the ordinary same-repository merge, tree and ordered parents, workflow, current frozen matrix, actual Node/npm/Python, formatter inputs and original producing attempts.
-Changed mandatory inputs prevent reuse; a new image build within the same declared family does not erase the original image provenance.
+- `REUSED` means the observer accepted the original PR evidence for this merge.
+  Keep the original run and attempt IDs.
+- `FULL_REQUIRED` means the observer could not accept that evidence.
+  Read the reason and request full qualification on `main` when you need a new result.
+
+Absent, expired, foreign, malformed or mismatched proof produces `FULL_REQUIRED`.
+Direct, squash, rebase, forced and multi-merge pushes also require deliberate full qualification.
+
+Reuse requires a normal merge in the same repository with matching Git tree, parent order and workflow.
+Verify the matrix, actual Node.js, npm and Python versions, engine source identity and original producing attempts.
+Changed mandatory inputs prevent reuse.
+A new image build within the same declared family preserves the original image provenance.
 
 Observer reruns select only their current attempt's host probes.
-Partial reruns without a complete current probe set produce `FULL_REQUIRED`; rerun the host probes to reconsider reuse.
-Only a fully executed PR run can be the proof source; reuse records cannot form a chain.
+If a partial rerun produces `FULL_REQUIRED` because host observations are missing, rerun the complete set of host probes.
+Only a fully executed PR run can supply proof.
+Reuse records cannot form a chain.
 
-Proof and lane JSON are bounded data, uploaded through a native Actions SDK entry and acquired by immutable artifact ID with provider, size, digest and metadata readback checks.
+The native Actions SDK uploads size-limited proof and lane JSON.
+Retrieve each artifact by immutable ID and verify the provider, size, digest and metadata.
 Archive extraction rejects redirects, traversal, duplicate paths, linked members and excessive payloads before use.
-GitHub API permissions are read-only; no extra credential or publication authority is granted.
+GitHub API permissions are read-only.
+The observer receives no extra credentials or publication authority.
 
-Main observation is a reuse decision, not newly executed qualification or release proof.
-Manual `release-qualification.yml` can promote the exact archives from an authenticated ordinary merged PR whose complete qualification inputs still match.
-Its successful resolver supplies original source, formatter, runtime and corpus evidence; the fresh branch is skipped only after that admission.
+### Decide whether to reuse archives for release
+
+Main observation records a reuse decision.
+Release qualification separately verifies the original evidence.
+Run `release-qualification.yml` manually to promote eligible archives from a verified normal PR merge.
+All qualification inputs must still match.
+The resolver matches source, engine, installed layout, lock, runtime and workload evidence to the archive and platform.
+Only successful admission skips fresh qualification.
 CI retains the recipient locks and distribution inventories during the original qualification.
-Release security refreshes current alerts and advisory checks against those locks; it reuses the original exact-source CodeQL executions.
-The recipient audit retains its report and records the reviewed KaTeX exception separately.
-[Read the KaTeX audit notice](katex-advisory.md)
+Release security refreshes current alerts and advisory checks against those locks.
+It reuses the original exact-source CodeQL executions.
+The recipient audit retains its report.
 
-The original build commit stays in package identity and provenance, while separate promotion metadata authorizes the landed release commit and its signed tag.
-Changed inputs, absent or expired evidence, an unsupported merge shape or an explicit `force-fresh` request runs the fresh qualification graph.
+The package identity and provenance retain the original build commit.
+Separate promotion metadata authorizes the landed release commit and its signed tag.
+Changed inputs, missing or expired evidence, or an unsupported merge trigger fresh qualification.
+Use `force-fresh` to request it explicitly.
 Reuse never consumes another promotion record as its original proof.
 It has no publication authority.
 
@@ -57,89 +180,29 @@ The earlier [CI convergence plan]({{release.sourceUrl}}/docs/plans/2026-10-29-gi
 The artifact promotion contract above replaces its mandatory fresh release execution when reusable evidence is admitted.
 Verify hosted acceptance for the exact candidate and inspect the live governance settings before release.
 
-The package repository, OwlAPI, and WebVOWL are public, as inspected through GitHub on 2026-10-05.
-The owner selected public npm distribution after the private upload was rejected with E402.
-The core declares public access.
+## Acquire and publish the package
+
+The core declares public npm access.
 Anonymous installation of the exact archive is a required registry qualification.
 Ordinary fork pull requests need no registry credential or paid npm subscription.
-
-The direct CLI and public APIs are canonical integrations.
-Version {{release.version}} retains the public SHA-pinned reusable workflow introduced in 2.0 and described in the [centralized contracts guide](centralized-contracts.md).
-Adoption uses the latest qualified producer commit and locked archive/workflow tuple regardless of npm release status.
-The evidence below records earlier pilot and publication checks for their original versions.
-
-| Event                    | Trusted graph and policy                            | Acquisition                                     | Candidate processing                                 | Historical evidence                           |
-| ------------------------ | --------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- | --------------------------------------------- |
-| Package pull request     | Public locked dependencies and fixed WASM manifests | Public upstream inputs, no private secrets      | Package tests run without elevated authority         | Hosted package qualification passed           |
-| Pilot protected branch   | Reviewed capability release and consumer policy     | Public locked graph, lifecycle scripts disabled | Full authored scope without credentials              | Alpha.4 cutovers passed; both pilots on 1.0.3 |
-| Pilot same-repository PR | Reviewed base tooling and policy                    | Separate trusted acquisition                    | Candidate Markdown and link target tree only         | 2.0 workflow then awaited hosted proof        |
-| Pilot fork PR            | Reviewed base tooling and policy                    | Separate trusted acquisition                    | Candidate data only; no candidate scripts or graph   | 2.0 workflow then awaited hosted proof        |
-| Tool or policy update PR | Existing accepted graph until review                | New graph requires owner review                 | Never treat candidate graph or exclusions as trusted | Required review remains explicit              |
 
 Package tests and candidate/registry qualification have no registry secret or OIDC permission.
 They install with lifecycle scripts disabled and qualify both OS targets.
 The separately dispatched publisher grants OIDC issuance only to its main-restricted npm-publication job.
 
-The publisher stages the current core on the reviewed channel after verifying its exact source, archive and qualification.
+The publisher verifies the source, archive and qualification before staging the core on the reviewed channel.
 The owner inspects the privately downloaded archive and approves its acknowledged stage with interactive npm 2FA.
 For `latest`, the reference registry job on each required OS records its own readback after public archive verification.
 Moving an explicitly published pilot to stable requires a separate owner decision.
-Packed-consumer tests acquire public JavaScript dependencies before testing offline frozen-lock reinstallation and runtime execution.
+Installed-package tests acquire locked inputs, replay the frozen lock offline and verify runtime behavior.
 
-Packing, source SBOM generation and shipment inspection use the retained producer Node and npm even when invoked from a consumer lane.
-Fixture archives follow that same producer route; consumer installation, dependency-tree checks and runtime tests retain the separately provisioned floor-compatible npm.
+Packing, source SBOM generation and package inspection use the producer Node.js and npm even in a consumer job.
+Fixture archives follow that same producer route.
+Consumer installation, dependency-tree checks and runtime tests use the separately provisioned floor-compatible npm.
 
-CI passes the frozen consumer npm version into acquisition and selects that CLI for runtime-sensitive source tests as well as installed-package qualification.
+CI uses the pinned consumer npm for acquisition, runtime-specific source tests and installed-package checks.
 The source lock acquisition alone does not populate metadata for a fresh consumer install.
 Pilot qualification verifies anonymous acquisition of the exact public package family.
-
-A pilot integration must acquire the exact public tool graph from a trusted source without registry credentials and process a separately fetched candidate data tree.
-Use a reviewed configuration schema 4 root policy, or trusted absence for package defaults.
-Translate intended ignore-file exclusions into that policy before adoption.
-
-Ignore files have no authority over the current Markdown selector.
-Candidate checkout must not execute application tooling, Git hooks, package lifecycle scripts, JavaScript configuration, or a candidate CLI.
-The checking process must not inherit checkout write credentials, npm configuration, or OIDC issuance authority.
-Trusted policy review is required for any change to required scope or exclusions.
-
-The owner accepted a manual trusted-run boundary for the two pilots on 2026-10-05.
-Shared qualification now additionally requires owner approval of its exact request through the protected `markdown-quality-trusted-qualification` environment before the trusted graph executes.
-
-Shared qualification requires a single `package-lock.json` at the trusted install root.
-Local dependencies must be pinned archives at relative paths within the trusted checkout.
-The lock must pin integrity for each dependency archive npm can acquire, including bundle fallbacks.
-The driver installs the committed manifest and approved lock into a private directory with lifecycle scripts disabled.
-It compares the installed checker's files with the approved core archive before importing its entry point.
-
-Required reviewers and disabled administrator bypass are checked live, together with this workflow run's approval history; a named but unprotected environment does not authorize execution.
-The [Actions analysis model]({{release.sourceUrl}}/.github/codeql/README.md) recognizes this exact admission sequence for manual workflows while preserving the native rule inventory and unchanged zero-result release gates.
-
-The request summary identifies the reviewed trusted commit/profile and paired producer, plus the candidate commit; changing those inputs creates a new workflow run requiring approval.
-GitHub required checks select a name/context and App identity, not a workflow revision or event.
-App 15368 identifies GitHub Actions, including candidate-controlled jobs.
-Preserve OwlAPI's `CI / required` and WebVOWL's `WebVOWL application`, `Dependency review`, and `CodeQL gate` required checks.
-
-Before each pilot merge, the owner accepts the exact candidate head/tree and attributable trusted hosted run, including trusted workflow source, core and engine hashes, policy/ignore digests, selected paths, run/job/check IDs, outputs and required-status readback.
-
-Any changed candidate, base policy/workflow or tool identity invalidates that acceptance.
-A same-name candidate job or green PR summary cannot substitute for this record.
-This route provides manual owner enforcement; it does not claim automatic workflow-specific enforcement.
-The pilot trusted-run boundary creates no separate App, paid entitlement, write-capable status reporter, OIDC authority or new secret.
-
-Negative hosted probes must show malformed-link failure, candidate policy and ignore-file non-authority, candidate marker non-execution and credential absence.
-The single owner's own PR does not constitute independent human approval; any necessary integration route must be explicit and recorded.
-
-Do not give publication or repository-write credentials to a PR-controlled dependency graph.
-Do not execute candidate source in an elevated `pull_request_target` job.
-Public capability archives are available to all recipients; source/notice and integrity obligations still apply.
-Unqualified event isolation or a missing registry tuple blocks pilot cutover.
-
-The owner restored npm login and approved publish authentication on 2026-10-05.
-The private Windows upload was rejected by npm with E402, and no accessible alpha.1 version was found.
-The subsequent owner request selects public distribution and removes the paid-private-plan prerequisite.
-Pilot cutover still requires exact public tuple readback, fresh credential-free installation, event/policy isolation and accepted consumer deltas.
-
-References: [GitHub event trust](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), [public scoped publication](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/), and [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 
 ## Qualification evidence retention
 
@@ -147,34 +210,86 @@ Routine diagnostics belong in job logs and concise job summaries.
 The manual registry diagnostic uses the qualifier's existing JSON stdout and does not upload a duplicate report.
 Candidate and release-registry workflows retain their exact JSON records because the release collector consumes them.
 
-Package, performance, release-security and distribution qualification append bounded public facts to job summaries only after their gates pass.
+Package, performance, release security and distribution jobs add bounded public results to the job summary.
+Each job does so only after its checks pass.
 Job summaries present results and grant no release authority.
-Recovery readers authenticate original upload receipts and exact pilot-refusal records through the original job's native logs.
+Recovery checks the original job logs to authenticate upload receipts and exact pilot-refusal records.
 They bind each record to the producing workflow, source, run, attempt and job before using it.
 
+### Preserve performance and release evidence
+
 Performance artifacts retain all top-level JSON observations and text driver logs under their existing names and layout.
-The upload omits the copied corpus directories; the release collector never consumed those trees.
-For a matching implementation, the producer can select a retained comparison and the owner records the [reuse decision](release-operations.md#reuse-performance-evidence).
+Exclude generated staging trees from uploads.
+Keep the original receipts for each workload revision, physical inventory, policy and invocation.
+Each receipt must link the expected answer to its observed result and verdict.
+Verify compact claims against authenticated originals in the matching platform slot.
+For each measurement set, verify the report digest, recalculate the maxima and require identical result digests.
+For correctness alone verify the expected answer even without a timing artifact.
+Apply the [release rules](release-operations.md#reuse-performance-evidence) before promotion.
 
-Original receipts still contain the complete corpus manifests and identity checks needed to verify reconstruction.
-Package archives, native original license evidence, distribution and recipient SBOMs, security records, package proof/reuse transfers, and staging/recovery journals keep their existing file contracts and retention periods.
+Keep verified package archives, distribution and recipient SBOMs and security records for their full retention periods.
+The same applies to proof transfers, reuse evidence and staging and recovery journals.
 
-The reusable Markdown workflow uploads compact reports and complete content manifests, not per-sample staged source trees.
-Candidate/trusted commits, archive identities and staged digests remain in original receipts; reconstruction must verify all manifest paths, including hidden inputs.
+### Retain a shared workflow run
+
+The reusable Markdown workflow uploads compact reports and complete content manifests.
+It omits per-sample staged source trees.
+Original receipts retain candidate and trusted commits, archive identities and staged digests.
+Verify every manifest path when reconstructing a stage, including hidden inputs.
 
 See [the compact artifact contract](centralized-contracts.md#compact-hosted-artifacts).
 Fresh staging, candidate non-execution and credential boundaries remain unchanged.
-A packaging error fails the job; an uploaded partial directory is not passing qualification evidence.
+A packaging error fails the job.
+A partial upload cannot establish passing qualification.
 
 The reusable workflow takes `trusted-repository`, `trusted-commit-id`, `candidate-repository`, `candidate-commit-id`, `profile` and the Boolean `retain-qualification-evidence` inputs.
 It exposes the full identities to its steps as `MQ_TRUSTED_COMMIT_ID`, `MQ_CANDIDATE_COMMIT_ID` and `MQ_WORKFLOW_COMMIT_ID`.
-Local qualification uses the `markdown-quality-qualify-git` bin, which accepts named flags only, or the `qualifyGitMarkdown` API.
+For local qualification, use [the trusted Git checker](centralized-contracts.md#trusted-staging-and-observation) or the `qualifyGitMarkdown` API.
+Supply the approved workflow revision and verify the NDJSON stream against the expected commits and private receipts.
 
 The repository's own qualification lanes keep finite ceilings.
-An owner-requested profile with `resourceLimitMode: "unlimited"` is a distinct policy; its receipts and window record that mode rather than presenting it as a finite lane.
+An owner-requested profile with `resourceLimitMode: "unlimited"` uses a separate policy.
+Its receipts and window record that mode.
 
 Routine successes retain artifacts for 7 days, failures for 14, and explicitly selected `retain-qualification-evidence: true` runs for 30.
-GitHub supports per-artifact retention and path selection; it does not require retaining repeated source copies.
+GitHub supports per-artifact retention and path selection without repeated source copies.
 Source bundles needed for offline audit have separate retention ownership.
 Existing artifacts are not deleted or relabeled by this workflow change.
-Required-check identity limitations are documented in [GitHub ruleset troubleshooting](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules).
+
+## Update GitHub Action pins
+
+In a source checkout, `docs/release/action-versions.json` declares each external action's release tag and full commit SHA.
+After changing the catalog, run `node scripts/project-action-versions.mjs --write`.
+This updates literal references and tag comments in workflows and composite actions.
+The source checks run the same drift validation as `node scripts/project-action-versions.mjs --check`.
+
+See [GitHub ruleset troubleshooting](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules) for required-check identity limitations.
+
+## Read historical evidence
+
+Use each release's original contracts when reviewing archived results.
+The historical `native-qualification.yml` job covered native companion artifacts.
+Published 4.x proof binds WebAssembly assets.
+Keep the original native or WebAssembly licensing evidence and the separate [KaTeX audit notice](katex-advisory.md) for the reviewed 4.0.x exception.
+
+### Pilot and registry history
+
+On 2026-10-05, the package repository, OwlAPI and WebVOWL were public.
+The owner accepted manual review of the trusted run for both pilots.
+The owner also restored npm login and approved publish authentication.
+npm rejected the private Windows upload with E402, and no accessible alpha.1 version was found.
+The owner then chose public distribution, removing the paid private plan prerequisite.
+
+The following records describe the earlier pilots.
+Check the current candidate separately.
+
+- Hosted package tests used locked developer inputs and public acquisition.
+  They passed without private secrets or elevated permissions.
+- The alpha.4 protected-branch cutovers used reviewed tools and policy with a locked public graph.
+  They checked the full authored scope without credentials and with lifecycle scripts disabled.
+  Both pilots reached 1.0.3.
+- The same-repository and fork PR design required separate trusted acquisition with reviewed base tools and policy.
+  It limited candidate input to Markdown and link targets.
+  The 2.0 workflow had no hosted proof at that checkpoint.
+- Tool and policy updates retained the accepted graph pending owner review.
+  The candidate graph and exclusions carried no authority.

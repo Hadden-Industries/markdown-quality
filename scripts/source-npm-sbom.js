@@ -396,7 +396,11 @@ export async function verifyArchivedSourceNpmSbom(
             .filter(({ type }) => type === "prod")
             .map(({ name, spec }) => [name, spec]),
         ),
-        shippedMetadata.dependencies,
+        // A missing dependencies section projects to an empty production
+        // edge map. Keep explicit invalid values distinguishable.
+        Object.hasOwn(shippedMetadata, "dependencies")
+          ? shippedMetadata.dependencies
+          : {},
         "Packed JavaScript dependency declarations differ from the original producer lock",
       );
       return verifyGraph(bom, graph);

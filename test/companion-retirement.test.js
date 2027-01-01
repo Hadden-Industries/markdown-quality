@@ -69,6 +69,12 @@ const legacyOriginals = JSON.parse(
 );
 const stableVersion = "4.0.0";
 const legacyVersion = "3.0.4";
+// The simulated historical manifest and host must describe the archived
+// report bytes. A new producer pin must never relabel the originals.
+const restorePolicy = {
+  ...nodeSupport,
+  reference: JSON.parse(legacyOriginals.results.check).runtime.node,
+};
 const backendBody = Buffer.from("disposable WASM core");
 const backendDigests = archiveDigests(backendBody);
 const historyRef = "release-history-disposable-retirement";
@@ -129,7 +135,10 @@ function qualification(
 ) {
   const wasm = version === stableVersion;
   const source = versionCommit[version];
-  const matrix = { os: ["windows-latest", "ubuntu-26.04"], node: ["26.14.0"] };
+  const matrix = {
+    os: ["windows-latest", "ubuntu-26.04"],
+    node: [restorePolicy.reference],
+  };
   const names = releaseContract(version).members;
   const materials = Object.fromEntries(
     [
@@ -808,8 +817,8 @@ function fixture(t, changes = {}) {
               source: qualifiedLegacy.source,
               version: legacyVersion,
               host: {
-                node: "v" + nodeSupport.reference,
-                npm: nodeSupport.consumerNpm,
+                node: "v" + restorePolicy.reference,
+                npm: restorePolicy.consumerNpm,
                 platform: platform.split("-")[0],
                 architecture: "x64",
               },
@@ -836,7 +845,7 @@ function fixture(t, changes = {}) {
     schemaVersion: 2,
     version: stableVersion,
     source: { head: versionCommit[stableVersion], clean: true },
-    runtimePolicy: nodeSupport,
+    runtimePolicy: restorePolicy,
     archives: archiveRows(stableVersion),
   });
   const gates = pairedReleaseFixture();

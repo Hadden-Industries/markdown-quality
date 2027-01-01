@@ -4,10 +4,26 @@ export { writeOutput } from "./cli-streams.js";
 
 export function renderSummary(
   result,
-  { diagnosticLevel = "info", quiet = false } = {},
+  {
+    diagnosticLevel = "info",
+    quiet = false,
+    peers = [],
+    rootPolicy,
+    raw,
+    excluded,
+    outsideDiscovery,
+  } = {},
 ) {
   const lines = [],
     hidden = { info: 0, warning: 0 };
+  if (raw)
+    lines.push(
+      "Intrinsic GFM checks only. Filesystem-dependent checks unassessed.",
+    );
+  if (excluded)
+    lines.push(
+      "The supplied path is ordinarily excluded. Explicit check uses the supplied bytes.",
+    );
   for (const d of result.diagnostics) {
     if (
       (d.severity === "info" && diagnosticLevel !== "info") ||
@@ -17,7 +33,7 @@ export function renderSummary(
       continue;
     }
     lines.push(
-      `${terminalText(d.path)}:${d.line}:${d.column}: ${d.severity}: ${d.rule.startsWith(d.source + "/") ? d.rule : d.source + "/" + d.rule}: ${terminalText(d.message)}`,
+      `${terminalText(d.path ?? "stdin")}:${d.line}:${d.column}: ${d.severity}: ${d.rule.startsWith(d.source + "/") ? d.rule : d.source + "/" + d.rule}: ${terminalText(d.message)}`,
     );
   }
   for (const r of result.refusals)
@@ -30,6 +46,19 @@ export function renderSummary(
     lines.push(
       `${result.operation} ${result.operationStatus}; quality ${result.qualityStatus}${result.qualityBasis ? ` (${result.qualityBasis})` : ""}; ${result.document ? "supplied logical input" : result.selection.mode + " physical selection"}; ${result.selection.files.length} documents; ${result.selection.omissions.length} omitted; ${result.selection.readDependencies.length} dependencies read; ${result.writtenPaths.length} written.`,
     );
+    if (rootPolicy)
+      for (const [role, policy] of [
+        ["Root", rootPolicy],
+        ["Override", result],
+      ])
+        lines.push(
+          role +
+            " policy: " +
+            terminalText(policy.configurationOrigin.path) +
+            " (" +
+            (policy.configurationBytesSha256 ?? "verified absent") +
+            ").",
+        );
     if (result.dryRun)
       for (const record of result.documentResults)
         if (record.candidate)
@@ -37,6 +66,12 @@ export function renderSummary(
             `${terminalText(record.path)}: ${record.candidate.changed ? "changed" : "unchanged"}; ${record.candidate.inputBytes} -> ${record.candidate.outputBytes} bytes (preview).`,
           );
   }
+  for (const path of outsideDiscovery ?? [])
+    lines.push(
+      terminalText(path) + ": named target outside ordinary discovery.",
+    );
+  for (const { path, reason } of peers)
+    lines.push(terminalText(path) + ": skipped for repair (" + reason + ").");
   for (const omitted of result.selection.omissions)
     lines.push(
       `${terminalText(omitted.path)}: omitted (${omitted.reason}); not checked or repaired.`,
@@ -66,7 +101,17 @@ export function renderSummary(
     lines.push(
       `Partial repair: ${result.writtenPaths.length} confirmed writes remain applied; inspect pending files before retrying.`,
     );
-  if (result.operation === "inspect" && !quiet)
-    lines.push(JSON.stringify(result));
+  if (result.operation === "inspect" && !quiet) {
+    for (const path of result.selection.files)
+      lines.push(terminalText(path) + ": selected.");
+    if (result.configurationOrigin && !rootPolicy)
+      lines.push(
+        "Policy: " +
+          terminalText(result.configurationOrigin.path) +
+          " (" +
+          (result.configurationBytesSha256 ?? "verified absent") +
+          ").",
+      );
+  }
   return lines.length ? lines.join("\n") + "\n" : "";
 }

@@ -17,7 +17,8 @@ import {
 import { downloadEvidence } from "../scripts/download-evidence.js";
 import { native } from "../scripts/commands.js";
 import { consumer } from "./helpers.js";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { lstatSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { sameJobExecution } from "../scripts/github-job-execution.js";
@@ -26,6 +27,41 @@ import { verifyRecipientAudit as requireCleanAudit } from "../scripts/qualify-re
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { repositoryPython } from "../scripts/python-target.js";
+
+test("artifact archiver expansion respects exclusions, dotfiles and file filters", (t) => {
+  const artifactRequire = createRequire(
+    import.meta.resolve("@actions/artifact"),
+  );
+  const archiverRequire = createRequire(artifactRequire.resolve("archiver"));
+  const { file } = archiverRequire("archiver-utils");
+  const root = consumer(t, {
+    "files/one.txt": "one",
+    "files/.hidden.txt": "hidden",
+    "files/nested/two.json": "{}",
+    "files/nested/omit.txt": "excluded",
+    "files/skip/three.txt": "skipped",
+  });
+  const cwd = join(root, "files");
+  assert.deepEqual(
+    new Set(
+      file
+        .expand({ cwd, dot: true, filter: "isFile" }, [
+          "**/*",
+          "!nested/omit.txt",
+          "!skip/**",
+        ])
+        .map((path) => path.replaceAll("\\", "/")),
+    ),
+    new Set(["one.txt", ".hidden.txt", "nested/two.json"]),
+  );
+  assert.deepEqual(
+    file.expand(
+      { cwd, dot: false, filter: (path) => lstatSync(path).isFile() },
+      "*",
+    ),
+    ["one.txt"],
+  );
+});
 
 test("native archive extraction rejects unsafe inputs and preserves exact hidden-file bytes", () => {
   const result = spawnSync(

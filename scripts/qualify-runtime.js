@@ -1,11 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { validateMarkdownStream } from "../src/events.js";
+import { releaseContract } from "./release-coordinates.js";
+import { corePackage } from "./release-identity.js";
+
 /** Exercise exact output, preservation and failure contracts with the selected Node. */
 export function qualifyRuntime(cli, consumer, environment, engine) {
+  // Select the protocol from the actual executable before importing its SDK or running a probe.
+  const packageRoot = dirname(dirname(realpathSync(cli)));
+  const installed = JSON.parse(readFileSync(join(packageRoot, "package.json")));
+  assert.equal(installed.name, corePackage);
+  assert.equal(
+    realpathSync(join(packageRoot, installed.bin["markdown-quality"])),
+    realpathSync(cli),
+  );
+  const { backend } = releaseContract(installed.version);
+  assert.equal(
+    engine?.backend ?? "native",
+    backend,
+    "Runtime backend differs from installed package",
+  );
+  const current = backend === "first-party";
+  if (current) assert.equal(engine.version, installed.version);
+  // Only runtime qualification needs the comparison tool. Resolve it beside
+  // this producer even when the candidate also installs another version.
+  const schemaComparator = createRequire(import.meta.url).resolve("ajv");
   const root = mkdtempSync(join(consumer, "runtime-corpus-"));
   const formatted = [];
   const failures = [];
@@ -14,7 +44,8 @@ export function qualifyRuntime(cli, consumer, environment, engine) {
     // Sparse input: package defaults own everything except the scope exception.
     JSON.stringify({ include: ["*.md"] }),
   );
-  function run(operation, selection, status) {
+  function run(operation, selection, status, expectedWrites = []) {
+    const files = [selection].flat();
     const result = spawnSync(
       process.execPath,
       [
@@ -23,25 +54,72 @@ export function qualifyRuntime(cli, consumer, environment, engine) {
         ...(["format", "normalize"].includes(operation) ? ["--write"] : []),
         "--root",
         root,
-        "--json",
+        ...(current ? ["--ndjson", "--request-id", "runtime"] : ["--json"]),
         "--",
-        ...[selection].flat(),
+        ...files,
       ],
       {
         cwd: consumer,
         env: environment,
         timeout: 30000,
         maxBuffer: 1048576,
-        encoding: "utf8",
+        encoding: "buffer",
         windowsHide: true,
       },
     );
     assert.equal(result.error, undefined);
     assert.equal(result.status, status, result.stdout + result.stderr);
+    if (current) {
+      const events = validateMarkdownStream(result.stdout, {
+        status: result.status,
+        complete: true,
+        requestId: "runtime",
+        operation,
+        files,
+      });
+      const final = events.at(-1);
+      if (events.length > 1) assert.deepEqual(events[0].engine, engine);
+      if (status === 2) {
+        assert.equal(final.code, "INVALID_UTF8");
+        assert.equal(
+          final.type,
+          operation === "check" ? "failure" : "write-failure",
+        );
+      } else {
+        if (operation === "check")
+          assert.equal(final.type, "selection-terminal");
+        else if (status === 1) {
+          assert.equal(final.type, "write-failure");
+          assert.equal(final.code, "REPAIR_REFUSED");
+        } else assert.equal(final.type, "write-terminal");
+        assert.equal(final.contractSatisfied, status === 0);
+        assert.equal(final.qualityPassed, status === 0);
+        assert.equal(final.completeRepositoryCheck, false);
+        if (status === 1)
+          assert.ok(events.some((e) => e.type === "diagnostic"));
+      }
+      assert.deepEqual(
+        events.filter((e) => e.type === "written").map((e) => e.path),
+        expectedWrites,
+      );
+      assert.equal(final.writtenPathCount, String(expectedWrites.length));
+      return;
+    }
     const report = JSON.parse(result.stdout);
     assert.equal(report.exitCode, status);
     if (engine) assert.deepEqual(report.engine, engine);
-    return report;
+    if (operation === "format" && expectedWrites.length === 0)
+      assert.deepEqual(report.writtenPaths, []);
+    if (operation === "check" && status !== 0) {
+      assert.equal(
+        report.operationStatus,
+        status === 1 ? "completed" : "failed",
+      );
+      assert.equal(
+        report.qualityStatus,
+        status === 1 ? "findings" : "incomplete",
+      );
+    }
   }
   try {
     const publicProbe = join(root, "public-contracts.mjs");
@@ -55,8 +133,9 @@ const require=createRequire(process.argv[2]);
 const api=await import(pathToFileURL(require.resolve('@hadden-industries/markdown-quality')));
 for(const name of ['runQuality','inspectSelection','processLogicalDocument','executeQualityRequest','validateQualityResult','readExecutionProfile','compareCheckReports','stageCandidateData','qualifyGitMarkdown']) assert.equal(typeof api[name],'function',name);
 for(const name of ['processDocument','executeQuality','createResult','compareQualityReports','stageCandidate','qualifyCandidate']) assert.equal(api[name],undefined,name);
-const Ajv=require('ajv');
-for(const name of ['configuration-schema','effective-configuration-schema','result-schema','execution-schema','comparison-schema']) {
+const engine = ${JSON.stringify(engine ?? null)};
+const Ajv=require(process.argv[4]);
+for(const name of ['configuration-schema','effective-configuration-schema','result-schema','execution-schema','comparison-schema',...(engine?.backend === 'first-party' ? ['event-schema','raw-contract-schema'] : [])]) {
   const schema=JSON.parse(readFileSync(require.resolve('@hadden-industries/markdown-quality/'+name),'utf8'));
   new Ajv({strict:true}).compile(schema);
 }
@@ -70,16 +149,38 @@ assert.equal(Buffer.from(result.document.contentBase64,'base64').toString(),'Alp
 assert.deepEqual(result.writtenPaths,[]);
 assert.equal(result.operationStatus,'completed');
 assert.equal(result.qualityBasis,'candidate');
-const engine = ${JSON.stringify(engine ?? null)};
 if (engine) {
+  const firstParty = engine.backend === 'first-party';
+  assert.equal(result.schemaVersion, firstParty ? 7 : 6);
+  const profile = api.readExecutionProfile({root:process.argv[3]});
+  assert.equal(profile.schemaVersion, firstParty ? 4 : 3);
+  assert.deepEqual(profile.engine, engine);
   assert.deepEqual(result.engine, engine);
+  if (firstParty) {
+    // Resolve the installed export from the real recipient. Exercise both methods against actual CLI bytes.
+    const { validateMarkdownStream, validateMarkdownEvent } = await import(pathToFileURL(require.resolve('@hadden-industries/markdown-quality/events')));
+    const { spawnSync } = await import('node:child_process');
+    const child = spawnSync(process.execPath,[process.argv[2],'check','--stdin','--ndjson','--request-id','packed'],{
+      input:'Plain prose.\\n',cwd:process.argv[3],timeout:15000,windowsHide:true
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status,0,String(child.stderr));
+    const options = {status:child.status,complete:true,requestId:'packed',operation:'check'};
+    const events = validateMarkdownStream(child.stdout,options);
+    for(const event of events) validateMarkdownEvent(event);
+    assert.deepEqual(events[0].engine,engine);
+    assert.equal(events.at(-1).type,'terminal');
+    assert.equal(events.at(-1).findingCount,'0');
+    assert.throws(()=>validateMarkdownEvent({...events[0],unexpected:true}));
+    assert.throws(()=>validateMarkdownStream(child.stdout,{...options,status:1}));
+  }
   console.log(JSON.stringify(result.engine));
 }
 `,
     );
     const publicExecution = spawnSync(
       process.execPath,
-      [publicProbe, cli, root],
+      [publicProbe, cli, root, schemaComparator],
       { env: environment, timeout: 30000, encoding: "utf8", windowsHide: true },
     );
     assert.equal(
@@ -135,14 +236,19 @@ if (engine) {
         fixture.source,
         "Check wrote input",
       );
-      run("format", fixture.name, 0);
+      run(
+        "format",
+        fixture.name,
+        0,
+        fixture.source === fixture.expected ? [] : [fixture.name],
+      );
       assert.equal(
         readFileSync(path, "utf8"),
         fixture.expected,
         "Runtime formatting differs from oracle",
       );
       run("check", fixture.name, 0);
-      assert.deepEqual(run("format", fixture.name, 0).writtenPaths, []);
+      run("format", fixture.name, 0);
       assert.equal(
         readFileSync(path, "utf8"),
         fixture.expected,
@@ -169,18 +275,9 @@ if (engine) {
       const name = fixture.name + ".md";
       const path = join(root, name);
       writeFileSync(path, fixture.source);
-      const report = run("check", name, fixture.status);
-      assert.equal(
-        report.operationStatus,
-        fixture.status === 1 ? "completed" : "failed",
-      );
-      assert.equal(
-        report.qualityStatus,
-        fixture.status === 1 ? "findings" : "incomplete",
-      );
+      run("check", name, fixture.status);
       assert.deepEqual(readFileSync(path), fixture.source);
-      const refused = run("format", name, fixture.status);
-      assert.deepEqual(refused.writtenPaths, []);
+      run("format", name, fixture.status);
       assert.deepEqual(
         readFileSync(path),
         fixture.source,
@@ -210,14 +307,14 @@ if (engine) {
         readFileSync(join(root, fixture.name), "utf8"),
         fixture.source,
       );
-    run("format", names, 0);
+    run("format", names, 0, names);
     for (const fixture of grouped)
       assert.equal(
         readFileSync(join(root, fixture.name), "utf8"),
         fixture.expected,
       );
     run("check", names, 0);
-    assert.deepEqual(run("format", names, 0).writtenPaths, []);
+    run("format", names, 0);
     return {
       node: process.version,
       ...(engine ? { engine: observedEngine } : {}),

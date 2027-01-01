@@ -3,10 +3,7 @@
 // anchor impact, the bounded reverse-reference inventory and dependent fragment edits
 // within the selected write set. Nothing here writes; the operation owner admits the
 // complete proposed batch before any replacement.
-import { parse } from "./analysis.js";
 import { collectAnchors } from "./anchors.js";
-import { decode, exceeds, fail } from "./contracts.js";
-import { readDocument } from "./documents.js";
 import { htmlFacts, htmlPosition } from "./html-policy.js";
 import { parseLocalTarget, resolveLocalPath } from "./local-links.js";
 import {
@@ -67,37 +64,52 @@ function fragmentSpan(text, node, rawFragment) {
 }
 
 /** Prepare every member's normalization and, when generated anchors change, the
- * dependent fragment edits. Returns per-member plans plus batch-level refusals and
- * the reverse-inventory observations that must be rechecked before success or writes.
+ * dependent fragment edits. The caller supplies original trees for check-only peers
+ * and owns the inventory and dependency observations through publication.
  */
 export function prepareNormalizeBatch(context, members, options) {
   const { root, config } = context;
+  const { checkpoint } = options;
   const syntax = config.syntax;
   const refusals = [];
   const plans = new Map();
+  let changes = 0;
+  // As in JSON Quality v2.0.0 native-normalization.js, charge before
+  // retaining a patch. Markdown adds dependent fragments after prose.
+  const admitChange = options.admitTransform
+    ? () => options.admitTransform("maximumNormalizationChanges", ++changes)
+    : undefined;
   for (const member of members) {
-    const plan = prepareNormalization(member.text, syntax);
+    checkpoint?.();
+    const plan = prepareNormalization(
+      member.text,
+      syntax,
+      admitChange,
+      checkpoint,
+    );
     for (const refusal of plan.refusals)
       refusals.push({ ...refusal, path: member.path });
     plans.set(member.path, { ...member, ...plan, fragmentEdits: [] });
   }
   const anchors = [];
-  for (const plan of plans.values())
+  for (const plan of plans.values()) {
+    checkpoint?.();
     if (plan.candidate)
       anchors.push(...anchorChanges(plan.path, plan.tree, plan.candidate));
+  }
   const result = {
     plans,
     refusals,
     anchorChanges: anchors,
-    observations: [],
     inventoriedDocuments: 0,
   };
   if (!anchors.length || refusals.length) return result;
   if (!options.updateLinks) {
     refusals.push({
       code: "ANCHOR_CHANGE_REQUIRES_UPDATE_LINKS",
-      message:
-        "Normalization changes generated heading anchors; review the anchor changes and rerun with --update-links to permit them.",
+      message: context.raw
+        ? "Normalization changes anchors. Supply a policy-aware --stdin-filepath and --update-links to check incoming references."
+        : "Normalization changes generated heading anchors; review the anchor changes and rerun with --update-links to permit them.",
       path: anchors[0].path,
       line: anchors[0].sourceLine,
       column: anchors[0].sourceColumn,
@@ -107,6 +119,7 @@ export function prepareNormalizeBatch(context, members, options) {
   // Original inventories identify the particular target heading for every reference.
   const changed = new Map();
   for (const change of anchors) {
+    checkpoint?.();
     if (!changed.has(change.path))
       changed.set(change.path, {
         inventory: collectAnchors(plans.get(change.path).tree),
@@ -114,37 +127,20 @@ export function prepareNormalizeBatch(context, members, options) {
       });
     changed.get(change.path).byOrdinal.set(change.headingOrdinal, change);
   }
-  const budgets = config.analyzerLimits;
+  checkpoint?.();
   const paths = options.listReverseInventory();
   result.inventoriedDocuments = paths.length;
   for (const path of paths) {
-    let text, tree;
+    checkpoint?.();
     const member = plans.get(path);
-    if (member) ({ text, tree } = member);
-    else {
-      if (
-        exceeds(
-          result.observations.length + 1,
-          budgets.maxReadDependencyDocuments,
-        )
-      )
-        fail(
-          "DEPENDENCY_LIMIT",
-          "Reverse-reference inventory exceeds maxReadDependencyDocuments.",
-        );
-      const { bytes, observation } = readDocument(root, path, budgets, {
-        allowHardLinks: false,
-      });
-      options.admitBytes(bytes.length);
-      text = decode(bytes);
-      tree = parse(text, syntax);
-      result.observations.push(observation);
-    }
+    const tree = member?.tree ?? options.readTree(path);
     const visit = (node) => {
+      checkpoint?.();
       if (["code", "inlineCode", "yaml", "toml", "json"].includes(node.type))
         return;
       if (node.type === "html") {
         for (const href of htmlFacts(node.value).hrefs) {
+          checkpoint?.();
           const target = targetPath(root, path, href.href, config.links);
           const impact = target && changed.get(target.path);
           if (impact && target.fragment !== null) {
@@ -182,7 +178,7 @@ export function prepareNormalizeBatch(context, members, options) {
                 column: at.column,
               });
             else {
-              const span = fragmentSpan(text, node, target.rawFragment);
+              const span = fragmentSpan(member.text, node, target.rawFragment);
               if (!span)
                 refusals.push({
                   code: "UNREPRESENTABLE_FRAGMENT_EDIT",
@@ -192,7 +188,8 @@ export function prepareNormalizeBatch(context, members, options) {
                   line: at.line,
                   column: at.column,
                 });
-              else
+              else {
+                admitChange?.();
                 member.fragmentEdits.push({
                   ...span,
                   replacement: encodeFragment(
@@ -207,6 +204,7 @@ export function prepareNormalizeBatch(context, members, options) {
                     ) + encodeFragment(target.rawFragment, change.newAnchor),
                   offset: node.position.start.offset,
                 });
+              }
             }
           }
         }
@@ -217,15 +215,18 @@ export function prepareNormalizeBatch(context, members, options) {
   }
   if (refusals.length) return result;
   for (const plan of plans.values()) {
+    checkpoint?.();
     if (!plan.fragmentEdits.length) continue;
-    const combined = applyEdits(plan.text, [
-      ...plan.edits,
-      ...plan.fragmentEdits,
-    ]);
+    const combined = applyEdits(
+      plan.text,
+      [...plan.edits, ...plan.fragmentEdits],
+      checkpoint,
+    );
     if (combined.refusal) {
       refusals.push({ ...combined.refusal, path: plan.path });
       continue;
     }
+    checkpoint?.();
     const verified = verifyNormalization(
       plan.tree,
       combined.output,

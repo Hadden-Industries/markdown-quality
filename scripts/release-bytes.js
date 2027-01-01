@@ -37,8 +37,15 @@ export function verifyArchiveBytes(bytes, archive) {
 
 /** Read the committed producer inputs that a current archive explicitly retains. */
 export function readDeclaredProducerInputs(release, directory) {
-  if (release.sourcePackageFilename === undefined) return [];
-  assert.equal(release.schemaVersion, 2);
+  if (release.sourcePackageFilename === undefined) {
+    assert.notEqual(
+      release.schemaVersion,
+      3,
+      "Missing first-party producer originals",
+    );
+    return [];
+  }
+  assert.ok([2, 3].includes(release.schemaVersion));
   assert.equal(release.sourcePackageFilename, "build-package.json");
   return Object.entries({
     "build-package.json": release.sourcePackageDigest,

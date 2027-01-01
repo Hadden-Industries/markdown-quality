@@ -26,9 +26,12 @@ test("browser imports reject the SDK while published resources remain resolvable
         await assert.rejects(import("@hadden-industries/markdown-quality"), {
           code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
         });
+        await assert.rejects(import("@hadden-industries/markdown-quality/events"), {
+          code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+        });
         for (const name of [
           "configuration-schema", "result-schema", "effective-configuration-schema",
-          "comparison-schema", "execution-schema",
+          "comparison-schema", "execution-schema","event-schema","raw-contract-schema",
         ]) {
           const { default: schema } = await import(
             "@hadden-industries/markdown-quality/" + name,

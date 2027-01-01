@@ -9,11 +9,12 @@ import {
   rmSync,
   statSync,
   lstatSync,
+  readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
-import { npmCommand } from "./commands.js";
+import { npmCliPath, npmCommand } from "./commands.js";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseProvenance } from "./provenance.js";
@@ -22,12 +23,19 @@ import {
   readRegistryLatest,
   waitForRegistryIntegrity,
 } from "./wait-registry-integrity.js";
-import { qualifyRuntime } from "./qualify-runtime.js";
-import { qualifyMinimalConsumer } from "./qualify-minimal-consumer.js";
+import { runtimeIdentity } from "../src/result-construction.js";
+import { nodeSupport } from "./node-matrix.js";
 import {
-  createMeasuredCorpusEvidence,
-  encodeConsumerLayoutReport,
-} from "./ci-consumer.js";
+  projectGeneratedCorpusEvidence,
+  verifyGeneratedSamples,
+} from "./generated-corpus-evidence.js";
+import { validateMarkdownStream } from "../src/events.js";
+import { qualifyRuntime } from "./qualify-runtime.js";
+import {
+  layoutNpmEnvironment,
+  qualifyMinimalConsumer,
+} from "./qualify-minimal-consumer.js";
+import { encodeConsumerLayoutReport } from "./ci-consumer.js";
 import {
   installedLayoutContext,
   readInstalledLayoutEvidence,
@@ -37,8 +45,16 @@ import { bindRecipientSbom } from "./distribution-sbom.js";
 import { recipientOrigin } from "./distribution-recipient-origin.js";
 import { reportCiResult } from "./ci-result.js";
 import { repositoryPython, supportsPython } from "./python-target.js";
-import { verifyReleaseManifestMembership } from "./release-coordinates.js";
-import { verifyWasmAssets } from "./core-package-stage.js";
+import {
+  requiresCorpusMeasurements,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import {
+  assertFirstPartyDependencies,
+  verifyWasmAssets,
+} from "./core-package-stage.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
+import { verifyFirstPartyConsumerLock } from "./frozen-core-inputs.js";
 import { corePackage, nativeReleasePlatforms } from "./release-identity.js";
 
 const { values, positionals } = parseArgs({
@@ -56,7 +72,6 @@ const { values, positionals } = parseArgs({
     "recovery-origins-sha256": { type: "string" },
     "retained-only": { type: "boolean", default: false },
     "native-only": { type: "boolean", default: false },
-    "performance-corpora": { type: "string" },
     "performance-output": { type: "string" },
     "corpus-check-only": { type: "boolean", default: false },
     "layout-output": { type: "string" },
@@ -70,16 +85,14 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
 });
 assert.ok(positionals.length <= 1);
-const corpusInput = values["performance-corpora"];
 const corpusOutput = values["performance-output"];
 const corpusCheckOnly = values["corpus-check-only"];
-assert.equal(Boolean(corpusInput), Boolean(corpusOutput));
 assert.ok(
-  !corpusCheckOnly || corpusInput,
-  "Corpus checks need an input and output directory",
+  !corpusCheckOnly || corpusOutput,
+  "Corpus checks need an output directory",
 );
 assert.ok(
-  !corpusInput || values.archives,
+  !corpusOutput || values.archives,
   "Corpus qualification requires frozen transported candidate archives",
 );
 const boundedFile = (path, maximum) => releaseBytes(path, maximum);
@@ -96,11 +109,17 @@ assert.match(source, /^[a-f0-9]{40}$/u);
 const contract = verifyReleaseManifestMembership(expected, expected.version, {
   allowUnversionedNative: true,
 });
-const wasm = contract.kind === "core-only";
+const coreOnly = contract.kind === "core-only";
+const wasm = contract.backend === "wasm";
+const firstParty = contract.backend === "first-party";
 const expectedEngine = wasm
   ? snapperEngineIdentityFor(expected.wasm)
-  : undefined;
-if (wasm) {
+  : firstParty
+    ? expected.engine
+    : undefined;
+if (firstParty)
+  verifyFirstPartyArchiveInventory(expected, expected.archives[0].files);
+if (coreOnly) {
   assert.equal(
     values["native-only"],
     false,
@@ -108,6 +127,21 @@ if (wasm) {
   );
 }
 const archives = values.archives ? resolve(values.archives) : null;
+const referenceCandidate =
+  firstParty &&
+  Boolean(archives) &&
+  process.versions.node === nodeSupport.reference;
+assert.equal(
+  Boolean(corpusOutput),
+  referenceCandidate,
+  "Only a transported first-party reference candidate requires --performance-output",
+);
+if (referenceCandidate)
+  assert.equal(
+    corpusCheckOnly,
+    !requiresCorpusMeasurements(expected.version),
+    "Incorrect generated workload mode for this release",
+  );
 assert.equal(
   Boolean(values["installed-evidence"]),
   Boolean(values["frozen-consumer"]),
@@ -122,6 +156,39 @@ const installedContext = values["installed-evidence"]
 if (installedContext)
   assert.equal(installedContext.release.version, expected.version);
 const digest = (data) => createHash("sha256").update(data).digest("hex");
+
+/** Reconcile actual installed file names as well as their individually observed bytes. */
+function verifyInstalledFirstPartyMembers(directory, files) {
+  assert.ok(
+    lstatSync(directory).isDirectory(),
+    "First-party installation requires a real core directory",
+  );
+  const relativePaths = [];
+  const pending = [directory];
+  while (pending.length) {
+    const parent = pending.pop();
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
+      const path = join(parent, entry.name);
+      if (entry.isDirectory()) {
+        assert.notEqual(
+          entry.name.toLowerCase(),
+          "node_modules",
+          "First-party core has nested dependencies",
+        );
+        pending.push(path);
+      } else {
+        const name = relative(directory, path).split(sep).join("/");
+        assert.ok(entry.isFile(), `Non-regular installed member: ${name}`);
+        relativePaths.push(name);
+      }
+    }
+  }
+  assert.deepEqual(
+    relativePaths.sort(),
+    files.map(({ path }) => path).sort(),
+    "Installed first-party inventory differs",
+  );
+}
 const originBytes = values["publication-origins"]
   ? boundedFile(resolve(values["publication-origins"]), 1_048_576)
   : null;
@@ -153,7 +220,9 @@ assert.ok(
 );
 assert.ok(!values["native-only"] || (values.provenance && publicationOrigins));
 assert.ok(!(values["retained-only"] && values["native-only"]));
-assert.ok(!corpusInput || (!values["retained-only"] && !values["native-only"]));
+assert.ok(
+  !corpusOutput || (!values["retained-only"] && !values["native-only"]),
+);
 assert.ok(
   values["recovery-run"] ||
     (!values["recovery-attempt"] && !values["recovery-origins-sha256"]),
@@ -256,30 +325,12 @@ try {
     const home = join(temporary, `home-${layout}`);
     mkdirSync(install, { recursive: true });
     mkdirSync(home);
-    const config = join(home, "npmrc");
+    const environment = layoutNpmEnvironment(home, process.env);
+    if (coreOnly) environment.NPM_CONFIG_OMIT = "optional";
     writeFileSync(
-      config,
+      environment.NPM_CONFIG_USERCONFIG,
       "registry=https://registry.npmjs.org/\nignore-scripts=true\naudit=false\nfund=false\n",
     );
-    const environment = {};
-    for (const name of [
-      "SystemRoot",
-      "SYSTEMROOT",
-      "WINDIR",
-      "TEMP",
-      "TMP",
-      "PATH",
-      "Path",
-    ])
-      if (process.env[name]) environment[name] = process.env[name];
-    Object.assign(environment, {
-      HOME: home,
-      USERPROFILE: home,
-      NPM_CONFIG_USERCONFIG: config,
-      NPM_CONFIG_GLOBALCONFIG: join(home, "global-npmrc"),
-      NPM_CONFIG_CACHE: join(home, "cache"),
-      ...(wasm ? { NPM_CONFIG_OMIT: "optional" } : {}),
-    });
     writeFileSync(environment.NPM_CONFIG_GLOBALCONFIG, "");
     writeFileSync(
       join(install, "package.json"),
@@ -300,7 +351,7 @@ try {
                   )
                 : expected.version,
             },
-        ...(archives && !wasm
+        ...(archives && !coreOnly
           ? {
               optionalDependencies: Object.fromEntries(
                 expected.archives
@@ -329,6 +380,7 @@ try {
     );
     const lockBytes = readFileSync(join(install, "package-lock.json"));
     const lock = JSON.parse(lockBytes);
+    if (firstParty) verifyFirstPartyConsumerLock(lock, corePackage);
     if (values["security-output"]) {
       const security = resolve(values["security-output"]);
       mkdirSync(security, { recursive: true });
@@ -383,6 +435,10 @@ try {
         assert.equal(metadata.publishConfig.access, "public");
         assert.equal(metadata.license, "AGPL-3.0-only");
         assert.equal(metadata.version, expected.version);
+        if (firstParty) {
+          assertFirstPartyDependencies(metadata);
+          verifyInstalledFirstPartyMembers(directory, archive.files);
+        }
         if (wasm) {
           toolManifestSha256 = digest(
             readFileSync(join(directory, "assets/tool-manifest.json")),
@@ -407,10 +463,11 @@ try {
           const bytes = readFileSync(join(directory, file.path));
           const sha256 = digest(bytes);
           assert.equal(sha256, file.sha256, archive.package + "/" + file.path);
-          if (wasm) assert.equal(bytes.length, file.size);
+          if (coreOnly) assert.equal(bytes.length, file.size);
           return { path: file.path, size: bytes.length, sha256 };
         });
-        if (wasm) observedCoreFiles = observed;
+        if (firstParty) verifyFirstPartyArchiveInventory(expected, observed);
+        if (coreOnly) observedCoreFiles = observed;
       }
     };
     verifyFiles();
@@ -435,7 +492,10 @@ try {
         nativeAudit: audit,
       });
     }
-    let run, runtimeQualification, dependencyOnlyConsumer, observedEngine;
+    let checkSmokeDocument,
+      runtimeQualification,
+      dependencyOnlyConsumer,
+      observedEngine;
     if (includesCore) {
       // Dependency-only consumer: no policy file, wrapper or script; package
       // defaults and hard operational boundaries own the scope.
@@ -452,7 +512,7 @@ try {
       };
       for (const name of ["SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"])
         if (process.env[name]) runtimeEnvironment[name] = process.env[name];
-      run = (mode) => {
+      const run = (mode) => {
         const result = spawnSync(
           process.execPath,
           [
@@ -461,38 +521,81 @@ try {
             ...(mode === "format" ? ["--write"] : []),
             "--root",
             consumer,
-            "--json",
+            ...(firstParty
+              ? ["--ndjson", "--request-id", "registry", "--", "a.md"]
+              : ["--json"]),
           ],
           {
             cwd: temporary,
             env: runtimeEnvironment,
             timeout: 30000,
             maxBuffer: 1048576,
-            encoding: "utf8",
+            encoding: "buffer",
             windowsHide: true,
           },
         );
+        assert.ifError(result.error);
         assert.equal(result.status, 0, result.stdout + result.stderr);
+        if (firstParty) {
+          const events = validateMarkdownStream(result.stdout, {
+            status: result.status,
+            complete: true,
+            requestId: "registry",
+            operation: mode,
+            files: ["a.md"],
+          });
+          const opening = events[0];
+          const final = events.at(-1);
+          assert.equal(opening.engine.version, expected.version);
+          assert.deepEqual(
+            opening.engine,
+            expectedEngine,
+            "CLI engine differs from the transported manifest",
+          );
+          assert.equal(opening.configurationOrigin.kind, "default-absent");
+          assert.equal(opening.completeRepositoryCheck, false);
+          assert.deepEqual(
+            events
+              .filter((e) => e.type === "source")
+              .map((e) => [e.path, e.sha256]),
+            [["a.md", createHash("sha256").update(original).digest("hex")]],
+          );
+          assert.equal(
+            final.type,
+            mode === "format" ? "write-terminal" : "selection-terminal",
+          );
+          assert.equal(final.findingCount, "0");
+          assert.equal(final.writtenPathCount, "0");
+          assert.equal(final.qualityPassed, true);
+          assert.equal(final.contractSatisfied, true);
+          return opening.engine;
+        }
         const report = JSON.parse(result.stdout);
         assert.equal(report.package.version, expected.version);
         assert.equal(report.operationStatus, "completed");
         assert.equal(report.qualityStatus, "clean");
         assert.equal(report.configurationOrigin.kind, "default-absent");
-        if (wasm)
+        if (coreOnly)
           assert.deepEqual(
             report.engine,
             expectedEngine,
             "CLI engine differs from the transported manifest",
           );
-        return report;
+        if (mode === "check")
+          assert.deepEqual(report.selection.files, ["a.md"]);
+        else assert.deepEqual(report.writtenPaths, []);
+        return report.engine;
       };
-      const checked = run("check");
-      observedEngine = checked.engine;
-      assert.deepEqual(checked.selection.files, ["a.md"]);
+      checkSmokeDocument = () => {
+        const observed = run("check");
+        assert.deepEqual(readFileSync(document), Buffer.from(original));
+        return observed;
+      };
+      observedEngine = checkSmokeDocument();
+      run("format");
       assert.equal(readFileSync(document, "utf8"), original);
       run("format");
       assert.equal(readFileSync(document, "utf8"), original);
-      assert.deepEqual(run("format").writtenPaths, []);
       runtimeQualification = qualifyRuntime(
         cli,
         consumer,
@@ -503,8 +606,12 @@ try {
       dependencyOnlyConsumer = qualifyMinimalConsumer({
         install,
         root: consumer,
-        environment: { ...process.env, ...runtimeEnvironment },
+        environment,
+        npmCli: process.env.MARKDOWN_QUALITY_CONSUMER_NPM ?? npmCliPath(),
+        expectedEngine,
       });
+      // The corpus clears fixture inputs. Reinstall must preserve this document.
+      writeFileSync(document, original, { flag: "wx" });
     }
     npmCommand(
       [
@@ -522,8 +629,9 @@ try {
       lockBytes,
     );
     verifyFiles();
-    if (includesCore) run("check");
-    if (includesCore && layout === "root" && corpusInput) {
+    if (includesCore) checkSmokeDocument();
+    let producerHost;
+    if (includesCore && layout === "root" && corpusOutput) {
       const python = repositoryPython();
       const probe = spawnSync(
         python,
@@ -541,19 +649,19 @@ try {
         supportsPython(actualPython),
         "Corpus Python is outside the approved stable policy",
       );
+      producerHost = { runtime: runtimeIdentity(), python: actualPython };
       const observed = spawnSync(
         python,
         [
           fileURLToPath(new URL("./qualify-performance.py", import.meta.url)),
           "--node",
           process.execPath,
-          "--cli",
-          join(
-            install,
-            "node_modules/@hadden-industries/markdown-quality/src/cli.js",
-          ),
-          "--corpora",
-          resolve(corpusInput),
+          "--package-root",
+          join(install, "node_modules/@hadden-industries/markdown-quality"),
+          "--engine",
+          JSON.stringify(expectedEngine),
+          "--source",
+          JSON.stringify(expected.source),
           "--output",
           resolve(corpusOutput),
           ...(corpusCheckOnly ? ["--correctness-only"] : []),
@@ -565,49 +673,22 @@ try {
         join(resolve(corpusOutput), "qualification.json"),
         64 * 1024 * 1024,
       );
-      let corpusReport;
-      if (corpusCheckOnly) {
-        corpusReport = JSON.parse(reportBytes);
-        assert.equal(corpusReport.mode, "correctness");
-        corpusCorrectness = {
-          schemaVersion: corpusReport.schemaVersion,
-          python: actualPython,
-          corpora: Object.fromEntries(
-            Object.entries(corpusReport.corpora).map(([name, result]) => {
-              assert.equal(result.observations.length, 1);
-              const [observation] = result.observations;
-              assert.equal(observation.timedOut, false);
-              assert.equal(observation.activeDescendants, 0);
-              return [
-                name,
-                {
-                  completeDiagnosticAndSelectedSourceParity:
-                    result.completeDiagnosticAndSelectedSourceParity,
-                  manifestSha256: result.manifest.sha256,
-                  incumbentResultSha256WithoutVersion:
-                    result.incumbentResultSha256WithoutVersion,
-                  ...(Object.hasOwn(
-                    result,
-                    "reviewedDiagnosticAdditionsSha256",
-                  ) && {
-                    reviewedDiagnosticAdditionsSha256:
-                      result.reviewedDiagnosticAdditionsSha256,
-                  }),
-                  resultSha256: observation.resultSha256,
-                },
-              ];
-            }),
-          ),
-        };
-      } else {
-        const subject = {
-          version: expected.version,
-          node: process.version,
-          platform,
-          wasmSha256: expectedEngine?.wasmSha256,
-        };
-        ({ performance: performanceEvidence, report: corpusReport } =
-          createMeasuredCorpusEvidence(reportBytes, subject, actualPython));
+      const corpusReport = projectGeneratedCorpusEvidence(reportBytes, {
+        ...producerHost,
+        version: expected.version,
+        node: process.version,
+        platform,
+        mode: corpusCheckOnly ? "correctness" : "measured",
+        engine: expectedEngine,
+        source: expected.source,
+        archiveSha256: expected.archives[0].sha256,
+      });
+      if (corpusCheckOnly) corpusCorrectness = corpusReport;
+      else {
+        verifyGeneratedSamples(corpusReport, (name, maximum) =>
+          boundedFile(join(resolve(corpusOutput), name), maximum),
+        );
+        performanceEvidence = corpusReport;
       }
       for (const [corpus, result] of Object.entries(corpusReport.corpora))
         reportCiResult(
@@ -616,7 +697,7 @@ try {
             Status: "passed",
             Corpus: corpus,
             Samples: result.observations.length,
-            "Complete parity": result.completeDiagnosticAndSelectedSourceParity,
+            "Complete result verified": result.completeResultVerified,
             ...(!corpusCheckOnly && {
               "Observed maximum (ms)": result.observedP95Ms,
               "Peak process tree (bytes)": result.peakTreeBytes,
@@ -624,7 +705,7 @@ try {
           },
         );
     }
-    if (wasm && values["security-output"]) {
+    if (coreOnly && values["security-output"]) {
       const directory = resolve(values["security-output"]);
       const basename = layout + "-sbom.cdx.json";
       const bomBytes = boundedFile(join(directory, basename), 8 * 1024 * 1024);
@@ -654,12 +735,14 @@ try {
     }
     const layoutRecord = {
       layout,
+      ...producerHost,
       platform,
       installedVersion: expected.version,
       allInstalledFileHashesVerified: true,
       lockSha256: digest(lockBytes),
       lifecycleScripts: "disabled",
-      ...(wasm && { engine: observedEngine, toolManifestSha256 }),
+      ...(coreOnly && { engine: observedEngine }),
+      ...(wasm && { toolManifestSha256 }),
       ...(installedContext && {
         installedQualification: readInstalledLayoutEvidence(
           layout,
@@ -728,7 +811,7 @@ try {
   };
   if (values["latest-origins-sha"]) {
     assert.ok(
-      wasm && values.provenance && !archives && !values["retained-only"],
+      coreOnly && values.provenance && !archives && !values["retained-only"],
     );
     assert.equal(publicationOrigins.decision.channel, "latest");
     assert.equal(report.manifestSha256, process.env.MANIFEST_SHA);

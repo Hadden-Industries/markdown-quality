@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readEvents, records, paths } from "./cli-events.js";
 import test from "node:test";
+import { fixtureGit } from "./fixture-git.js";
 import assert from "node:assert/strict";
 import {
   cpSync,
@@ -16,6 +18,11 @@ import { spawnSync, spawn } from "node:child_process";
 import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import { consumer, fixtureCommandTimeoutMs } from "./helpers.js";
+import {
+  capturedInputManifest,
+  createPublishedCheckReport,
+  readPublishedResultSchema,
+} from "./published-check-fixture.js";
 import { admitCli } from "../src/cli-admission.js";
 import {
   runQuality,
@@ -24,7 +31,7 @@ import {
   validateQualityResult,
   compareCheckReports,
 } from "../src/quality.js";
-import { admitCheckEvidence } from "../src/result-validation.js";
+
 import {
   syncPackageVersions,
   checkPackageVersions,
@@ -36,7 +43,7 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function invoke(root, args, input) {
   const child = spawnSync(process.execPath, [cli, ...args, "--root", root], {
     input,
-    encoding: "utf8",
+    encoding: args.includes("--ndjson") ? null : "utf8",
     timeout: fixtureCommandTimeoutMs,
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
@@ -44,15 +51,69 @@ function invoke(root, args, input) {
   assert.equal(child.error, undefined, String(child.error));
   return child;
 }
-test("lightweight discovery and imports need no operation, policy, native tool or stdin", (t) => {
+for (const [command, options, original, expected] of [
+  ["format", [], "_text_\n", "*text*\n"],
+  [
+    "normalize",
+    ["--update-links", "--quiet"],
+    "# Cafe\u0301\n",
+    "# Caf\u00e9\n",
+  ],
+])
+  test(command + " reserves exact human output before writing", (t) => {
+    const root = consumer(t, { "a.md": original });
+    const path = join(root, "a.md");
+    const args = [command, "--write", ...options, "a.md"];
+    const baseline = invoke(root, args);
+    assert.equal(baseline.status, 0, baseline.stderr);
+    assert.equal(readFileSync(path, "utf8"), expected);
+    assert.match(
+      baseline.stderr,
+      command === "format" ? /1 written/u : /External backlinks/u,
+    );
+    const bytes = Buffer.byteLength(baseline.stderr);
+    for (const limit of [bytes, bytes - 1, 1]) {
+      writeFileSync(path, original);
+      const child = invoke(root, [
+        ...args,
+        "--max-tool-output-bytes",
+        String(limit),
+      ]);
+      assert.equal(child.status, limit === bytes ? 0 : 2, child.stderr);
+      assert.equal(
+        readFileSync(path, "utf8"),
+        limit === bytes ? expected : original,
+      );
+      assert.equal(child.stdout, "");
+      assert.ok(Buffer.byteLength(child.stderr) <= limit);
+      if (limit === bytes) assert.equal(child.stderr, baseline.stderr);
+    }
+    if (command === "format") {
+      const quiet = invoke(root, [
+        ...args,
+        "--quiet",
+        "--max-tool-output-bytes",
+        "1",
+      ]);
+      assert.equal(quiet.status, 0, quiet.stderr);
+      assert.equal(quiet.stderr, "");
+      assert.equal(readFileSync(path, "utf8"), expected);
+    }
+  });
+function lightweightConsumer(t) {
   const root = consumer(t, { ".markdown-quality.json": "invalid" });
   mkdirSync(join(root, "src"));
   for (const name of [
     "cli.js",
     "cli-admission.js",
+    "event-contract.js",
+    "cli-controls.js",
+    "analyzer-limits.js",
+    "canonical-path.js",
     "cli-streams.js",
     "cli-output-worker.js",
     "execution-defaults.js",
+    "execution-deadline.js",
     "qualify-git-cli.js",
   ])
     cpSync(join(repository, "src", name), join(root, "src", name));
@@ -60,12 +121,24 @@ test("lightweight discovery and imports need no operation, policy, native tool o
     join(root, "package.json"),
     JSON.stringify({ type: "module", version: "3.0.0" }),
   );
+  return root;
+}
+test("lightweight discovery and imports need no operation, policy, native tool or stdin", (t) => {
+  const root = lightweightConsumer(t);
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        !/^MARKDOWN_QUALITY_(?:TRUSTED|CANDIDATE)_(?:ROOT|COMMIT_ID|SHA)$/iu.test(
+          key,
+        ),
+    ),
+  );
   for (const name of ["cli.js", "qualify-git-cli.js"])
     for (const args of [[], ["--help"], ["--version"]]) {
       const child = spawnSync(
         process.execPath,
         [join(root, "src", name), ...args],
-        { cwd: root, encoding: "utf8", timeout: 5000 },
+        { env, cwd: root, encoding: "utf8", timeout: 5000 },
       );
       assert.equal(child.status, 0, child.stderr);
       assert.match(
@@ -86,14 +159,116 @@ test("lightweight discovery and imports need no operation, policy, native tool o
   assert.equal(imported.status, 0, imported.stderr);
   assert.equal(imported.stdout, "");
 });
+test("discovery finishes with stdin held open", async (t) => {
+  const root = consumer(t, { ".markdown-quality.json": "invalid" });
+  for (const args of [
+    [],
+    ["--help"],
+    ["-h"],
+    ["-v"],
+    ["--version"],
+    ["format", "-h"],
+    ["check", "--help"],
+  ]) {
+    const result = await streamCli(root, args, { discovery: true });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.ok(result.stdoutBytes > 0);
+  }
+});
+test("command help advertises only applicable scopes and effects", () => {
+  for (const [command, required, rejected] of [
+    [
+      "check",
+      ["--all", "--stdin", "--reject-hard-linked-document-reads"],
+      ["--write", "--preflight", "--transform-controls"],
+    ],
+    [
+      "format",
+      [
+        "--write",
+        "--dry-run",
+        "--stdin",
+        "--preflight",
+        "--transform-controls",
+      ],
+      ["--update-links", "--allow-hard-linked-document-reads"],
+    ],
+    [
+      "normalize",
+      ["--write", "--update-links", "--transform-controls"],
+      ["--reject-hard-linked-document-reads"],
+    ],
+    [
+      "inspect",
+      ["--config", "--all"],
+      ["--stdin", "--contract", "--write", "--transform-controls"],
+    ],
+    [
+      "inspect-profile",
+      ["--execution-profile"],
+      [
+        "--config",
+        "--all",
+        "--stdin",
+        "--write",
+        "--quiet",
+        "--concurrency",
+        "--transform-controls",
+        "FILE",
+      ],
+    ],
+  ]) {
+    const help = admitCli([command, "--help"]).discovery;
+    assert.equal(admitCli([command, "-h"]).discovery, help);
+    for (const flag of [...required, "--root", "--ndjson", "--request-id"])
+      assert.ok(help.includes(flag), command + " missing " + flag);
+    for (const flag of [...rejected, "--json", "--stdin-request"])
+      assert.ok(!help.includes(flag), command + " advertised " + flag);
+  }
+});
 test("command admission refuses effect conflicts before root or stdin admission", () => {
   for (const args of [
+    ["check", "--json"],
     ["format"],
-    ["format", "--write", "--dry-run"],
+    ["format", "--write", "--dry-run", "a.md"],
+    ["normalize", "--dry-run"],
+    ["normalize", "--dry-run", "--"],
+    ["check", "--all", "a.md"],
+    ["check", "--all", "--all"],
+    ["check", "--all", "--"],
+    ["check", "--root", "a", "--root", "a"],
+    ["check", "--strict", "--strict"],
+    ["--", "check", "a.md"],
+    ["check", "--root", " "],
+    ["check", "--config="],
+    ["check", "--config", "--strict"],
+    ["check", "--concurrency", "1e2"],
+    ["check", "--no-strict"],
+    ["inspect-profile", "a.md"],
+    [
+      "check",
+      "--stdin",
+      "--stdin-filepath",
+      "a.md",
+      "--allow-hard-linked-document-reads",
+    ],
+    ["check", "--stdin", "--stdin-filepath", "a.md", "b.md"],
+    ["check", "a.md", "./a.md"],
+    ...[
+      "",
+      "././a.md",
+      "a//b",
+      "../a.md",
+      "/a.md",
+      "C:/a.md",
+      "a\n.md",
+      "\ud800",
+    ].map((path) => ["check", path]),
     ["normalize", "--files-json", "[]"],
     ["check", "--write"],
-    ["format", "--stdin"],
-    ["format", "--stdin", "--stdin-filepath", "a.md", "--json"],
+    ["format", "--stdin", "--root", "."],
+    ["format", "--stdin", "--stdin-filepath", "a.md", "--ndjson"],
     ["check", "--stdin-filepath", "a.md"],
     [
       "check",
@@ -103,7 +278,7 @@ test("command admission refuses effect conflicts before root or stdin admission"
       "--stdin-filepath",
       "a.md",
     ],
-    ["format", "--stdin-request", "--write"],
+    ["format", "--stdin-request"],
     ["check", "--files-json", "{}"],
     ["check", "--root", "a", "--root", "b"],
     ["inspect-profile", "--quiet"],
@@ -112,9 +287,25 @@ test("command admission refuses effect conflicts before root or stdin admission"
     assert.throws(() => admitCli(args), undefined, args.join(" "));
   assert.deepEqual(admitCli(["check", "--", "--write"]).files, ["--write"]);
   assert.deepEqual(
-    admitCli(["format", "--dry-run", "--files-json", "[]"]).files,
-    [],
+    admitCli([
+      "--dry-run",
+      "format",
+      "./a.md",
+      "--strict",
+      "--",
+      "--files-json",
+    ]).files,
+    ["a.md", "--files-json"],
   );
+  assert.deepEqual(admitCli(["check", "-"]).files, ["-"]);
+  assert.equal(
+    admitCli(["--config=--strict", "check"]).values.config,
+    "--strict",
+  );
+  assert.equal(admitCli(["check", "--all"]).files, undefined);
+  if (process.platform === "win32")
+    assert.deepEqual(admitCli(["check", ".\\docs\\a.md"]).files, ["docs/a.md"]);
+  else assert.throws(() => admitCli(["check", "docs\\a.md"]));
   assert.match(admitCli(["format", "--help"]).discovery, /--write.*--dry-run/u);
 });
 test("format preview and write share actual candidate identities and bounded transport", async (t) => {
@@ -176,7 +367,7 @@ test("preview rejects hardlinks and blocked peers before any replacement", async
   assert.equal(hard.exitCode, 2);
   assert.equal(hard.errors[0].code, "HARD_LINK");
 });
-test("raw UTF-8 is authoritative at an absent virtual self-link and physical disk path", (t) => {
+test("virtual UTF-8 is authoritative at an absent virtual self-link and physical disk path", (t) => {
   const root = consumer(t, { "a.md": "Disk bytes.\n" });
   for (const path of ["a.md", "new/é space.md"]) {
     const input = `# Heading\n\n[Self](#heading) and [named self](<${path.split("/").at(-1)}#heading>).\n\n_text_\n`;
@@ -196,7 +387,7 @@ test("raw UTF-8 is authoritative at an absent virtual self-link and physical dis
   assert.equal(readFileSync(join(root, "a.md"), "utf8"), "Disk bytes.\n");
   assert.equal(existsSync(join(root, "new")), false);
 });
-test("raw checks, excluded UTF-8 and legacy arbitrary-byte envelopes retain distinct scope", (t) => {
+test("virtual checks assess excluded buffers and refuse excluded repairs before EOF", async (t) => {
   const root = consumer(
     t,
     { "bad.md": "```\nbad\n```\n" },
@@ -204,38 +395,153 @@ test("raw checks, excluded UTF-8 and legacy arbitrary-byte envelopes retain dist
   );
   const checked = invoke(
     root,
-    ["check", "--stdin", "--stdin-filepath", "virtual.md", "--json"],
+    ["check", "--stdin", "--stdin-filepath", "virtual.md", "--ndjson"],
     "Plain prose.\n",
   );
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
-  const report = JSON.parse(checked.stdout);
-  validateQualityResult(report);
-  assert.equal(report.document.path, "virtual.md");
-  assert.throws(() => admitCheckEvidence(report), /read-only check/u);
-  const excluded = invoke(
-    root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
-    "_unchanged_\n",
+  const report = readEvents(checked);
+  assert.deepEqual(paths(report, "source"), ["virtual.md"]);
+  assert.equal(report.at(-1).type, "selection-terminal");
+  assert.equal(report.at(-1).completeRepositoryCheck, false);
+  mkdirSync(join(root, "skip"));
+  writeFileSync(join(root, "skip/a.md"), "Plain.\n");
+  const args = ["--stdin", "--stdin-filepath", "skip/a.md"];
+  const excluded = invoke(root, ["check", ...args], "_broken_\n");
+  assert.equal(excluded.status, 1, excluded.stderr);
+  assert.match(excluded.stderr, /excluded/u);
+  assert.match(excluded.stderr, /layout/u);
+  const refused = await streamCli(root, ["format", ...args], {});
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.equal(refused.stdoutBytes, 0);
+  assert.match(refused.stderr, /ineligible|excluded/iu);
+  assert.equal(readFileSync(join(root, "skip/a.md"), "utf8"), "Plain.\n");
+});
+test("raw filters isolate package defaults and check only intrinsic links", (t) => {
+  const root = consumer(t, {
+    ".markdown-quality.json": "invalid",
+    "a.md": "disk",
+  });
+  const raw = (args, input) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      input,
+      encoding: "utf8",
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    });
+  for (const identity of [
+    [],
+    [
+      "--raw",
+      "--stdin-filepath",
+      "a.md",
+      "--contract",
+      '{"path":"a.md","format":"gfm"}',
+    ],
+  ]) {
+    for (const [operation, input, expected] of [
+      ["format", "_yes_\n", "*yes*\n"],
+      ["normalize", "Cafe\u0301.\n", "Café.\n"],
+      ["check", "[Other](missing.md#x)\n", ""],
+    ]) {
+      const child = raw([operation, "--stdin", ...identity], input);
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(child.stdout, expected);
+      assert.match(child.stderr, /unassessed/u);
+    }
+  }
+  for (const target of ["#missing", "a.md#missing"]) {
+    const missing = raw(
+      ["check", "--stdin", "--raw", "--stdin-filepath", "a.md"],
+      "[Self](" + target + ")\n",
+    );
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /unresolved-local-fragment/u);
+  }
+  const contract = raw(
+    ["check", "--stdin", "--raw", "--contract", '{"path":"other.md"}'],
+    "[Here](other.md#missing)\n",
   );
-  assert.equal(excluded.status, 0, excluded.stderr);
-  assert.equal(excluded.stdout, "_unchanged_\n");
-  assert.match(excluded.stderr, /omitted/u);
-  const invalid = invoke(
-    root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
-    Buffer.from([255]),
-  );
+  assert.equal(contract.status, 1, contract.stderr);
+  assert.match(contract.stderr, /other\.md:1.*unresolved-local-fragment/u);
+  const anchor = raw(["normalize", "--stdin"], "# Cafe\u0301\n");
+  assert.equal(anchor.status, 1, anchor.stderr);
+  assert.equal(anchor.stdout, "");
+  assert.match(anchor.stderr, /--stdin-filepath/u);
+  const invalid = raw(["format", "--stdin"], Buffer.from([255]));
   assert.equal(invalid.status, 2);
   assert.equal(invalid.stdout, "");
-  const envelope = invoke(
-    root,
-    ["format", "--stdin-request", "--json"],
-    JSON.stringify({ path: "skip/a.md", contentBase64: "/w==" }),
-  );
-  assert.equal(envelope.status, 0, envelope.stdout + envelope.stderr);
-  assert.equal(JSON.parse(envelope.stdout).document.contentBase64, "/w==");
+  assert.match(invalid.stderr, /UTF/u);
+  const empty = raw(["normalize", "--stdin"], "");
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout, "");
+  assert.equal(readFileSync(join(root, "a.md"), "utf8"), "disk");
 });
-test("raw normalization keeps anchor consent and refuses dependent edits outside its buffer", (t) => {
+test("raw contract and virtual name errors fail before EOF", async (t) => {
+  const root = consumer(t);
+  for (const contract of [
+    { path: "../a.md" },
+    { path: "b.md" },
+    { path: 123 },
+    { path: "a.mdx" },
+    { format: "json" },
+    { config: {} },
+    [],
+    null,
+  ]) {
+    const result = await streamCli(
+      root,
+      [
+        "format",
+        "--stdin",
+        "--raw",
+        "--stdin-filepath",
+        "a.md",
+        "--contract",
+        JSON.stringify(contract),
+      ],
+      { discovery: true },
+    );
+    assert.equal(result.code, 2);
+    assert.equal(result.stdoutBytes, 0);
+  }
+  for (const options of [
+    ["--contract", "{}"],
+    ["--raw", "--update-links"],
+    ["--raw", "--config", "x"],
+    ["--raw", "--execution-profile", "x"],
+    ["--stdin-filepath", "./x.md"],
+    ["--stdin-filepath", "x.mdx"],
+  ])
+    assert.throws(() => admitCli(["normalize", "--stdin", ...options]));
+});
+test("virtual names require root and override Markdown opt-in before EOF", async (t) => {
+  const root = consumer(
+    t,
+    { "override.json": JSON.stringify({ include: ["LICENSE"] }) },
+    { include: ["**/*"] },
+  );
+  const args = [
+    "format",
+    "--stdin",
+    "--stdin-filepath",
+    "LICENSE",
+    "--config",
+    "override.json",
+  ];
+  const refused = await streamCli(root, args, {});
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.equal(refused.stdoutBytes, 0);
+  writeFileSync(
+    join(root, ".markdown-quality.json"),
+    JSON.stringify({ include: ["LICENSE"] }),
+  );
+  const ok = invoke(root, args, "_ok_\n");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, "*ok*\n");
+  assert.equal(existsSync(join(root, "LICENSE")), false);
+});
+test("virtual normalization keeps anchor consent and refuses dependent edits outside its buffer", (t) => {
   const root = consumer(t, { "peer.md": "See [target](virtual.md#café).\n" });
   const args = ["normalize", "--stdin", "--stdin-filepath", "virtual.md"];
   const input = "# Café\n\n[Self](#café)\n";
@@ -290,32 +596,23 @@ test("candidate validation rejects contradictory effects and preserves optional 
   wrong.selection.mode = "full";
   assert.throws(() => validateQualityResult(wrong));
 });
-test("schema-4-shaped evidence compares with v6 and rejects logical substitution", async (t) => {
-  const root = consumer(t, { "a.md": "Plain.\n" });
-  const current = await runQuality({ root });
-  const historical = structuredClone(current);
-  historical.schemaVersion = 4;
-  delete historical.engine;
-  for (const r of historical.documentResults) delete r.candidate;
-  const currentSchema = JSON.parse(
-    readFileSync(join(repository, "schemas/result.schema.json")),
-  );
-  const oldSchema = structuredClone(currentSchema);
-  oldSchema.properties.schemaVersion.const = 4;
-  oldSchema.required = oldSchema.required.filter((key) => key !== "engine");
-  delete oldSchema.properties.engine;
-  oldSchema.properties.documentResults.items.required =
-    oldSchema.properties.documentResults.items.required.filter(
-      (k) => k !== "candidate",
-    );
-  delete oldSchema.properties.documentResults.items.properties.candidate;
-  const bytes = readFileSync(join(root, "a.md")),
-    inputs = [{ path: "a.md", bytes: bytes.length, sha256: hash(bytes) }];
+test("published schema 4 and 6 checks compare and reject a logical substitution", async (t) => {
+  const file = "a.md";
+  const bytes = Buffer.from("Plain.\n");
+  const root = consumer(t, { [file]: bytes });
+  const physical = await runQuality({ root });
+  validateQualityResult(physical, { exitCode: 0 });
+  assert.deepEqual(physical.selection.files, [file]);
+
+  const historical = createPublishedCheckReport("2.0.0", 4, [file]);
+  const newer = createPublishedCheckReport("4.0.1", 6, [file]);
+  newer.effectiveConfigurationSha256 = "d".repeat(64);
+  const inputs = capturedInputManifest(file, bytes);
   const args = {
     incumbent: historical,
-    candidate: current,
-    incumbentSchema: oldSchema,
-    candidateSchema: currentSchema,
+    candidate: newer,
+    incumbentSchema: readPublishedResultSchema("2.0.0"),
+    candidateSchema: readPublishedResultSchema("4.0.1"),
     incumbentInputs: inputs,
     candidateInputs: inputs,
   };
@@ -324,18 +621,129 @@ test("schema-4-shaped evidence compares with v6 and rejects logical substitution
   assert.equal(report.candidate.reportSchemaVersion, 6);
   assert.equal(
     report.incumbent.effectiveConfigurationSha256,
-    current.effectiveConfigurationSha256,
+    historical.effectiveConfigurationSha256,
+  );
+  assert.equal(
+    report.candidate.effectiveConfigurationSha256,
+    newer.effectiveConfigurationSha256,
   );
   const logical = await processLogicalDocument({
     root,
-    path: "a.md",
+    path: file,
     content: bytes,
     mode: "check",
   });
-  assert.throws(
-    () => compareCheckReports({ ...args, candidate: logical }),
-    /read-only/u,
+  validateQualityResult(logical, { exitCode: 0, documentPath: file });
+  assert.throws(() => compareCheckReports({ ...args, candidate: logical }), {
+    code: "INVALID_REPORT",
+    message: /read-only physical check reports/u,
+  });
+});
+test("migration guide stdin examples separate reports from source transforms", (t) => {
+  const guide = readFileSync(
+    join(repository, "docs/migration-guide.md"),
+    "utf8",
+  )
+    .split("### Migrate command lines")[1]
+    .split("\n## ")[0];
+  const root = consumer(t, { "draft.md": "Original.\n" });
+  for (const [operation, input, output] of [
+    ["format", "_text_\n", "*text*\n"],
+    ["normalize", "Cafe\u0301\n", "Caf\u00e9\n"],
+    ["check", "Plain.\n"],
+  ]) {
+    const args = [
+      operation,
+      "--stdin",
+      "--root",
+      ".",
+      "--stdin-filepath",
+      "draft.md",
+    ];
+    if (operation === "check") args.push("--ndjson");
+    const line =
+      "npm exec -- markdown-quality " + args.join(" ") + " < buffer.txt";
+    assert.ok(guide.split(/\r?\n/u).includes(line), line);
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      input,
+      windowsHide: true,
+      timeout: fixtureCommandTimeoutMs,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr.toString());
+    if (operation === "check") {
+      assert.equal(
+        readEvents(child, { operation }).at(-1).type,
+        "selection-terminal",
+      );
+    } else {
+      assert.deepEqual(child.stdout, Buffer.from(output));
+      assert.throws(() => admitCli([...args, "--ndjson"]), /emit source/u);
+    }
+  }
+  assert.match(guide, /`processLogicalDocument`/u);
+  assert.equal(readFileSync(join(root, "draft.md"), "utf8"), "Original.\n");
+});
+test("consumer guide examples preserve literal scope, effects and editor bytes", (t) => {
+  const guide = readFileSync(
+    join(repository, "docs/consumer-guide.md"),
+    "utf8",
+  ).split(/\r?\n/u);
+  const file = "docs/my [draft].md";
+  const root = consumer(t, { [file]: "Plain.\n", "peer.md": "_text_\n" });
+  fixtureGit(root, "init", "--quiet");
+  fixtureGit(root, "-c", "core.autocrlf=false", "add", ".");
+  function example(line, args, input) {
+    assert.ok(guide.includes("npm exec -- markdown-quality " + line), line);
+    const child = spawnSync(process.execPath, [cli, ...args], {
+      cwd: root,
+      input,
+      windowsHide: true,
+      timeout: fixtureCommandTimeoutMs,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr.toString());
+    return child;
+  }
+  const check = example('check -- "docs/my [draft].md"', ["check", "--", file]);
+  assert.equal(check.stdout.length, 0);
+  assert.ok(check.stderr.length > 0);
+  const inspected = example(
+    'inspect --ndjson --request-id guide-1 -- "docs/my [draft].md"',
+    ["inspect", "--ndjson", "--request-id", "guide-1", "--", file],
   );
+  const events = readEvents(inspected, {
+    operation: "inspect",
+    requestId: "guide-1",
+    files: [file],
+  });
+  assert.deepEqual(paths(events, "source"), [file]);
+  assert.equal(events.at(-1).type, "inspection-terminal");
+  const raw = example(
+    "check --stdin --ndjson < buffer.txt",
+    ["check", "--stdin", "--ndjson"],
+    "Plain.\n",
+  );
+  const stream = readEvents(raw, { operation: "check" });
+  assert.equal(stream.at(-1).type, "terminal");
+  assert.ok(BigInt(stream[0].stdinRequestBytes) > 7n);
+  example("format --dry-run --all", ["format", "--dry-run", "--all"]);
+  const peer = join(root, "peer.md");
+  assert.equal(readFileSync(peer, "utf8"), "_text_\n");
+  example("format --write --all", ["format", "--write", "--all"]);
+  assert.equal(readFileSync(peer, "utf8"), "*text*\n");
+  for (const [line, args] of [
+    ["format --stdin < buffer.txt", ["format", "--stdin"]],
+    [
+      'format --stdin --stdin-filepath "docs/my [draft].md" < buffer.txt',
+      ["format", "--stdin", "--stdin-filepath", file],
+    ],
+  ]) {
+    const result = example(line, args, "_buffer_\n");
+    assert.deepEqual(result.stdout, Buffer.from("*buffer*\n"));
+    assert.equal(readFileSync(join(root, file), "utf8"), "Plain.\n");
+  }
 });
 test("version projection preserves dependency resolution and validates all inputs before writing", (t) => {
   const root = consumer(t);
@@ -375,6 +783,12 @@ test("version projection preserves dependency resolution and validates all input
   const readmePath = join(root, "README.md");
   const readmeBytes = readFileSync(readmePath);
   assert.match(readmeBytes.toString(), /^## What changed in 4\.1\.0$/mu);
+  assert.ok(readmeBytes.includes("Node.js 24.0.0 or later"));
+  assert.match(
+    readFileSync(join(root, "docs/support-and-release.md"), "utf8"),
+    /^## Version 4\.0\.1$/mu,
+  );
+  assert.ok(readmeBytes.includes("Read the 4.1.0 release notes"));
   assert.ok(readmeBytes.includes("markdown-quality@4.1.0"));
   assert.ok(readmeBytes.includes("#from-400-to-410"));
   const sourceUrl = "https://github.com/example/markdown-sample/blob/v4.1.0";
@@ -422,9 +836,9 @@ test("version projection preserves dependency resolution and validates all input
   assert.ok(jsonGuide.includes("resolves JSON Quality to 2.1.0"));
   assert.ok(jsonGuide.includes("declares Node.js `>=24.1.0`"));
   const notice = readFileSync(join(root, "docs/katex-advisory.md"), "utf8");
-  assert.ok(notice.includes("Markdown Quality 4.1.0"));
+  assert.ok(notice.includes("published Markdown Quality 4.0.1"));
   assert.ok(notice.includes("`katex@0.16.48`"));
-  assert.ok(notice.includes(`${sourceUrl}/test/packaging.test.js`));
+  assert.ok(notice.includes("/blob/v4.0.1/test/packaging.test.js"));
   assert.ok(
     readFileSync(join(root, "docs/migration-guide.md"), "utf8").includes(
       "## From 3.0.1 to 3.0.2",
@@ -554,8 +968,13 @@ function streamCli(root, args, action) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [action.entrypoint ?? cli, ...args, "--root", root],
+      [
+        action.entrypoint ?? cli,
+        ...args,
+        ...(action.discovery ? [] : ["--root", root]),
+      ],
       {
+        cwd: root,
         env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" },
         windowsHide: true,
         stdio: action.message ? ["pipe", "pipe", "pipe", "ipc"] : "pipe",
@@ -588,30 +1007,194 @@ function streamCli(root, args, action) {
     action.input?.(child);
   });
 }
+test("virtual Git repairs reject ignored names before EOF and search excluded backlinks using buffer bytes", async (t) => {
+  const root = consumer(
+    t,
+    {
+      ".gitignore": "ignored/\n",
+      "virtual.md": Buffer.from([255]),
+      "peer.md": "[See](virtual.md#cafe\u0301)\n",
+    },
+    { exclude: ["peer.md"] },
+  );
+  fixtureGit(root, "init", "-q");
+  fixtureGit(root, "add", "virtual.md", "peer.md");
+  const refused = await streamCli(
+    root,
+    ["format", "--stdin", "--stdin-filepath", "ignored/new.md"],
+    {},
+  );
+  assert.equal(refused.code, 2, refused.stderr);
+  assert.match(refused.stderr, /git-ignored/u);
+  const args = [
+    "normalize",
+    "--stdin",
+    "--stdin-filepath",
+    "virtual.md",
+    "--update-links",
+  ];
+  const input = "# Cafe\u0301\n\n[Self](virtual.md#cafe\u0301)\n";
+  const incoming = invoke(root, args, input);
+  assert.equal(incoming.status, 1, incoming.stderr);
+  assert.equal(incoming.stdout, "");
+  assert.match(incoming.stderr, /OUT_OF_SCOPE_REFERENCE/u);
+  writeFileSync(join(root, "peer.md"), "Plain.\n");
+  const ok = invoke(root, args, input);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, input.normalize("NFC"));
+  assert.match(ok.stderr, /1 dependencies read/u);
+  assert.deepEqual(readFileSync(join(root, "virtual.md")), Buffer.from([255]));
+  const absent = invoke(
+    root,
+    ["format", "--stdin", "--stdin-filepath", "new/a.md"],
+    "_yes_\n",
+  );
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.equal(absent.stdout, "*yes*\n");
+});
+test("virtual fragment dependencies cannot reopen the supplied source by hard link", (t) => {
+  const root = consumer(t, { "disk.md": Buffer.from([255]) });
+  linkSync(join(root, "disk.md"), join(root, "alias.md"));
+  const result = invoke(
+    root,
+    ["check", "--stdin", "--stdin-filepath", "disk.md"],
+    "[Alias](alias.md#target)\n",
+  );
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /dependency aliases/u);
+});
+test("anonymous streams have no synthetic Markdown identity", (t) => {
+  const root = consumer(t, { ".markdown-quality-execution.json": "bad" });
+  const child = spawnSync(
+    process.execPath,
+    [cli, "check", "--stdin", "--ndjson"],
+    {
+      cwd: root,
+      input: "[Other](stdin.md#missing)\n",
+      encoding: null,
+      timeout: fixtureCommandTimeoutMs,
+      windowsHide: true,
+    },
+  );
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  const report = readEvents(child);
+  assert.equal(report[0].operationScope.kind, "stdin");
+  assert.equal(report.at(-1).type, "terminal");
+  assert.deepEqual(paths(report, "source"), [null]);
+  assert.equal(report[0].configurationOrigin, null);
+});
+function stdinProbe(root) {
+  const entrypoint = join(root, "stdin-probe.mjs");
+  writeFileSync(
+    entrypoint,
+    `import {main} from ${JSON.stringify(new URL("../src/cli.js", import.meta.url).href)};
+ if(process.argv.includes("--stdin-filepath")){const iterate=process.stdin[Symbol.asyncIterator]; process.stdin[Symbol.asyncIterator]=function(){process.send("read");return iterate.call(this);}}
+ else Object.defineProperty(process.stdin,"isTTY",{value:true});
+ await main();
+ process.disconnect?.();`,
+  );
+  return entrypoint;
+}
+for (const [name, override, changed, bytes, machine] of [
+  ["default", false, ".markdown-quality.json", "{ }", true],
+  ["override", true, "override.json", "{ }", false],
+  ["fallback", true, ".markdown-quality.json", "{ }", true],
+  ["malformed replacement", false, ".markdown-quality.json", "{", false],
+  ["unchanged", true, null, null, true],
+])
+  test("stdin policy admission preserves " + name, async (t) => {
+    const root = consumer(t, {
+      ".markdown-quality.json": "{}",
+      "override.json": "{}",
+    });
+    const args = ["check", "--stdin", "--stdin-filepath", "a.md"];
+    if (override) args.push("--config", "override.json");
+    if (machine) args.push("--ndjson");
+    const chunks = [];
+    const result = await streamCli(root, args, {
+      entrypoint: stdinProbe(root),
+      message(child) {
+        if (changed) writeFileSync(join(root, changed), bytes);
+        child.stdin.end("# Heading\n");
+      },
+      input(child) {
+        child.stdout.on("data", (chunk) => chunks.push(chunk));
+      },
+    });
+    assert.equal(result.code, changed ? 2 : 0, result.stderr);
+    if (!machine) {
+      assert.equal(result.stdoutBytes, 0);
+      assert.match(result.stderr, /CONFIG_CHANGED/u);
+      return;
+    }
+    assert.equal(result.stderr, "");
+    const events = readEvents({
+      status: result.code,
+      stdout: Buffer.concat(chunks),
+    });
+    if (changed)
+      assert.deepEqual(
+        events.map(({ type, code, stage }) => [type, code, stage]),
+        [["failure", "CONFIG_CHANGED", "input"]],
+      );
+    else assert.equal(events.at(-1).type, "selection-terminal");
+  });
+test("terminal input is refused and an observed profile change during a pipe fails closed", async (t) => {
+  const root = consumer(t, { "profile.json": "{}" });
+  const entrypoint = stdinProbe(root);
+  const tty = await streamCli(root, ["format", "--stdin"], {
+    entrypoint,
+    discovery: true,
+  });
+  assert.equal(tty.code, 2, tty.stderr);
+  assert.equal(tty.stdoutBytes, 0);
+  assert.match(tty.stderr, /STDIN_TTY/u);
+  const changed = await streamCli(
+    root,
+    [
+      "format",
+      "--stdin",
+      "--stdin-filepath",
+      "a.md",
+      "--execution-profile",
+      "profile.json",
+    ],
+    {
+      entrypoint,
+      message(child) {
+        writeFileSync(join(root, "profile.json"), "{ }");
+        child.stdin.end("_ok_\n");
+      },
+      input(child) {
+        child.stdin.write("first ");
+      },
+    },
+  );
+  assert.equal(changed.code, 2, changed.stderr);
+  assert.equal(changed.stdoutBytes, 0);
+  assert.match(changed.stderr, /PROFILE_CHANGED/u);
+});
 test("raw input awaits EOF and decodes split UTF-8 without replacement", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   const bytes = Buffer.from("é\n");
   let output = Buffer.alloc(0);
-  const result = await streamCli(
-    root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
-    {
-      input(child) {
-        child.stdin.write(bytes.subarray(0, 1));
-        setTimeout(() => {
-          assert.equal(output.length, 0);
-          child.stdin.end(bytes.subarray(1));
-        }, 50);
-      },
-      output(child, chunk) {
-        output = Buffer.concat([output, chunk]);
-      },
+  const result = await streamCli(root, ["format", "--stdin"], {
+    discovery: true,
+    input(child) {
+      child.stdin.write(bytes.subarray(0, 1));
+      setTimeout(() => {
+        assert.equal(output.length, 0);
+        child.stdin.end(bytes.subarray(1));
+      }, 50);
     },
-  );
+    output(child, chunk) {
+      output = Buffer.concat([output, chunk]);
+    },
+  });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(output, bytes);
 });
-test("raw input, internal framing and output retain explicit finite ceilings", (t) => {
+test("virtual input, internal framing and output retain explicit finite ceilings", (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   writeFileSync(
     join(root, "profile.json"),
@@ -623,7 +1206,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "format",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
     ],
@@ -639,7 +1222,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "format",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
     ],
@@ -658,7 +1241,7 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "format",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
     ],
@@ -676,26 +1259,26 @@ test("raw input, internal framing and output retain explicit finite ceilings", (
       "check",
       "--stdin",
       "--stdin-filepath",
-      "skip/a.md",
+      "a.md",
       "--execution-profile",
       "profile.json",
-      "--json",
+      "--ndjson",
     ],
     "Plain.\n",
   );
   assert.equal(output.status, 2);
-  assert.equal(output.stdout, "");
-  assert.match(output.stderr, /OUTPUT_LIMIT/u);
+  assert.equal(output.stdout.length, 0);
+  assert.match(output.stderr.toString(), /OUTPUT_LIMIT/u);
 });
-test("raw delivery handles a real broken pipe after output begins", async (t) => {
+test("virtual delivery handles a real broken pipe after output begins", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   let reached = false;
   const result = await streamCli(
     root,
-    ["format", "--stdin", "--stdin-filepath", "skip/a.md"],
+    ["format", "--stdin", "--stdin-filepath", "a.md"],
     {
       input(child) {
-        child.stdin.end("x".repeat(1024 * 1024));
+        child.stdin.end("x".repeat(1024 * 1024) + "\n");
       },
       output(child) {
         reached = true;
@@ -707,7 +1290,7 @@ test("raw delivery handles a real broken pipe after output begins", async (t) =>
   assert.equal(result.code, 2, result.stderr);
   assert.match(result.stderr, /EPIPE|EIO|ECONNRESET/u);
 });
-test("one raw deadline covers incomplete input and blocked output after worker cleanup", async (t) => {
+test("one virtual deadline covers incomplete input and blocked output after worker cleanup", async (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   writeFileSync(
     join(root, "profile.json"),
@@ -717,7 +1300,7 @@ test("one raw deadline covers incomplete input and blocked output after worker c
     "format",
     "--stdin",
     "--stdin-filepath",
-    "skip/a.md",
+    "a.md",
     "--execution-profile",
     "profile.json",
   ];
@@ -755,7 +1338,7 @@ test("one raw deadline covers incomplete input and blocked output after worker c
     message(child, message) {
       if (message.started) child.send({ advance: 1000 });
       else if (message.advanced === 1000)
-        child.stdin.end("x".repeat(1024 * 1024));
+        child.stdin.end("x".repeat(1024 * 1024) + "\n");
     },
     output(child) {
       if (reached) return;
@@ -789,7 +1372,7 @@ test("format rechecks every selected preimage after analysis before preview or t
     assert.equal(readFileSync(join(currentRoot, "b.md"), "utf8"), "_second_\n");
   }
 });
-test("quiet retains strict blockers and JSON while suppressing only routine successful summaries", (t) => {
+test("quiet preserves strict blockers and conflicts with machine output", (t) => {
   const root = consumer(
     t,
     { "a.md": "# Title.\n\nPlain prose.\n" },
@@ -797,6 +1380,7 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   );
   const quiet = invoke(root, [
     "check",
+    "a.md",
     "--quiet",
     "--diagnostic-display-level",
     "error",
@@ -806,6 +1390,7 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   assert.ok(!quiet.stderr.includes("check completed"));
   const strict = invoke(root, [
     "check",
+    "a.md",
     "--quiet",
     "--strict",
     "--diagnostic-display-level",
@@ -813,19 +1398,19 @@ test("quiet retains strict blockers and JSON while suppressing only routine succ
   ]);
   assert.equal(strict.status, 1);
   assert.match(strict.stderr, /Strict mode blocked/u);
-  const normal = invoke(root, ["check", "--json"]),
-    json = invoke(root, [
-      "check",
-      "--json",
-      "--quiet",
-      "--diagnostic-display-level",
-      "error",
-    ]);
-  assert.equal(json.stdout, normal.stdout);
-  assert.equal(json.stderr, "");
+  const normal = invoke(root, ["check", "a.md", "--ndjson"]);
+  assert.equal(normal.status, 0);
+  assert.equal(
+    records(readEvents(normal), "diagnostic")[0].severity,
+    "warning",
+  );
+  const conflict = invoke(root, ["check", "a.md", "--ndjson", "--quiet"]);
+  assert.equal(conflict.status, 2);
+  assert.equal(readEvents(conflict).at(-1).code, "CLI_INPUT");
+  assert.equal(conflict.stderr.length, 0);
 });
 
-test("excluded raw paths still refuse directories and linked ancestors without changing legacy envelopes", (t) => {
+test("virtual paths refuse directories and linked ancestors", (t) => {
   const root = consumer(t, {}, { exclude: ["skip/**"] });
   mkdirSync(join(root, "skip", "directory.md"), { recursive: true });
   mkdirSync(join(root, "target"));
@@ -843,13 +1428,6 @@ test("excluded raw paths still refuse directories and linked ancestors without c
     assert.equal(raw.status, 2, raw.stderr);
     assert.equal(raw.stdout, "");
     assert.match(raw.stderr, /INVALID_FILE|UNSAFE_PATH/u);
-    const envelope = invoke(
-      root,
-      ["format", "--stdin-request", "--json"],
-      JSON.stringify({ path, contentBase64: "/w==" }),
-    );
-    assert.equal(envelope.status, 0, envelope.stderr);
-    assert.equal(JSON.parse(envelope.stdout).document.contentBase64, "/w==");
   }
 });
 test("already-aborted empty output rejects before its fast path", async () => {
@@ -878,3 +1456,93 @@ test("both bins preserve operational exit when their error sink is closed", asyn
     assert.equal(result, 2, bin);
   }
 });
+
+test("raw source and transform guards reject oversized UTF-8 before EOF", async (t) => {
+  const root = consumer(t);
+  for (const [args, code] of [
+    [
+      ["check", "--stdin", "--no-capacity-limits", "--max-source-bytes", "4"],
+      "DOCUMENT_LIMIT",
+    ],
+    [
+      ["format", "--stdin", "--transform-controls", '{"maximumSourceBytes":4}'],
+      "TRANSFORM_LIMIT",
+    ],
+  ]) {
+    const result = await streamCli(root, args, {
+      discovery: true,
+      input(child) {
+        child.stdin.write("ééa");
+      },
+    });
+    assert.equal(result.code, 2, result.stderr);
+    assert.equal(result.stdoutBytes, 0);
+    assert.match(result.stderr, new RegExp(code));
+  }
+});
+
+for (const mode of ["timeout", "cancel", "after-write"])
+  test("qualification interruption during delivery — " + mode, (t) => {
+    const root = lightweightConsumer(t);
+    writeFileSync(
+      join(root, "src/qualification.js"),
+      "export async function runGitQualification(_,internal){internal.analysisStarted();return {passed:true};}",
+    );
+    writeFileSync(
+      join(root, "src/cli-events.js"),
+      `
+ const mode=${JSON.stringify(mode)};
+ const opening={text:mode==="after-write"?"x".repeat(65536):""};
+ export function commandEvents(){
+   return {
+     *[Symbol.iterator](){yield opening;yield {};},
+     *prefix(){
+       yield opening;
+       if(mode==="timeout"){
+         const expired=performance.now()+1e8;
+         Object.defineProperty(performance,"now",{value:()=>expired});
+       }else process.emit("SIGINT");
+       yield {};
+     }
+   };
+ }`,
+    );
+    const child = spawnSync(
+      process.execPath,
+      [
+        join(root, "src/qualify-git-cli.js"),
+        "--candidate-root",
+        "candidate",
+        "--trusted-root",
+        "trusted",
+        "--output-root",
+        "out",
+        "--git-executable-path",
+        "git",
+        "--python-executable-path",
+        "python",
+        ...["candidate", "trusted", "producer", "workflow"].flatMap((key) => [
+          "--" + key + "-commit-id",
+          "a".repeat(40),
+        ]),
+        "--core-archive-sha256",
+        "a".repeat(64),
+        "--request-id",
+        "before-write",
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(child.status, 2, child.stderr);
+    assert.equal(child.stderr, "");
+    if (mode === "after-write") {
+      assert.deepEqual(JSON.parse(child.stdout), { text: "x".repeat(65536) });
+      return;
+    }
+    const failure = JSON.parse(child.stdout);
+    assert.equal(failure.stage, "analysis");
+    assert.equal(
+      failure.code,
+      mode === "timeout" ? "EXECUTION_TIMEOUT" : "CANCELLED",
+    );
+    assert.equal(failure.requestId, "before-write");
+  });

@@ -13,11 +13,11 @@ import { normalizeTrailingWhitespace } from "../src/whitespace.js";
 import { defaultAnalyzerLimits as limits } from "../src/analyzer-limits.js";
 import { consumer } from "./helpers.js";
 import { canonicalizeEmphasis } from "../src/policy-formatting.js";
-import { resolveSnapperTool } from "../src/snapper-tool.js";
+import { resolveEngineTool } from "../src/engine-identity.js";
+import { validateSentenceReport } from "../src/wasm-report.js";
 import {
   bindSentenceCheck,
   matchesSentenceCheck,
-  validateSentenceReport,
 } from "../src/sentence-checks.js";
 import {
   captureLiteralExclusions,
@@ -83,10 +83,10 @@ test("prose filtering reuses the exact parsed bytes and rejects stale bytes or s
     assert.equal(memo.statistics.parses, 1);
     assert.equal(memo.statistics.parseHits, 1);
     const engine = {
-      identity: resolveSnapperTool(),
+      identity: resolveEngineTool(),
       async checkGroup() {
         assert.fail(
-          "The admitted prose reports require no extra Snapper calls",
+          "The admitted prose reports require no extra sentence checks",
         );
       },
     };

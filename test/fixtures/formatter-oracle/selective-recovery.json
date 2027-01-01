@@ -1,0 +1,519 @@
+{
+  "source": {
+    "candidate": "c421549c2d20a52efcd4c603d423f44ab1264cb3",
+    "witnessSha256": "bd730fef89c31f42da3625b5cbdc7c1a4348da55d3ab240078e57e16672cfcd0"
+  },
+  "cases": [
+    {
+      "id": "exact-01a",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-01a"
+      ],
+      "input": "Compute $2  +  x₁^2 + x₂^2. Case 2$.\n",
+      "target": "Compute $2  +  x₁^2 + x₂^2. Case 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-01b",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-01b"
+      ],
+      "input": "Compute $2  +  sin 30°  +  cos 60°. See Eq. 2$.\n",
+      "target": "Compute $2  +  sin 30°  +  cos 60°. See Eq. 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-02a",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-02a"
+      ],
+      "input": "Price: $10 (24/7 support). Use (1)$x  +  y$.\n",
+      "target": "Price: $10 (24/7 support).\nUse (1)$x  +  y$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-02b",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-02b"
+      ],
+      "input": "Only $10 (24/7 support). Hurry!Sale ends today. Save 5$.\n",
+      "target": "Only $10 (24/7 support). Hurry!Sale ends today. Save 5$.\n",
+      "line": 1
+    },
+    {
+      "id": "exact-03",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-03",
+        "shared-cause:cumulative-05"
+      ],
+      "input": "Tickets cost $10 + tax. Save 5$ today.\n",
+      "target": "Tickets cost $10 + tax.\nSave 5$ today.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-04",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-04"
+      ],
+      "input": "Compute $2  /  n^2. Use f(n)$cm and ($a  +  b$)kg.\n",
+      "target": "Compute $2  /  n^2. Use f(n)$cm and ($a  +  b$)kg.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-04-control",
+      "group": "dollar",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:exact-04-control"
+      ],
+      "input": "Compute $2  /  n^2. Use f(n)$cm.\n",
+      "target": "Compute $2  /  n^2. Use f(n)$cm.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-05",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-05"
+      ],
+      "input": "Price: $10/month, 2 × \\$10 = \\$20. Protective Case 5$ extra.\n",
+      "target": "Price: $10/month, 2 × \\$10 = \\$20.\nProtective Case 5$ extra.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-06a",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-06a"
+      ],
+      "input": "Use only $2/n^2. See Equation 2$.\n",
+      "target": "Use only $2/n^2. See Equation 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-06b",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-06b"
+      ],
+      "input": "Use only $2/m^2. See Eq. 2$.\n",
+      "target": "Use only $2/m^2. See Eq. 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-06-control",
+      "group": "dollar",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:exact-06-control",
+        "exact-07:without-qualifier"
+      ],
+      "input": "Use only $2/m^2. See Equation 2$.\n",
+      "target": "Use only $2/m^2. See Equation 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-07",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-07"
+      ],
+      "input": "Use only $2/m^2. See Equation 2$ each time.\n",
+      "target": "Use only $2/m^2. See Equation 2$ each time.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-08",
+      "group": "quotation",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:exact-08"
+      ],
+      "input": "He said ``Use '', not NULL. Then run it!''\nThen he left.\n",
+      "target": "He said ``Use '', not NULL. Then run it!''\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "exact-08-control",
+      "group": "quotation",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:exact-08-control"
+      ],
+      "input": "He said ``Use '', not NULL. Then run it!'' Then he left.\n",
+      "target": "He said ``Use '', not NULL. Then run it!''\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-02",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-02"
+      ],
+      "input": "Compute $2! n! = 2n!$.\n",
+      "target": "Compute $2! n! = 2n!$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-03",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-03"
+      ],
+      "input": "Shirts: $10 (S/M/L)!Buy now. Save 5$.\n",
+      "target": "Shirts: $10 (S/M/L)!Buy now. Save 5$.\n",
+      "line": 1
+    },
+    {
+      "id": "cumulative-03-control",
+      "group": "dollar",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:cumulative-03-control"
+      ],
+      "input": "Shirts: $10 (S/M/L)! Buy now. Save 5$.\n",
+      "target": "Shirts: $10 (S/M/L)! Buy now. Save 5$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-05",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-05",
+        "shared-cause:exact-03"
+      ],
+      "input": "It costs $10 + tax. Save 5$ today.\n",
+      "target": "It costs $10 + tax.\nSave 5$ today.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-06",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-06"
+      ],
+      "input": "Buy for $10 (110V/220V). Use f(x)$x  +  y$.\n",
+      "target": "Buy for $10 (110V/220V).\nUse f(x)$x  +  y$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-07",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-07"
+      ],
+      "input": "The formula is $2  +  erf x  +  erfc y. Case 2$.\n",
+      "target": "The formula is $2  +  erf x  +  erfc y. Case 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-08",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-08"
+      ],
+      "input": "The formula is $2/n^2. See Eq. 2$.\n",
+      "target": "The formula is $2/n^2. See Eq. 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-09",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-09"
+      ],
+      "input": "Use $2/m^2  +  x. See Eq. 3$ each time.\n",
+      "target": "Use $2/m^2  +  x. See Eq. 3$ each time.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-09-control",
+      "group": "dollar",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:cumulative-09-control"
+      ],
+      "input": "Use $2/m^2  +  x. See Eq. 3$.\n",
+      "target": "Use $2/m^2  +  x. See Eq. 3$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-10",
+      "group": "dollar",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-10"
+      ],
+      "input": "Formula: $2x  +  \\$5. See Eq. 2$.\n",
+      "target": "Formula: $2x  +  \\$5. See Eq. 2$.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-11",
+      "group": "quotation",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-11"
+      ],
+      "input": "He said \"``The sign (12\" wide) is here. Keep out!''\" Then he left.\n",
+      "target": "He said \"``The sign (12\" wide) is here. Keep out!''\"\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-12",
+      "group": "quotation",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-12"
+      ],
+      "input": "He said \"``Use 12\" boards. Label them “large” for me!''\" Then he left.\n",
+      "target": "He said \"``Use 12\" boards. Label them “large” for me!''\"\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-12-control",
+      "group": "quotation",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:cumulative-12-control"
+      ],
+      "input": "He said \"``Use 12\" boards. Label them large for me!''\" Then he left.\n",
+      "target": "He said \"``Use 12\" boards. Label them large for me!''\"\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-13",
+      "group": "quotation",
+      "admission": "required",
+      "aliases": [
+        "e1a7984-shadow:cumulative-13"
+      ],
+      "input": "He said ``Stay here. Wait for me ''; then he left.\n",
+      "target": "He said ``Stay here. Wait for me ''; then he left.\n",
+      "line": 0
+    },
+    {
+      "id": "cumulative-13-control",
+      "group": "quotation",
+      "admission": "control",
+      "aliases": [
+        "e1a7984-shadow:cumulative-13-control"
+      ],
+      "input": "He said ``Stay here. Wait for me '', then he left.\n",
+      "target": "He said ``Stay here. Wait for me '', then he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/speech-fused-17",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/speech-fused-17",
+        "public-boundary-inventory:speech-fused-17"
+      ],
+      "input": "He said “``I am 6′2” tall. More news!''” Then he left.\n",
+      "target": "He said “``I am 6′2” tall. More news!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/speech-authored-18",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/speech-authored-18",
+        "public-boundary-inventory:speech-authored-18"
+      ],
+      "input": "He said “``I am 6′2” tall. More news!''”\nThen he left.\n",
+      "target": "He said “``I am 6′2” tall. More news!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/speech-fused-19",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/speech-fused-19",
+        "public-boundary-inventory:speech-fused-19"
+      ],
+      "input": "He said “``The sign read 12” wide. Keep out!''” Then he left.\n",
+      "target": "He said “``The sign read 12” wide. Keep out!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/speech-authored-20",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/speech-authored-20",
+        "public-boundary-inventory:speech-authored-20"
+      ],
+      "input": "He said “``The sign read 12” wide. Keep out!''”\nThen he left.\n",
+      "target": "He said “``The sign read 12” wide. Keep out!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/speech-inch-and-parentheses",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/speech-inch-and-parentheses",
+        "public-boundary-inventory:speech-inch-and-parentheses"
+      ],
+      "input": "He said “``Use 12” boards. Type ('') here!''”\nThen he left.\n",
+      "target": "He said “``Use 12” boards. Type ('') here!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/speech-inch-and-straight-quotes",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/speech-inch-and-straight-quotes",
+        "public-boundary-inventory:speech-inch-and-straight-quotes"
+      ],
+      "input": "He said “``Use 12” boards. Type \"''\" here!''” Then he left.\n",
+      "target": "He said “``Use 12” boards. Type \"''\" here!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/inch-with-guillemet-example",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/inch-with-guillemet-example",
+        "public-boundary-inventory:inch-with-guillemet-example"
+      ],
+      "input": "He said “``Use 12” boards. Type «''» here!''” Then he left.\n",
+      "target": "He said “``Use 12” boards. Type «''» here!''”\nThen he left.\n",
+      "line": 0
+    },
+    {
+      "id": "ownership/label-with-inner-quotes",
+      "group": "quotation",
+      "admission": "outer-curly",
+      "aliases": [
+        "frozen-367:ownership/label-with-inner-quotes",
+        "public-boundary-inventory:label-with-inner-quotes"
+      ],
+      "input": "He said “``Use 12” boards. Label them \"large\" for me!''” Then he left.\n",
+      "target": "He said “``Use 12” boards. Label them \"large\" for me!''”\nThen he left.\n",
+      "line": 0
+    }
+  ],
+  "existingControls": [
+    {
+      "id": "approved-cb2c502/exact-02",
+      "fixtureId": "exact-02",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/exact-02",
+        "control-for:exact-01",
+        "control-for:exact-06"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/exact-07b",
+      "fixtureId": "exact-07b",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/exact-07b",
+        "control-for:exact-05",
+        "control-for:cumulative-10"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/exact-08",
+      "fixtureId": "exact-08",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/exact-08",
+        "control-for:exact-08",
+        "control-for:cumulative-13"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/cumulative-06",
+      "fixtureId": "cumulative-06",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/cumulative-06",
+        "control-for:exact-06",
+        "control-for:exact-07",
+        "control-for:cumulative-09"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/cumulative-07",
+      "fixtureId": "cumulative-07",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/cumulative-07",
+        "control-for:exact-02a",
+        "control-for:cumulative-06"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/cumulative-09",
+      "fixtureId": "cumulative-09",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/cumulative-09",
+        "control-for:exact-01b",
+        "control-for:cumulative-07"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/cumulative-10",
+      "fixtureId": "cumulative-10",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/cumulative-10",
+        "control-for:exact-05",
+        "control-for:cumulative-10"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/cumulative-12",
+      "fixtureId": "cumulative-12",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/cumulative-12",
+        "control-for:cumulative-11",
+        "control-for:cumulative-12"
+      ]
+    },
+    {
+      "id": "approved-cb2c502/cumulative-13",
+      "fixtureId": "cumulative-13",
+      "aliases": [
+        "e1a7984-shadow:approved-cb2c502/cumulative-13",
+        "control-for:exact-08",
+        "control-for:cumulative-13"
+      ]
+    }
+  ],
+  "excludedExploratory": [
+    "exact-04-probe",
+    "exact-06-probe",
+    "exact-07-probe",
+    "cumulative-02-probe-a",
+    "cumulative-02-probe-b",
+    "cumulative-02-probe-c",
+    "cumulative-10-probe"
+  ]
+}

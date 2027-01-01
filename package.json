@@ -1,11 +1,11 @@
 {
   "name": "@hadden-industries/markdown-quality",
-  "version": "4.0.1",
+  "version": "5.0.0",
   "description": "Node.js-only, zero-config Markdown formatter and GFM checker with NFC prose repair, accessibility checks and local link and fragment validation",
   "type": "module",
   "license": "AGPL-3.0-only",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.17.0"
   },
   "bin": {
     "markdown-quality": "src/cli.js",
@@ -22,14 +22,19 @@
     "./effective-configuration-schema": "./schemas/effective-configuration.schema.json",
     "./comparison-schema": "./schemas/comparison.schema.json",
     "./execution-schema": "./schemas/execution.schema.json",
-    "./qualification-observer": "./assets/qualification/observe.py"
+    "./qualification-observer": "./assets/qualification/observe.py",
+    "./events": {
+      "browser": null,
+      "node": "./src/events.js",
+      "default": null
+    },
+    "./event-schema": "./schemas/event.schema.json",
+    "./raw-contract-schema": "./schemas/raw-contract.schema.json"
   },
   "files": [
     "src",
     "schemas",
-    "assets/tool-manifest.json",
     "assets/qualification/observe.py",
-    "assets/wasm",
     "LICENSE",
     "NOTICE",
     "LICENSES",
@@ -78,15 +83,15 @@
     "prettier": "prettier --ignore-unknown . --ignore-path .gitignore --ignore-path .prettierignore",
     "format:code": "npm run prettier -- --write",
     "format:code:check": "npm run prettier -- --check",
-    "format:markdown": "node src/cli.js format --write --root . --reconcile-inventory git",
+    "format:markdown": "node src/cli.js format --write --root . --all",
     "format": "npm run format:code && npm run format:markdown",
     "check:formatting-and-markdown": "npm run format:code:check && npm run check:markdown",
-    "check:markdown": "node src/cli.js check --root . --reconcile-inventory git",
+    "check:markdown": "node src/cli.js check --root . --all",
     "graph:dependencies": "node scripts/dependency-graph.js",
     "check:architecture": "node scripts/check-architecture.js",
     "check:json": "node scripts/runRepositoryJsonQuality.mjs check",
-    "format:json": "node scripts/runRepositoryJsonQuality.mjs format --write",
-    "normalize:json": "node scripts/runRepositoryJsonQuality.mjs normalize --write",
+    "format:json": "node scripts/runRepositoryJsonQuality.mjs format --write --all --max-managed-memory-bytes 268435456",
+    "normalize:json": "node scripts/runRepositoryJsonQuality.mjs normalize --write --all --max-managed-memory-bytes 134217728",
     "lint:json:identity": "eslint --max-warnings 0 src scripts test eslint.config.mjs",
     "test:json": "node --test test/json-tooling/*.test.mjs",
     "check:product": "node scripts/verify.js --product",
@@ -98,38 +103,39 @@
     "check:runtime": "node scripts/verify.js --runtime",
     "governance:inspect": "node scripts/github-governance.js"
   },
-  "dependencies": {
-    "@eslint/markdown": "^9.0.0",
-    "ajv": "^8.20.0",
-    "eslint": "^10.16.0",
-    "github-slugger": "^2.0.0",
-    "mdast-util-from-markdown": "^2.1.0",
-    "mdast-util-frontmatter": "^2.0.1",
-    "mdast-util-gfm": "^3.1.0",
-    "micromark-extension-frontmatter": "^2.0.0",
-    "micromark-extension-gfm": "^3.0.0",
-    "parse5": "^8.1.1",
-    "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
-    "prettier": "^3.10.2"
-  },
   "overrides": {
+    "archiver-utils": {
+      "glob": "15.0.5"
+    },
     "dependency-cruiser": {
       "picomatch": "$picomatch"
     },
     "fast-xml-parser": ">=5.12.1",
-    "glob": "14.0.7",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.31",
     "micromark-extension-math": {
       "katex": "0.19.1"
     }
   },
   "devDependencies": {
     "@actions/artifact": ">=6.3.1",
-    "@hadden-industries/json-quality": ">=1.0.2",
+    "@eslint/markdown": "9.0.0",
+    "@hadden-industries/json-quality": ">=2.0.0",
     "acorn": ">=8.19.0",
+    "ajv": "^8.20.0",
     "dependency-cruiser": ">=18.8.0",
+    "eslint": "10.16.0",
+    "fast-check": "5.0.0",
+    "github-slugger": "^2.0.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-frontmatter": "2.0.1",
+    "mdast-util-gfm": "3.1.0",
     "micromark": ">=4.0.3",
+    "micromark-extension-frontmatter": "2.0.0",
+    "micromark-extension-gfm": "3.0.0",
     "micromark-extension-math": ">=3.1.0",
+    "parse5": "8.1.1",
+    "picomatch": "npm:@ryotsu/picomatch@^4.0.7",
+    "prettier": "3.10.2",
     "yaml": ">=2.9.1"
   },
   "packageManager": "npm@12.2.3",

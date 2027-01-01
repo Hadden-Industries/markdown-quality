@@ -190,6 +190,61 @@ function runCache(python, mode, output) {
   ]);
 }
 
+test("a competing pack waits for the lease before deciding whether to reuse the winner", (t) => {
+  const scratch = consumer(t);
+  const output = join(scratch, "concurrent");
+  const workspace = join(scratch, "node_modules");
+  const proposal = join(workspace, ".markdown-quality-release-fixture");
+  mkdirSync(proposal, { recursive: true });
+  const manifest = "release-manifest.json";
+  writeFileSync(join(proposal, manifest), "second\n");
+  const proposed = fingerprints(proposal);
+  native(
+    repositoryPython(root),
+    [
+      "-I",
+      "-B",
+      "-c",
+      `import contextlib, pathlib, runpy, sys, time
+script, target = sys.argv[1:]
+cache = runpy.run_path(script)
+output = pathlib.Path(target)
+lock = output.parent / "node_modules" / (output.name + ".advance.lock")
+with contextlib.ExitStack() as owner:
+    owner.enter_context(cache["lease"](lock))
+    clock = [0]
+    time.monotonic = lambda: clock[0]
+    def expire(delay):
+        assert 0 < delay <= 0.05 and clock[0] == 0
+        clock[0] += 6
+    time.sleep = expire
+    try:
+        cache["run"]("prepare", target)
+    except ValueError as error:
+        assert "holds the lease" in str(error)
+    else:
+        raise AssertionError("A held publication must time out")
+    assert clock[0] == 6 and not output.exists()
+    def finish_first_writer(delay):
+        assert delay > 0
+        output.mkdir()
+        (output / "release-manifest.json").write_bytes(b"first\\n")
+        owner.close()
+    time.sleep = finish_first_writer
+    cache["run"]("ensure", target)`,
+      join(root, "scripts/qualification-cache.py"),
+      output,
+    ],
+    { input: JSON.stringify({ generation: basename(proposal), proposed }) },
+  );
+  assert.equal(readFileSync(join(output, manifest), "utf8"), "first\n");
+  assert.deepEqual(fingerprints(proposal), proposed);
+  assert.deepEqual(readdirSync(workspace).sort(), [
+    basename(proposal),
+    "concurrent.advance.lock",
+  ]);
+});
+
 function legacyReservation(python, output, previous) {
   const workspace = join(dirname(output), "node_modules");
   const generation = join(
@@ -230,8 +285,8 @@ test(
   "the actual pack entry safely recovers each interrupted cache rotation",
   {
     skip:
-      !process.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY &&
-      "Requires the canonical WASM producer originals",
+      !process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
+      "Requires an exact clean producer revision",
   },
   async (t) => {
     const scratch = consumer(t);
@@ -646,8 +701,8 @@ test(
   "two clean source generations retain the reserved root and refuse a foreign file before commit",
   {
     skip:
-      !process.env.MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY &&
-      "Requires the canonical WASM producer originals",
+      !process.env.MARKDOWN_QUALITY_FROZEN_ARCHIVES &&
+      "Requires an exact clean producer revision",
   },
   async (t) => {
     const { freezeFixture, git } = await import("./git-fixture.js");

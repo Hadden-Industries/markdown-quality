@@ -135,17 +135,18 @@ export async function deliverRelease({
   history = admitPriorReleaseEffects,
   readCheckpoints = readSignedHistoryRefs,
 }) {
-  const wasm = releaseContract(qualified.version).kind === "core-only";
+  const contract = releaseContract(qualified.version);
+  const coreOnly = contract.kind === "core-only";
   assert.equal(
     qualified.schemaVersion,
-    wasm ? 3 : 2,
+    contract.qualificationSchemaVersions.at(-1),
     "Historical release evidence is read-only; current writes require deliberate staged qualification",
   );
   const tag = `v${qualified.version}`;
   const assets = verifyBundle(qualified, directory, gitSource(qualified, cwd));
   const effects = createEffectJournal(evidenceDirectory, {
     repository,
-    ...(wasm ? { version: qualified.version } : {}),
+    ...(coreOnly ? { version: qualified.version } : {}),
     controller: env.GITHUB_SHA ?? qualified.source,
     source: qualified.source,
     workflow: ".github/workflows/github-release.yml",
@@ -164,7 +165,7 @@ export async function deliverRelease({
   const acceptanceBytes = regularBytes(
     join(directory, "release-acceptance.json"),
   );
-  if (wasm) {
+  if (coreOnly) {
     assert.equal(
       hash(acceptanceBytes),
       qualified.evidence["release-acceptance.json"],
@@ -202,7 +203,7 @@ export async function deliverRelease({
       args[0] === "release" && ["create", "upload", "edit"].includes(args[1]);
     if (write) {
       // Retained preparation can carry the decision without a refreshed preflight.
-      if (wasm) requireReleaseOwner(env);
+      if (coreOnly) requireReleaseOwner(env);
       if (env.GITHUB_SHA)
         assert.equal(
           api("git/ref/heads/main").object.sha,
@@ -357,7 +358,7 @@ export async function deliverRelease({
         checkpoints,
         stageQualification: qualified,
         archiveObservation: observation,
-        archiveContinuation: wasm
+        archiveContinuation: coreOnly
           ? retainedArchiveContinuation(
               qualified,
               observation?.archive,

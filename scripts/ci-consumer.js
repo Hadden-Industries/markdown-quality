@@ -5,12 +5,14 @@ import {
   snapperEngineIdentityFor,
   snapperEngineIdentitySchema,
 } from "../src/snapper-tool.js";
+import { engineIdentitySchema } from "../src/engine-identity.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
 import { nodeSupport } from "./node-matrix.js";
 import { createHash } from "node:crypto";
 import { supportsPython } from "./python-target.js";
 import {
   releaseContract,
-  requiresReleasePerformance,
+  requiresCorpusMeasurements,
   verifyReleaseManifestMembership,
 } from "./release-coordinates.js";
 import { validateInstalledLayoutEvidence } from "./installed-layout-contract.js";
@@ -21,19 +23,10 @@ import {
   windowsRunner,
 } from "./runner-policy.js";
 import { repository } from "./release-identity.js";
-import corpusOracles from "../test/fixtures/performance-oracles.json" with { type: "json" };
+import { verifyGeneratedCorpusEvidence } from "./generated-corpus-evidence.js";
+import corpusOracles from "./performance-oracles.json" with { type: "json" };
 
-function reviewedDiagnosticAdditions(version, wasmSha256) {
-  const review = corpusOracles.reviewedDiagnosticAdditions?.[version];
-  return review?.wasmSha256 === wasmSha256 ? review?.corpora : undefined;
-}
-
-function verifyPinnedCorpus(
-  name,
-  corpus,
-  pinned,
-  { archivedIncumbent, additionsSha256 } = {},
-) {
+function verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent) {
   assert.equal(
     corpus.manifestSha256,
     pinned.manifestSha256,
@@ -45,11 +38,23 @@ function verifyPinnedCorpus(
     pinned.resultSha256WithoutVersion,
     `${name} corpus incumbent differs from the pinned oracle`,
   );
-  assert.equal(
-    corpus.reviewedDiagnosticAdditionsSha256,
-    additionsSha256,
-    `${name} corpus evidence differs from the reviewed diagnostic additions`,
-  );
+}
+
+function verifyReviewedDiagnosticAdditions(name, corpus, version, wasmSha256) {
+  const digest = corpus.reviewedDiagnosticAdditionsSha256;
+  const reviewed = corpusOracles.reviewedDiagnosticAdditions["4.0.1"];
+  const reviewedWasm =
+    version === "4.0.1" &&
+    (wasmSha256 === undefined || wasmSha256 === reviewed.wasmSha256);
+  if (reviewedWasm && (wasmSha256 !== undefined || digest !== undefined)) {
+    assert.equal(
+      digest,
+      reviewed.corpora[name],
+      `${name} reviewed diagnostic additions differ from the pinned oracle`,
+    );
+  } else {
+    assert.equal(digest, undefined, `${name} unexpected diagnostic additions`);
+  }
 }
 
 function verifyCorpusCorrectness(evidence, version, wasmSha256) {
@@ -63,13 +68,11 @@ function verifyCorpusCorrectness(evidence, version, wasmSha256) {
     "Missing or unsupported corpus Python identity",
   );
   verifyCorpusNames(evidence.corpora ?? {});
-  const additions = reviewedDiagnosticAdditions(version, wasmSha256);
   for (const [name, pinned] of Object.entries(corpusOracles.corpora)) {
     const corpus = evidence.corpora[name];
     assert.equal(corpus.completeDiagnosticAndSelectedSourceParity, true);
-    verifyPinnedCorpus(name, corpus, pinned, {
-      additionsSha256: additions?.[name],
-    });
+    verifyPinnedCorpus(name, corpus, pinned);
+    verifyReviewedDiagnosticAdditions(name, corpus, version, wasmSha256);
     assert.match(
       corpus.resultSha256,
       /^[a-f0-9]{64}$/u,
@@ -109,6 +112,11 @@ function projectMeasuredCorpora(corpora) {
 }
 
 function readMeasuredCorpusOriginal(bytes, { version, node, platform }) {
+  assert.notEqual(
+    releaseContract(version).backend,
+    "first-party",
+    "Schema 1 is historical evidence only",
+  );
   const original = JSON.parse(bytes);
   assert.equal(original.schemaVersion, 1, "Invalid measured original schema");
   assert.equal(
@@ -165,6 +173,7 @@ export function verifyCandidateReportAgainstCiLane(report, consumer) {
   );
 }
 
+/** Project an original archived schema 1 measurement under its historical contract. */
 export function createMeasuredCorpusEvidence(bytes, subject, python) {
   const report = readMeasuredCorpusOriginal(bytes, subject);
   const performance = {
@@ -216,24 +225,29 @@ function verifyMeasuredBounds(corpus) {
     assert.equal(sample.activeDescendants, 0);
 }
 
+/** Only older contracts use the pinned incumbent and its narrow archived exception. */
 export function verifyMeasuredCorpusEvidence(
   performance,
   {
     version,
     platform,
     node,
-    wasmSha256,
     readMeasuredCorpusEvidence,
     allowsArchivedIncumbent,
+    wasmSha256,
   },
 ) {
+  assert.notEqual(
+    releaseContract(version).backend,
+    "first-party",
+    "Schema 1 is historical evidence only",
+  );
   verifyMeasuredHeader(performance);
   assert.match(
     performance.reportSha256,
     /^[a-f0-9]{64}$/u,
     "Invalid measured reportSha256",
   );
-  const additions = reviewedDiagnosticAdditions(version, wasmSha256);
   let originalCorpora;
   let recoverIncumbent = false;
   if (readMeasuredCorpusEvidence) {
@@ -259,10 +273,8 @@ export function verifyMeasuredCorpusEvidence(
       recoverIncumbent && incumbent === undefined
         ? original?.incumbentResultSha256WithoutVersion
         : undefined;
-    verifyPinnedCorpus(name, corpus, pinned, {
-      archivedIncumbent,
-      additionsSha256: additions?.[name],
-    });
+    verifyPinnedCorpus(name, corpus, pinned, archivedIncumbent);
+    verifyReviewedDiagnosticAdditions(name, corpus, version, wasmSha256);
     verifyMeasuredBounds(corpus);
     const [first] = corpus.observations;
     assert.match(
@@ -397,20 +409,30 @@ export function consumerReleaseIdentity(
       ? manifest.source
       : manifest.source.head;
   assert.match(source, /^[a-f0-9]{40}$/u);
+  const core = manifest.archives.find(({ name }) => name === "core");
+  if (contract.backend === "first-party")
+    verifyFirstPartyArchiveInventory(manifest, core.files);
   return {
     version: manifest.version,
     source,
     manifestSha256,
     archives: archiveSummary(manifest.archives),
-    core: manifest.archives.find(({ name }) => name === "core"),
-    ...(contract.kind === "core-only" && {
+    core,
+    ...(contract.backend === "first-party" && {
+      engine: manifest.engine,
+      buildSource: manifest.source,
+    }),
+    ...(contract.backend === "wasm" && {
       engine: snapperEngineIdentityFor(manifest.wasm),
       toolManifestSha256: manifest.toolManifestSha256,
     }),
   };
 }
 
-/** Admission is independent of presentation and requires both actual installations. */
+/**
+ * Admission requires both actual installations regardless of presentation.
+ * Optional measurements must reproduce the untimed result for each workload.
+ */
 export function validateConsumer(
   report,
   {
@@ -419,19 +441,24 @@ export function validateConsumer(
     os,
     qualification = "transported candidate archives",
     policy = nodeSupport,
+    archived = false,
     release,
     readLayout,
     readInstallation,
     readRetainedPerformance,
     readMeasuredCorpusEvidence,
+    readMeasuredCorpusSampleBytes,
     allowsArchivedIncumbent,
     lockSha256,
     requireInstalled = false,
+    host,
   },
 ) {
   const { version, engine, toolManifestSha256 } = release;
   const contract = releaseContract(version);
-  const wasm = contract.kind === "core-only";
+  const coreOnly = contract.kind === "core-only";
+  const firstParty = contract.backend === "first-party";
+  const wasm = contract.backend === "wasm";
   assert.equal(
     release.source,
     source,
@@ -486,9 +513,12 @@ export function validateConsumer(
       qualification === "transported candidate archives",
     );
     assert.equal(layout.lifecycleScripts, "disabled");
-    if (wasm) {
+    if (coreOnly) {
       assert.ok(
-        matchesEngineSchema(layout.engine),
+        matchesEngineSchema(
+          layout.engine,
+          firstParty ? engineIdentitySchema : snapperEngineIdentitySchema,
+        ),
         "Missing or invalid observed layout engine",
       );
       assert.deepEqual(
@@ -496,18 +526,25 @@ export function validateConsumer(
         layout.engine,
         "Installed CLI and SDK engine reports differ",
       );
-      assert.match(layout.toolManifestSha256, /^[a-f0-9]{64}$/u);
       assert.ok(engine, "Expected trusted manifest engine identity");
       assert.deepEqual(
         layout.engine,
         engine,
         "Engine differs from the trusted release manifest",
       );
-      assert.equal(
-        layout.toolManifestSha256,
-        toolManifestSha256,
-        "Layout tool manifest differs from the trusted release",
-      );
+      if (wasm) {
+        assert.match(layout.toolManifestSha256, /^[a-f0-9]{64}$/u);
+        assert.equal(
+          layout.toolManifestSha256,
+          toolManifestSha256,
+          "Layout tool manifest differs from the trusted release",
+        );
+      } else {
+        assert.ok(
+          !Object.hasOwn(layout, "toolManifestSha256"),
+          "First-party layout cannot carry a Wasm tool manifest",
+        );
+      }
       if (requireInstalled || layout.installedQualification) {
         assert.ok(
           layout.installedQualification,
@@ -548,18 +585,117 @@ export function validateConsumer(
         "Layout original differs from its admitted receipt",
       );
   }
+  if (firstParty) {
+    if (
+      node !== policy.reference ||
+      qualification !== "transported candidate archives"
+    ) {
+      assert.equal(report.performance, undefined);
+      assert.equal(report.corpusCorrectness, undefined);
+      return report;
+    }
+    const root = layouts.find(({ layout }) => layout === "root");
+    if (host) {
+      assert.deepEqual(
+        root.runtime,
+        host.runtime,
+        "Generated runtime differs from original lane",
+      );
+      assert.equal(
+        root.python,
+        host.python,
+        "Generated Python differs from original lane",
+      );
+    }
+    const archive = archived
+      ? { reference: policy.reference, files: release.core.files }
+      : undefined;
+    const measured = requiresCorpusMeasurements(version);
+    const subject = {
+      version,
+      engine,
+      source: release.buildSource,
+      archiveSha256: release.core.sha256,
+      node: report.node,
+      platform: report.platform,
+      runtime: root.runtime,
+      python: root.python,
+    };
+    assert.equal(subject.source.head, source);
+    if (measured) {
+      assert.ok(
+        report.performance,
+        "Reference lane needs measured performance",
+      );
+      assert.equal(
+        report.corpusCorrectness,
+        undefined,
+        "Unexpected correctness projection for measured release",
+      );
+    } else {
+      assert.ok(
+        report.corpusCorrectness,
+        "Reference lane needs corpus correctness evidence",
+      );
+      verifyGeneratedCorpusEvidence(
+        report.corpusCorrectness,
+        {
+          ...subject,
+          mode: "correctness",
+        },
+        undefined,
+        undefined,
+        archive,
+      );
+    }
+    // A later release may attach measurements in addition to its mandatory untimed check.
+    if (report.performance !== undefined) {
+      assert.equal(
+        typeof readMeasuredCorpusEvidence,
+        "function",
+        "Missing original generated measurements",
+      );
+      verifyGeneratedCorpusEvidence(
+        report.performance,
+        { ...subject, mode: "measured" },
+        readMeasuredCorpusEvidence(),
+        readMeasuredCorpusSampleBytes,
+        archive,
+      );
+      if (!measured) {
+        // The measured validator already requires all six observations to agree.
+        for (const [name, corpus] of Object.entries(
+          report.performance.corpora,
+        )) {
+          const [sample] = corpus.observations;
+          const [untimed] = report.corpusCorrectness.corpora[name].observations;
+          assert.equal(
+            untimed.resultSha256,
+            sample.resultSha256,
+            `${name} untimed and measured result digests differ`,
+          );
+          assert.equal(
+            untimed.resultBytes,
+            sample.resultBytes,
+            `${name} untimed and measured result lengths differ`,
+          );
+        }
+      }
+    }
+    return report;
+  }
   if (
     node === policy.reference &&
     qualification === "transported candidate archives"
   ) {
     const { corpusCorrectness, performance } = report;
-    const performanceRequired = wasm && requiresReleasePerformance(version);
-    if (wasm && corpusCorrectness !== undefined)
-      verifyCorpusCorrectness(corpusCorrectness, version, engine.wasmSha256);
-    if (wasm && performance === undefined) {
+    const performanceRequired = coreOnly && requiresCorpusMeasurements(version);
+    if (coreOnly && corpusCorrectness !== undefined)
+      verifyCorpusCorrectness(corpusCorrectness, version, engine?.wasmSha256);
+    if (coreOnly && performance === undefined) {
       if (performanceRequired)
         assert.ok(
-          readRetainedPerformance?.(),
+          wasm && readRetainedPerformance?.(),
           "Reference lane needs measured performance or a matching retained comparison",
         );
       else
@@ -569,14 +705,15 @@ export function validateConsumer(
         );
       return report;
     }
-    if (wasm)
+    if (coreOnly)
       verifyMeasuredCorpusEvidence(performance, {
         version,
         platform: report.platform,
         node: report.node,
-        wasmSha256: engine.wasmSha256,
         readMeasuredCorpusEvidence,
         allowsArchivedIncumbent,
+        wasmSha256: engine?.wasmSha256,
+        engine,
       });
     else {
       verifyMeasuredHeader(performance);

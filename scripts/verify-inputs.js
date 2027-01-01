@@ -7,7 +7,12 @@ import { join } from "node:path";
 import { native } from "./commands.js";
 import { hash, releaseBytes } from "./release-bytes.js";
 import { validateFrozenMatrix, nodeSupport } from "./node-matrix.js";
-import { releaseQualificationDirectory } from "./release-coordinates.js";
+import {
+  releaseContract,
+  releaseQualificationDirectory,
+  verifyReleaseManifestMembership,
+} from "./release-coordinates.js";
+import { verifyFirstPartyArchiveInventory } from "./bundled-dependencies.js";
 import { frozenCoreConsumer } from "./installed-diagnostic.js";
 import { verifyPublicationArchiveBytes } from "./prepare-publication-environment.js";
 
@@ -68,6 +73,10 @@ export function admitVerificationArchives({ root, archives, version, matrix }) {
     "",
     "Verification requires the requested clean source checkout",
   );
+  if (releaseContract(version).backend === "first-party") {
+    verifyReleaseManifestMembership(manifest, version);
+    verifyFirstPartyArchiveInventory(manifest, manifest.archives[0].files);
+  }
   return { bytes, manifest };
 }
 

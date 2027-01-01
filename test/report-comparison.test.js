@@ -5,73 +5,34 @@ import Ajv from "ajv";
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { consumer } from "./helpers.js";
-import { compareCheckReports } from "../src/report-comparison.js";
-import { executeQualityRequest, runQuality } from "../src/quality.js";
-import { metadata } from "../src/contracts.js";
-const currentSchema = JSON.parse(
-  readFileSync(new URL("../schemas/result.schema.json", import.meta.url)),
-);
+import {
+  compareCheckReports,
+  executeQualityRequest,
+  runQuality,
+  validateQualityResult,
+} from "../src/quality.js";
+import {
+  capturedInputManifest,
+  createPublishedCheckReport,
+  readPublishedResultSchema,
+} from "./published-check-fixture.js";
+const historicalSchema = readPublishedResultSchema("1.0.3");
+const currentSchema = readPublishedResultSchema("4.0.1");
 const comparisonSchema = JSON.parse(
   readFileSync(new URL("../schemas/comparison.schema.json", import.meta.url)),
 );
-// Historical schema 1-3 reports are caller-supplied evidence with their own
-// schemas; this minimal schema admits the historical schema-3 report shape.
-const historicalFields = [
-  "schemaVersion",
-  "operation",
-  "configDigest",
-  "selection",
-  "diagnostics",
-  "outcome",
-  "exitCode",
-  "written",
-  "unchanged",
-  "unprocessed",
-  "errors",
-];
-const schema = {
-  type: "object",
-  required: historicalFields,
-  properties: Object.fromEntries(historicalFields.map((key) => [key, {}])),
-};
-/** A historical schema-3 report shape; the comparator still reads these fields. */
-function createResult(mode = "check", explicit = false) {
-  return {
-    schemaVersion: 3,
-    package: { name: metadata.name, version: metadata.version },
-    preset: "authored-gfm@1",
-    tools: {},
-    operation: mode,
-    configDigest: null,
-    configuration: null,
-    policy: null,
-    strict: false,
-    document: null,
-    selection: {
-      mode: explicit ? "explicit" : "full",
-      files: [],
-      exclusions: [],
-      inventory: [],
-    },
-    diagnostics: [],
-    outcome: "error",
-    exitCode: 2,
-    written: [],
-    unchanged: [],
-    unprocessed: [],
-    errors: [],
-  };
-}
+
+const historicalCheck = (files = []) =>
+  createPublishedCheckReport("1.0.3", 1, files);
+const publishedCheck = (files) => createPublishedCheckReport("4.0.1", 6, files);
 test("comparison CLI exposes a bypass for its input-file byte ceiling", (t) => {
-  const original = createResult("check", true);
-  Object.assign(original, { outcome: "clean", exitCode: 0 });
+  const original = historicalCheck();
   const root = consumer(t, {
     "old.json": JSON.stringify(original) + " ".repeat(8 * 1024 * 1024),
     "new.json": JSON.stringify(original),
-    "schema.json": JSON.stringify(schema),
+    "schema.json": JSON.stringify(historicalSchema),
     "inputs.json": "[]",
   });
   const script = fileURLToPath(
@@ -100,28 +61,29 @@ test("comparison CLI exposes a bypass for its input-file byte ceiling", (t) => {
   assert.deepEqual(JSON.parse(unlimited.stdout).added, []);
 });
 test("comparison and comparison schema accept reports beyond default diagnostic and source byte ceilings", () => {
-  const original = createResult("check", true);
-  original.selection.files = ["a.md"];
-  original.unchanged = ["a.md"];
-  original.outcome = "clean";
-  original.exitCode = 0;
+  const original = historicalCheck(["a.md"]);
   const candidate = structuredClone(original);
-  candidate.outcome = "findings";
+  Object.assign(candidate, {
+    outcome: "findings",
+    exitCode: 1,
+    unchanged: [],
+    unprocessed: ["a.md"],
+  });
   candidate.diagnostics = Array.from({ length: 10001 }, (_, index) => ({
     path: "a.md",
-    source: "quality",
-    rule: "quality/long-prose-line",
+    source: "eslint",
+    rule: "markdown/no-missing-label-refs",
     line: index + 1,
     column: 121,
     message: "Long prose.",
-    severity: "info",
+    severity: "warning",
   }));
   const inputs = [{ path: "a.md", bytes: 3000000, sha256: "a".repeat(64) }];
   const comparison = compareCheckReports({
     incumbent: original,
     candidate,
-    incumbentSchema: schema,
-    candidateSchema: schema,
+    incumbentSchema: historicalSchema,
+    candidateSchema: historicalSchema,
     incumbentInputs: inputs,
     candidateInputs: inputs,
   });
@@ -130,34 +92,35 @@ test("comparison and comparison schema accept reports beyond default diagnostic 
   assert.ok(validate(comparison), JSON.stringify(validate.errors));
 });
 test("read-only report comparison requires identical captured source identities", () => {
-  const original = createResult("check", true);
-  original.selection.files = ["a.md"];
-  original.unchanged = ["a.md"];
-  original.outcome = "clean";
-  original.exitCode = 0;
+  const original = historicalCheck(["a.md"]);
   const candidate = structuredClone(original);
   candidate.diagnostics.push({
     path: "a.md",
-    source: "quality",
-    rule: "quality/non-nfc-prose",
+    source: "eslint",
+    rule: "markdown/no-missing-label-refs",
     line: 3,
     column: 1,
     message: "Prose observation.",
-    severity: "info",
+    severity: "warning",
   });
-  candidate.outcome = "findings";
+  Object.assign(candidate, {
+    outcome: "findings",
+    exitCode: 1,
+    unchanged: [],
+    unprocessed: ["a.md"],
+  });
   const inputs = [{ path: "a.md", bytes: 10, sha256: "a".repeat(64) }];
   const comparison = compareCheckReports({
     incumbent: original,
     candidate,
-    incumbentSchema: schema,
-    candidateSchema: schema,
+    incumbentSchema: historicalSchema,
+    candidateSchema: historicalSchema,
     incumbentInputs: inputs,
     candidateInputs: inputs,
   });
   assert.equal(comparison.added.length, 1);
   assert.equal(comparison.resolved.length, 0);
-  assert.equal(comparison.candidate.exitCode, 0);
+  assert.equal(comparison.candidate.exitCode, 1);
   assert.equal(comparison.schemaVersion, 3);
   assert.equal(comparison.incumbent.configurationBytesSha256, null);
   assert.equal(comparison.incumbent.effectiveConfigurationSha256, null);
@@ -171,8 +134,8 @@ test("read-only report comparison requires identical captured source identities"
       compareCheckReports({
         incumbent: original,
         candidate,
-        incumbentSchema: schema,
-        candidateSchema: schema,
+        incumbentSchema: historicalSchema,
+        candidateSchema: historicalSchema,
         incumbentInputs: inputs,
         candidateInputs: [{ ...inputs[0], sha256: "b".repeat(64) }],
       }),
@@ -183,8 +146,8 @@ test("read-only report comparison requires identical captured source identities"
       compareCheckReports({
         incumbent: original,
         candidate: { ...candidate, schemaVersion: 88 },
-        incumbentSchema: schema,
-        candidateSchema: schema,
+        incumbentSchema: historicalSchema,
+        candidateSchema: historicalSchema,
         incumbentInputs: inputs,
         candidateInputs: inputs,
       }),
@@ -192,23 +155,52 @@ test("read-only report comparison requires identical captured source identities"
   );
 });
 
-test("selected-file comparison carries dependency-driven finding changes", async (t) => {
-  const selected = "# Guide\n\n[Usage](usage.md#usage).\n";
-  const root = consumer(t, { "guide.md": selected, "usage.md": "# Usage\n" });
+const linkedGuide = "# Guide\n\n[Usage](usage.md#usage).\n";
+const missingUsageFragment = {
+  path: "guide.md",
+  source: "quality",
+  rule: "quality/unresolved-local-fragment",
+  line: 3,
+  column: 1,
+  message:
+    "Local fragment #usage does not match a heading or supported anchor in usage.md.",
+  severity: "error",
+};
+
+test("development checks observe findings when a read dependency changes", async (t) => {
+  const root = consumer(t, {
+    "guide.md": linkedGuide,
+    "usage.md": "# Usage\n",
+  });
   const request = { root, files: ["guide.md"] };
   const incumbent = await runQuality(request);
   writeFileSync(join(root, "usage.md"), "# Overview\n");
   const candidate = await runQuality(request);
-  assert.equal(incumbent.exitCode, 0);
-  assert.equal(candidate.exitCode, 1);
+  validateQualityResult(incumbent, { exitCode: 0 });
+  validateQualityResult(candidate, { exitCode: 1 });
+  assert.deepEqual(candidate.selection.files, ["guide.md"]);
   assert.deepEqual(candidate.selection.readDependencies, ["usage.md"]);
-  const inputs = [
-    {
-      path: "guide.md",
-      bytes: Buffer.byteLength(selected),
-      sha256: createHash("sha256").update(selected).digest("hex"),
-    },
-  ];
+  assert.ok(
+    candidate.diagnostics.some(
+      (item) =>
+        item.path === missingUsageFragment.path &&
+        item.rule === missingUsageFragment.rule,
+    ),
+  );
+  assert.equal(readFileSync(join(root, "guide.md"), "utf8"), linkedGuide);
+});
+
+test("published selected-file comparison carries dependency-driven finding changes", () => {
+  const incumbent = publishedCheck(["guide.md"]);
+  const candidate = publishedCheck(["guide.md"]);
+  for (const report of [incumbent, candidate]) {
+    report.configuration.links.checkLocalTargets = true;
+    report.selection.readDependencies = ["usage.md"];
+  }
+  candidate.diagnostics = [missingUsageFragment];
+  candidate.qualityStatus = "findings";
+  candidate.exitCode = 1;
+  const inputs = capturedInputManifest("guide.md", linkedGuide);
   const result = compareCheckReports({
     incumbent,
     candidate,
@@ -221,28 +213,27 @@ test("selected-file comparison carries dependency-driven finding changes", async
     result.incumbent.inputManifestSha256,
     result.candidate.inputManifestSha256,
   );
-  assert.deepEqual(
-    result.added.map((d) => d.rule),
-    ["quality/unresolved-local-fragment"],
-  );
+  assert.deepEqual(result.added, [missingUsageFragment]);
 });
 
-test("comparison preserves policy and distinguishes rewording from changed findings", () => {
-  const original = createResult("check", true);
-  Object.assign(original, { outcome: "findings", exitCode: 1 });
-  original.selection.files = ["a.md"];
-  original.unprocessed = ["a.md"];
-  original.policy = {
-    dialect: "gfm",
-    frontmatter: "yaml",
-    lint: {},
-    formatter: { endOfLine: "preserve" },
-    sentence: { format: "markdown", max_width: 0, clause_breaks: false },
+test("historical comparison preserves configuration and distinguishes rewording from changed findings", () => {
+  const original = historicalCheck(["a.md"]);
+  Object.assign(original, {
+    outcome: "findings",
+    exitCode: 1,
+    unchanged: [],
+    unprocessed: ["a.md"],
+  });
+  original.configuration = {
+    schemaVersion: 1,
+    preset: "authored-gfm@1",
+    include: ["**/*.md"],
+    layout: { endOfLine: "preserve" },
   };
   original.diagnostics = [
     {
       path: "a.md",
-      source: "quality",
+      source: "eslint",
       rule: "trailing-whitespace",
       line: 1,
       column: 2,
@@ -251,7 +242,7 @@ test("comparison preserves policy and distinguishes rewording from changed findi
     },
   ];
   const candidate = structuredClone(original);
-  candidate.policy.formatter.endOfLine = "lf";
+  candidate.configuration.layout.endOfLine = "lf";
   candidate.diagnostics[0].message = "New wording.";
   candidate.diagnostics.push({
     ...candidate.diagnostics[0],
@@ -264,14 +255,14 @@ test("comparison preserves policy and distinguishes rewording from changed findi
     compareCheckReports({
       incumbent: original,
       candidate: report,
-      incumbentSchema: schema,
-      candidateSchema: schema,
+      incumbentSchema: historicalSchema,
+      candidateSchema: historicalSchema,
       incumbentInputs: inputs,
       candidateInputs: inputs,
     });
   const result = compare();
-  assert.deepEqual(result.incumbent.policy, original.policy);
-  assert.deepEqual(result.candidate.policy, candidate.policy);
+  assert.deepEqual(result.incumbent.configuration, original.configuration);
+  assert.deepEqual(result.candidate.configuration, candidate.configuration);
   assert.equal(result.retained.length, 1);
   assert.equal(result.added.length, 1);
   assert.equal(result.resolved.length, 0);
@@ -301,22 +292,6 @@ test("comparison preserves policy and distinguishes rewording from changed findi
       }),
     /selected scope/u,
   );
-  const futureSchema = structuredClone(schema);
-  assert.throws(
-    () =>
-      compareCheckReports({
-        incumbent: original,
-        candidate: {
-          ...candidate,
-          schemaVersion: currentSchema.properties.schemaVersion.const + 1,
-        },
-        incumbentSchema: schema,
-        candidateSchema: futureSchema,
-        incumbentInputs: inputs,
-        candidateInputs: inputs,
-      }),
-    /unsupported report schema/u,
-  );
   const duplicates = structuredClone(candidate);
   duplicates.diagnostics = [
     candidate.diagnostics[0],
@@ -330,8 +305,8 @@ test("comparison preserves policy and distinguishes rewording from changed findi
   const duplicateResult = compareCheckReports({
     incumbent: duplicateBefore,
     candidate: duplicates,
-    incumbentSchema: schema,
-    candidateSchema: schema,
+    incumbentSchema: historicalSchema,
+    candidateSchema: historicalSchema,
     incumbentInputs: inputs,
     candidateInputs: inputs,
   });
@@ -349,8 +324,8 @@ test("comparison preserves policy and distinguishes rewording from changed findi
   const reorderedResult = compareCheckReports({
     incumbent: duplicates,
     candidate: reordered,
-    incumbentSchema: schema,
-    candidateSchema: schema,
+    incumbentSchema: historicalSchema,
+    candidateSchema: historicalSchema,
     incumbentInputs: inputs,
     candidateInputs: inputs,
   });
@@ -363,14 +338,13 @@ test("comparison preserves policy and distinguishes rewording from changed findi
   );
 });
 
-test("schema-6 complete check reports preserve the comparison contract", async (t) => {
-  const root = consumer(t, { "a.md": "Alpha.\n" });
-  const incumbent = await executeQualityRequest({ mode: "check", root });
-  assert.equal(incumbent.schemaVersion, 6);
+test("published schema-6 complete check reports preserve the comparison contract", () => {
+  const incumbent = publishedCheck(["a.md"]);
   assert.equal(incumbent.engine.backend, "wasm");
   assert.equal(incumbent.operationStatus, "completed");
   assert.equal(incumbent.qualityBasis, "input");
   const candidate = structuredClone(incumbent);
+  candidate.policy.formatter.endOfLine = "crlf";
   candidate.diagnostics.push({
     path: "a.md",
     source: "quality",
@@ -381,14 +355,7 @@ test("schema-6 complete check reports preserve the comparison contract", async (
     severity: "info",
   });
   candidate.qualityStatus = "findings";
-  const bytes = readFileSync(join(root, "a.md"));
-  const inputs = [
-    {
-      path: "a.md",
-      bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    },
-  ];
+  const inputs = capturedInputManifest("a.md", "Alpha.\n");
   const comparison = compareCheckReports({
     incumbent,
     candidate,
@@ -399,6 +366,9 @@ test("schema-6 complete check reports preserve the comparison contract", async (
   });
   assert.equal(comparison.schemaVersion, 3);
   assert.equal(comparison.incumbent.reportSchemaVersion, 6);
+  assert.deepEqual(comparison.incumbent.policy, incumbent.policy);
+  assert.deepEqual(comparison.candidate.policy, candidate.policy);
+  assert.notDeepEqual(comparison.incumbent.policy, comparison.candidate.policy);
   assert.equal(
     comparison.incumbent.configurationBytesSha256,
     incumbent.configurationBytesSha256,
@@ -422,9 +392,39 @@ test("schema-6 complete check reports preserve the comparison contract", async (
   });
   const validate = new Ajv({ strict: true }).compile(comparisonSchema);
   assert.ok(validate(comparison), JSON.stringify(validate.errors));
-  const repair = await runQuality({ mode: "format", root });
-  assert.equal(repair.schemaVersion, 6);
-  assert.equal(repair.operation, "format");
+  const mismatchedPatchVersion = {
+    ...incumbent,
+    package: { ...incumbent.package, version: "4.0.0" },
+  };
+  assert.equal(
+    new Ajv({ strict: true }).compile(currentSchema)(mismatchedPatchVersion),
+    true,
+  );
+  assert.throws(
+    () =>
+      compareCheckReports({
+        incumbent: mismatchedPatchVersion,
+        candidate,
+        incumbentSchema: currentSchema,
+        candidateSchema: currentSchema,
+        incumbentInputs: inputs,
+        candidateInputs: inputs,
+      }),
+    { code: "INVALID_REPORT" },
+  );
+  const repair = publishedCheck(["a.md"]);
+  repair.operation = "format";
+  repair.qualityBasis = "applied";
+  repair.documentResults[0].writeStatus = "unchanged";
+  const [{ bytes, sha256 }] = inputs;
+  repair.documentResults[0].candidate = {
+    inputSha256: sha256,
+    inputBytes: bytes,
+    outputSha256: sha256,
+    outputBytes: bytes,
+    changed: false,
+  };
+  assert.equal(new Ajv({ strict: true }).compile(currentSchema)(repair), true);
   assert.throws(
     () =>
       compareCheckReports({
@@ -439,28 +439,138 @@ test("schema-6 complete check reports preserve the comparison contract", async (
   );
 });
 
-test("comparison keeps the version-1, version-2 and version-3 complete-check readers", () => {
+test("development checks and repairs validate against the installed package", async (t) => {
+  const root = consumer(t, { "a.md": "Alpha.\n" });
+  const check = await executeQualityRequest({ mode: "check", root });
+  validateQualityResult(check, { operation: "check", exitCode: 0 });
+  assert.equal(check.operationStatus, "completed");
+  assert.equal(check.qualityBasis, "input");
+  const repair = await runQuality({ mode: "format", root });
+  validateQualityResult(repair, { operation: "format", exitCode: 0 });
+  assert.equal(repair.operationStatus, "completed");
+  assert.equal(repair.qualityBasis, "applied");
+});
+
+test("comparison accepts published schema values independently of JSON property order", () => {
   const inputs = [{ path: "a.md", bytes: 7, sha256: "a".repeat(64) }];
-  for (const version of [1, 2, 3]) {
-    const historical = createResult("check", true);
-    historical.schemaVersion = version;
-    historical.selection.files = ["a.md"];
-    historical.unchanged = ["a.md"];
-    historical.outcome = "clean";
-    historical.exitCode = 0;
-    const sourceSchema = structuredClone(schema);
-    sourceSchema.properties.schemaVersion = { const: version };
-    const report = compareCheckReports({
-      incumbent: historical,
-      candidate: structuredClone(historical),
-      incumbentSchema: sourceSchema,
-      candidateSchema: sourceSchema,
-      incumbentInputs: inputs,
-      candidateInputs: inputs,
+  const incumbent = historicalCheck(["a.md"]);
+  const candidate = {
+    ...incumbent,
+    package: { ...incumbent.package, version: "1.0.2" },
+  };
+  const reordered = Object.fromEntries(
+    Object.entries(historicalSchema).reverse(),
+  );
+  reordered.properties = Object.fromEntries(
+    Object.entries(historicalSchema.properties).reverse(),
+  );
+  const validateHistorical = new Ajv({ strict: true }).compile(
+    historicalSchema,
+  );
+  assert.equal(validateHistorical(incumbent), true);
+  assert.equal(validateHistorical(candidate), true);
+  const report = compareCheckReports({
+    incumbent,
+    candidate,
+    incumbentSchema: historicalSchema,
+    candidateSchema: reordered,
+    incumbentInputs: inputs,
+    candidateInputs: inputs,
+  });
+  assert.equal(report.schemaVersion, 3);
+  assert.equal(report.incumbent.reportSchemaVersion, 1);
+  assert.equal(report.candidate.package.version, "1.0.2");
+  assert.deepEqual(report.added, []);
+  assert.deepEqual(report.resolved, []);
+});
+
+const historicalRequest = () => {
+  const incumbent = historicalCheck(["a.md"]);
+  const inputs = [{ path: "a.md", bytes: 7, sha256: "a".repeat(64) }];
+  return {
+    incumbent,
+    candidate: structuredClone(incumbent),
+    incumbentSchema: historicalSchema,
+    candidateSchema: historicalSchema,
+    incumbentInputs: inputs,
+    candidateInputs: inputs,
+  };
+};
+
+for (const [label, modifiedSchema] of [
+  ["permissive", {}],
+  ["invalid", { type: "imaginary" }],
+  ["modified", { ...historicalSchema, description: "Unpublished annotation." }],
+  [
+    "reordered required array",
+    { ...historicalSchema, required: [...historicalSchema.required].reverse() },
+  ],
+]) {
+  test(`comparison rejects caller schema variant ${label} on either side`, () => {
+    const request = historicalRequest();
+    for (const side of ["incumbentSchema", "candidateSchema"])
+      assert.throws(
+        () => compareCheckReports({ ...request, [side]: modifiedSchema }),
+        { code: "INVALID_REPORT" },
+      );
+  });
+}
+
+for (const schemaVersion of [2, 3]) {
+  test(`comparison rejects the unpublished schema version ${schemaVersion}`, () => {
+    const request = historicalRequest();
+    const synthetic = structuredClone(historicalSchema);
+    synthetic.properties.schemaVersion.const = schemaVersion;
+    const report = { ...request.candidate, schemaVersion };
+    assert.equal(new Ajv({ strict: true }).compile(synthetic)(report), true);
+    assert.throws(
+      () =>
+        compareCheckReports({
+          ...request,
+          candidate: report,
+          candidateSchema: synthetic,
+        }),
+      { code: "INVALID_REPORT" },
+    );
+  });
+}
+
+for (const [label, identity] of [
+  ["wrong package name", { name: "other-markdown-quality" }],
+  ["unpublished package version", { version: "1.0.4" }],
+  ["mismatched published package version", { version: "2.0.0" }],
+]) {
+  test(`comparison rejects historical report identity variant ${label}`, () => {
+    const request = historicalRequest();
+    const candidate = {
+      ...request.candidate,
+      package: { ...request.candidate.package, ...identity },
+    };
+    assert.equal(
+      new Ajv({ strict: true }).compile(historicalSchema)(candidate),
+      true,
+    );
+    assert.throws(() => compareCheckReports({ ...request, candidate }), {
+      code: "INVALID_REPORT",
     });
-    assert.equal(report.schemaVersion, 3);
-    assert.equal(report.incumbent.reportSchemaVersion, version);
-    assert.deepEqual(report.added, []);
-    assert.deepEqual(report.resolved, []);
-  }
+  });
+}
+
+test("comparison preserves invalid input manifest distinctions with a published schema", () => {
+  const request = historicalRequest();
+  const [entry] = request.incumbentInputs;
+  for (const [incumbentInputs, message] of [
+    [[{ ...entry, bytes: undefined }], "Invalid source input manifest."],
+    [[{ ...entry, bytes: Infinity }], "Invalid source input manifest."],
+    [[entry, { ...entry }], "Invalid source input manifest."],
+    [
+      [entry, { ...entry, bytes: 8 }],
+      "Manifest must identify every selected path exactly once.",
+    ],
+    [[], "Manifest must identify every selected path exactly once."],
+  ])
+    assert.throws(() => compareCheckReports({ ...request, incumbentInputs }), {
+      code: "INVALID_INPUT_MANIFEST",
+      message,
+    });
 });

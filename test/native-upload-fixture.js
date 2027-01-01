@@ -49,22 +49,30 @@ export function nativeCheck(run, job, count) {
 }
 
 /** Write the same bounded ZIP format the production uploader and extractor use. */
-export function qualificationZip(t, files) {
+export function qualificationZip(
+  t,
+  files,
+  maximum = artifactLimits.proofBytes,
+) {
   const root = consumer(t);
   const input = join(root, "input");
   mkdirSync(input);
-  const archive = join(root, "contents.zip");
   for (const [name, content] of Object.entries(files)) {
     const target = join(input, name);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }
+  return qualificationDirectoryZip(t, input, maximum);
+}
+
+export function qualificationDirectoryZip(t, input, maximum) {
+  const archive = join(consumer(t), "contents.zip");
   native(repositoryPython(), [
     "-B",
     fileURLToPath(new URL("../scripts/pack-artifact.py", import.meta.url)),
     input,
     archive,
-    String(artifactLimits.proofBytes),
+    String(maximum),
   ]);
   return readFileSync(archive);
 }

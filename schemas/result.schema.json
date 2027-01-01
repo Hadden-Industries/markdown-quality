@@ -39,7 +39,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 6
+      "const": 7
     },
     "package": {
       "type": "object",
@@ -64,25 +64,20 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "prettier",
-        "eslint",
-        "eslintMarkdown",
-        "snapper"
+        "markdownLayout",
+        "markdownLint",
+        "sentenceLayout"
       ],
       "properties": {
-        "prettier": {
+        "markdownLayout": {
           "type": "string",
           "minLength": 1
         },
-        "eslint": {
+        "markdownLint": {
           "type": "string",
           "minLength": 1
         },
-        "eslintMarkdown": {
-          "type": "string",
-          "minLength": 1
-        },
-        "snapper": {
+        "sentenceLayout": {
           "type": "string",
           "minLength": 1
         }
@@ -240,7 +235,7 @@
       "required": [
         "dialect",
         "frontmatter",
-        "eslintRules",
+        "markdownRules",
         "formatter",
         "sentenceLayout",
         "analyzerLimits"
@@ -257,7 +252,7 @@
             "json"
           ]
         },
-        "eslintRules": {
+        "markdownRules": {
           "type": "object"
         },
         "formatter": {
@@ -1162,8 +1157,8 @@
           "source": {
             "enum": [
               "formatter",
-              "snapper",
-              "eslint",
+              "sentence",
+              "markdown",
               "links",
               "quality",
               "normalize"
@@ -1494,80 +1489,23 @@
       "required": [
         "backend",
         "target",
-        "wasmSha256",
-        "glueSha256",
-        "sourceCommit",
-        "patchSha256",
-        "build"
+        "version",
+        "sourceSha256"
       ],
       "properties": {
         "backend": {
-          "const": "wasm"
+          "const": "first-party"
         },
         "target": {
-          "const": "wasm32-unknown-unknown"
+          "const": "node"
         },
-        "wasmSha256": {
+        "version": {
+          "type": "string",
+          "pattern": "^5\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "sourceSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
-        },
-        "glueSha256": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "sourceCommit": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
-        },
-        "patchSha256": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "build": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "rustVersion",
-            "rustCommit",
-            "wasmBindgenVersion",
-            "cargoAuditableVersion",
-            "cargoLockSha256",
-            "profile",
-            "cargoFeatures"
-          ],
-          "properties": {
-            "rustVersion": {
-              "type": "string",
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-            },
-            "rustCommit": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{40}$"
-            },
-            "wasmBindgenVersion": {
-              "type": "string",
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-            },
-            "cargoAuditableVersion": {
-              "type": "string",
-              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-            },
-            "cargoLockSha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            },
-            "profile": {
-              "const": "release"
-            },
-            "cargoFeatures": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 1,
-              "items": {
-                "const": "wasm"
-              }
-            }
-          }
         }
       }
     },
@@ -1953,5 +1891,5 @@
       }
     }
   },
-  "$id": "urn:hadden-industries:markdown-quality:result:6"
+  "$id": "urn:hadden-industries:markdown-quality:result:7"
 }

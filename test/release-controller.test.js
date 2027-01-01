@@ -831,6 +831,7 @@ for (const channel of ["pilot", "latest"])
     async (t) => {
       const payload = offlineCorePayload(t, {
         channel,
+        frozenSource: true,
         omitChannel: channel === "latest",
       });
       const { input, qualified, core } = payload;
@@ -880,7 +881,7 @@ for (const channel of ["pilot", "latest"])
           }),
         );
       const context = publicationContext(env);
-      const admission = verifyPublication({
+      const publication = {
         root,
         directory: input,
         manifestSha: qualified.manifestSha256,
@@ -899,7 +900,24 @@ for (const channel of ["pilot", "latest"])
           total_count: 1,
           branch_policies: [{ name: "main", type: "branch" }],
         },
-      });
+      };
+      const changedRoot = join(payload.scratch, "changed-policy-source");
+      cpSync(root, changedRoot, { recursive: true });
+      const policyPath = join(changedRoot, "assets/node-support.json");
+      const changedPolicy = JSON.parse(readFileSync(policyPath, "utf8"));
+      const [major, minor, patch] = changedPolicy.consumerNpm.split(".");
+      changedPolicy.consumerNpm = `${major}.${minor}.${Number(patch) + 1}`;
+      writeFileSync(policyPath, JSON.stringify(changedPolicy));
+      assert.throws(
+        () => verifyPublication({ ...publication, root: changedRoot }),
+        {
+          code: "ERR_ASSERTION",
+          operator: "deepStrictEqual",
+          actual: manifest.runtimePolicy,
+          expected: changedPolicy,
+        },
+      );
+      const admission = verifyPublication(publication);
       const stage = preparePublicationEnvironment(
         manifest,
         qualified.manifestSha256,

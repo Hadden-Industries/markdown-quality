@@ -129,9 +129,21 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       );
     }
   }
+  const historicalBuilders = new Set([
+    "./.github/workflows/native.yml",
+    "./.github/workflows/native-qualification.yml",
+    "./.github/workflows/wasm-distribution-verifiers.yml",
+  ]);
+  for (const [path, workflow] of workflows) {
+    if (historicalBuilders.has(path)) continue;
+    assert.doesNotMatch(
+      JSON.stringify(workflow),
+      /wasm-(?:distribution-)?verifiers|wasm-producer|MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY|native-qualification\.yml|scripts\/(?:acquire-native|prepare-linux-wasm-verifiers)\.py/u,
+      `${path}: current v5 workflow depends on historical formatter acquisition`,
+    );
+  }
   // Maintained callers own the source gate; the reusable producer runs only
   // the remaining phase. Do not replace this dependency with a skip flag.
-  const freshPath = "./.github/workflows/release-fresh-qualification.yml";
   for (const [path, workflow] of workflows)
     for (const job of Object.values(workflow.jobs ?? {})) {
       if (job.uses !== "./.github/workflows/qualification.yml") continue;
@@ -157,32 +169,23 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
             )
         );
       });
-      const readOnlyVerifier = workflow.jobs["wasm-verifiers"];
-      const wasmGate =
+      const ciSourceGate =
         path !== "./.github/workflows/ci.yml" ||
-        (gates[0] === "policy" &&
-          job.needs.includes("wasm-verifiers") &&
-          readOnlyVerifier?.uses ===
-            "./.github/workflows/wasm-distribution-verifiers.yml" &&
-          readOnlyVerifier.needs === "policy" &&
-          !Object.hasOwn(readOnlyVerifier, "if") &&
-          job.with?.["wasm-producer-artifact-id"] ===
-            "${{ needs.wasm-verifiers.outputs.artifact-id }}");
+        (gates[0] === "policy" && [job.needs].flat().length === 1);
       assert.ok(
-        (path === freshPath
-          ? gates.length === 0 && job.needs === "resolve"
-          : gates.length === 1) &&
+        gates.length === 1 &&
           !Object.hasOwn(job, "if") &&
-          wasmGate &&
+          ciSourceGate &&
           !job["continue-on-error"],
         `${path}: package qualification requires one blocking source gate with locked tools`,
       );
     }
   const qualification = workflows.get("./.github/workflows/qualification.yml");
-  assert.equal(
-    qualification.on.workflow_call.inputs["wasm-producer-artifact-id"].required,
-    true,
-  );
+  assert.deepEqual(Object.keys(qualification.on.workflow_call.inputs).sort(), [
+    "emit-proof",
+    "matrix",
+    "release-mode",
+  ]);
   const producerChecks = qualification.jobs.producer.steps.filter(
     (step) => step.run === "node scripts/verify.js --ci-producer-qualification",
   );
@@ -640,68 +643,6 @@ export function checkWorkflows({ root = repository, overrides = {} } = {}) {
       }
     }
   }
-  const releasePath = "./.github/workflows/release-qualification.yml";
-  const release = workflows.get(releasePath).jobs;
-  const fresh = workflows.get(freshPath).jobs;
-  const resolveSteps = release.resolve.steps;
-  const reuse = resolveSteps.findIndex(
-    (step) =>
-      step.id === "reuse" &&
-      step.run === "node scripts/release-reuse.js reused-release" &&
-      !Object.hasOwn(step, "if") &&
-      !step["continue-on-error"],
-  );
-  const setup = resolveSteps.findIndex(
-    (step) =>
-      step.uses === "./.github/actions/setup-producer" &&
-      !Object.hasOwn(step, "if") &&
-      !step["continue-on-error"],
-  );
-  const sourceChecks = resolveSteps.filter(
-    (step) => step.run === "npm run check:source",
-  );
-  const [sourceCheck] = sourceChecks;
-  const wasm = release["wasm-verifiers"];
-  assert.ok(
-    reuse >= 0 &&
-      setup > reuse &&
-      sourceChecks.length === 1 &&
-      resolveSteps.indexOf(sourceCheck) > setup &&
-      sourceCheck.if === "steps.reuse.outputs.reused != 'true'" &&
-      !sourceCheck["continue-on-error"] &&
-      !release.resolve["continue-on-error"] &&
-      release.resolve.outputs.reused === "${{ steps.reuse.outputs.reused }}" &&
-      wasm?.uses === "./.github/workflows/wasm-distribution-verifiers.yml" &&
-      wasm.needs === "resolve" &&
-      wasm.if === "needs.resolve.outputs.reused != 'true'" &&
-      !wasm["continue-on-error"],
-    `${releasePath}: fresh WASM verification requires one blocking source gate after the reuse decision`,
-  );
-  for (const [path, workflow] of workflows) {
-    for (const job of Object.values(workflow.jobs ?? {})) {
-      if (job.uses !== freshPath) continue;
-      assert.equal(
-        job,
-        release.fresh,
-        `${path}: unexpected fresh release caller`,
-      );
-    }
-  }
-  assert.ok(
-    release.fresh.uses === freshPath &&
-      [release.fresh.needs].flat().includes("resolve") &&
-      [release.fresh.needs].flat().includes("wasm-verifiers") &&
-      release.fresh.if ===
-        "always() && needs.resolve.result == 'success' && needs.resolve.outputs.reused != 'true' && needs.wasm-verifiers.result == 'success'" &&
-      release.fresh.with?.["wasm-producer-artifact-id"] ===
-        "${{ needs.wasm-verifiers.outputs.artifact-id }}" &&
-      !release.fresh["continue-on-error"] &&
-      [fresh.product, fresh.scans, fresh.dependencies].every(
-        (job) => job?.needs === "resolve" && !Object.hasOwn(job, "if"),
-      ) &&
-      !fresh.resolve.steps.some((step) => step.run === "npm run check:source"),
-    `${releasePath}: fresh qualification requires successful source and WASM gates`,
-  );
   assert.ok(callers > 0);
   return {
     workflows: workflows.size,

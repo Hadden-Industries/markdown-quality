@@ -25,14 +25,11 @@ jobs:
           package-manager-cache: false
       - name: Require the current core package
         run: node scripts/qualification-process.js current-package
-  verifiers:
-    needs: family
-    uses: ./.github/workflows/wasm-distribution-verifiers.yml
   producer:
     name: Diagnostic pack
     runs-on: ubuntu-26.04
     timeout-minutes: 40
-    needs: verifiers
+    needs: family
     outputs:
       artifact-id: ${{ steps.archive.outputs.artifact-id }}
       consumer-npm: ${{ steps.policy.outputs.consumer-npm }}
@@ -45,15 +42,9 @@ jobs:
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
         run: npm run ci:node-policy
-      - uses: ./.github/actions/download-evidence
-        timeout-minutes: 15
-        with:
-          artifact-id: ${{ needs.verifiers.outputs.artifact-id }}
-          path: ${{ runner.temp }}/wasm-producer-evidence
       - name: Pack the frozen tuple once
         env:
           FROZEN_MATRIX: ${{ inputs.matrix }}
-          MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY: ${{ format('{0}/wasm-producer-evidence/formatter', runner.temp) }}
         run: node scripts/installed-diagnostic.js pack "$RUNNER_TEMP/diagnostic/archives"
       - name: Freeze the independent consumer lock and its offline content cache
         env:

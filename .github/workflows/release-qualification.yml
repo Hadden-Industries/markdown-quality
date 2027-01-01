@@ -54,11 +54,9 @@ jobs:
           RELEASE_MATRIX: ${{ steps.resolve.outputs.matrix }}
           FORCE_FRESH: ${{ inputs.force-fresh }}
         run: node scripts/release-reuse.js reused-release
-      - name: Install frozen source check and upload tooling
+      - name: Install frozen upload tooling for retained evidence
+        if: steps.reuse.outputs.reused == 'true'
         uses: ./.github/actions/setup-producer
-      - name: Check source quality before preparing fresh WASM verifiers
-        if: steps.reuse.outputs.reused != 'true'
-        run: npm run check:source
       - name: Retain unchanged archives and separate promotion authorization
         id: archive
         if: steps.reuse.outputs.reused == 'true'
@@ -78,12 +76,11 @@ jobs:
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
   fresh:
-    needs: [resolve, wasm-verifiers]
-    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.reused != 'true' && needs.wasm-verifiers.result == 'success'
+    needs: resolve
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.reused != 'true'
     uses: ./.github/workflows/release-fresh-qualification.yml
     with:
       version: ${{ inputs.version }}
-      wasm-producer-artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
     permissions:
       contents: read
       actions: read
@@ -150,8 +147,7 @@ jobs:
     needs:
       - resolve
       - fresh
-      - wasm-verifiers
-    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.reused == 'true' || (needs.fresh.result == 'success' && needs.wasm-verifiers.result == 'success'))
+    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.reused == 'true' || needs.fresh.result == 'success')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
@@ -174,17 +170,11 @@ jobs:
           pattern: recipient-*
           path: recipient-security
           digest-mismatch: error
-      - uses: ./.github/actions/download-evidence
-        if: needs.resolve.outputs.reused != 'true'
-        timeout-minutes: 15
-        with:
-          artifact-id: ${{ needs.wasm-verifiers.outputs.artifact-id }}
-          path: wasm-verifiers
-      - name: Reconcile the exact core and recipient inventories with both pinned WASM verifiers
+      - name: Reconcile the exact first-party core and recipient inventories
         if: needs.resolve.outputs.reused != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security wasm-verifiers
+        run: node scripts/qualify-distribution-sbom.js frozen-release distribution-evidence recipient-security
       - name: Reuse inventories of the unchanged original archives
         if: needs.resolve.outputs.reused == 'true'
         run: node scripts/release-reuse-evidence.js distribution frozen-release distribution-evidence
@@ -205,13 +195,6 @@ jobs:
           PRODUCER_ARTIFACT_ID: ${{ steps.distribution-upload.outputs.artifact-id }}
           PRODUCER_ARTIFACT_DIGEST: ${{ steps.distribution-upload.outputs.artifact-digest }}
         run: node scripts/artifact-upload-binding.js
-  wasm-verifiers:
-    needs: resolve
-    if: needs.resolve.outputs.reused != 'true'
-    uses: ./.github/workflows/wasm-distribution-verifiers.yml
-    permissions:
-      contents: read
-      actions: read
   qualified:
     needs:
       - resolve

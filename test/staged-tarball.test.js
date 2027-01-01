@@ -8,6 +8,97 @@ const members = ["win32-x64", "linux-x64", "core"];
 const sha = (bytes, algorithm = "sha256", encoding = "hex") =>
   createHash(algorithm).update(bytes).digest(encoding);
 
+test("v5 stage inspection binds the exact engine before requiring original stage evidence", () => {
+  const tarball = Buffer.from("Downloaded first-party fixture");
+  const files = [
+    "LICENSE",
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md",
+    "package.json",
+    "src/engine-identity.js",
+    "LICENSES/MIT-eslint-markdown.txt",
+    "LICENSES/MIT-universal-ontology.txt",
+    "LICENSES/Unicode-3.0.txt",
+    "LICENSES/BSD-3-Clause-WHATWG.txt",
+    "assets/qualification/observe.py",
+    "src/cli.js",
+    "src/qualify-git-cli.js",
+    "src/quality.js",
+    "assets/source-identity.json",
+  ].map((path) => ({ path, size: 2, sha256: sha(path) }));
+  const engineSources = Object.fromEntries(
+    files
+      .filter((file) => file.path.endsWith(".js"))
+      .map(({ path, sha256 }) => [path, sha256])
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  const manifest = {
+    schemaVersion: 3,
+    version: "5.0.0",
+    engine: {
+      backend: "first-party",
+      target: "node",
+      version: "5.0.0",
+      sourceSha256: sha(JSON.stringify(engineSources)),
+    },
+    engineSources,
+    archives: [
+      {
+        name: "core",
+        package: "@hadden-industries/markdown-quality",
+        version: "5.0.0",
+        sha256: sha(tarball),
+        integrity: "sha512-" + sha(tarball, "sha512", "base64"),
+        files,
+      },
+    ],
+  };
+  const check = (claimed) => {
+    const bytes = Buffer.from(JSON.stringify(claimed));
+    let result;
+    const status = checkStagedTarball(
+      ["manifest.json", sha(bytes), "core", "stage-id", "latest", "core.tgz"],
+      {
+        read: (path) => (path === "manifest.json" ? bytes : tarball),
+        report: (value) => (result = value),
+      },
+    );
+    assert.equal(status, 1);
+    return result;
+  };
+  assert.match(check(manifest).reason, /original acknowledged stage/u);
+  assert.match(
+    check({
+      ...manifest,
+      engine: { ...manifest.engine, sourceSha256: "f".repeat(64) },
+    }).reason,
+    /First-party engine identity differs/u,
+  );
+  assert.match(
+    check({ ...manifest, wasm: {} }).reason,
+    /Unexpected first-party evidence/u,
+  );
+  assert.match(
+    check({
+      ...manifest,
+      archives: [
+        {
+          ...manifest.archives[0],
+          files: [
+            ...files,
+            {
+              path: "assets/wasm/snapper_bg.wasm",
+              size: 2,
+              sha256: "b".repeat(64),
+            },
+          ],
+        },
+      ],
+    }).reason,
+    /Unexpected first-party package member/u,
+  );
+});
+
 function fixture(
   member = "win32-x64",
   channel = "pilot",

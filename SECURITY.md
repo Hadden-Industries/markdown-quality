@@ -4,39 +4,48 @@
 
 ## Report a vulnerability
 
-Report suspected vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/Hadden-Industries/markdown-quality/security/advisories/new).
-If unavailable or unsuitable, use `security@haddenindustries.com`.
-Avoid public disclosure in issues or pull requests.
-Include affected release, environment, impact, reproduction and possible mitigation, while minimizing credentials, personal data and unrelated document content.
+Use [GitHub private vulnerability reporting](https://github.com/Hadden-Industries/markdown-quality/security/advisories/new) to report a suspected vulnerability.
+If that channel is unavailable or unsuitable, email `security@haddenindustries.com`.
+**Keep the report out of public issues and pull requests.**
+
+Include the affected release, environment, impact, steps to reproduce and any suggested mitigation.
+Omit credentials, personal data and unrelated document content wherever possible.
+
+Report any input that causes a path escape, unintended write, code execution or corruption of literal content.
+Also report bypasses of finite resource limits and acceptance of compromised packages or evidence.
+See [trust boundaries and required properties](#trust-boundaries-and-required-properties) for details.
+For conduct concerns, follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Supported releases
 
-Before the first stable release, security support covers the explicitly designated candidate on its reviewed npm channel.
-Thereafter the maintained security line is the most recently accepted stable GitHub release, unless an explicit policy accepts another line.
-The owner may place an RC under npm `latest`; that default does not replace the maintained stable security line.
+Security support covers the most recently accepted stable GitHub release unless an explicit policy accepts another line.
+The owner may put a release candidate on npm `latest` without changing the maintained stable line.
+Older versions may remain available without maintenance or backports.
 
-Consumers should pin exact versions and qualify upgrades.
-Older releases remaining downloadable does not imply maintenance or backport support.
-
-Version 4.0.1 declares Node `>=22.13.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
-The [support policy](docs/support-and-release.md) describes the exact minimum, compatibility pins and producer reference used for qualification.
-Use current security patches within a supported family for ordinary operation.
+Pin exact package versions and qualify upgrades.
+Markdown Quality 5.0.0 declares Node `>=22.17.0` for Windows x64 and Linux x64 with glibc 2.39 or later.
+Use current security patches within a supported family.
+The [support policy](docs/support-and-release.md) lists the minimum, compatibility pins and producer reference used for qualification.
 The historical 1.0.3 qualification covered Node 24.21.0 on Windows x64 and Ubuntu 24.04 x64 with glibc 2.39.
 
 ## Dependency advisories
 
-Version 4.0.1 uses a patched Picomatch to address CVE-2026-112366.
-[Picomatch advisory](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
+The Markdown Quality 5.0.0 core has no third-party npm runtime dependencies.
+Development tools and retained historical artifacts have separate audit records.
 
-Consumer audits can report GHSA-238p-pmpm-9mq7.
-The KaTeX notice explains the dependency path, reachability tests and release audit decision.
-[Read the KaTeX audit notice](docs/katex-advisory.md)
+- Only development tools use the patched Picomatch fork for [CVE-2026-112366](https://github.com/advisories/GHSA-fc5q-39xc-vjpf).
+- Audits of published 4.0.x packages can report GHSA-238p-pmpm-9mq7.
+  The [historical KaTeX audit notice](docs/katex-advisory.md) explains how to identify the dependency path and describes the reachability tests and release decision.
 
 ## Response and disclosure
 
-Maksym Shostak / Hadden Industries owns manual report handling and dependency/advisory review.
-No unattended monitoring or notification service is assumed.
-Maintainer targets, accepted on 2026-10-05, are:
+Maksym Shostak / Hadden Industries handles reports and reviews dependencies and advisories manually.
+The process assumes no unattended monitoring or notification service.
+
+### Response targets
+
+The maintainer accepted these targets on 2026-10-05.
+They do not constitute an SLA or guarantee resolution.
 
 | Stage                                               | Target                                          |
 | --------------------------------------------------- | ----------------------------------------------- |
@@ -46,46 +55,77 @@ Maintainer targets, accepted on 2026-10-05, are:
 | Confirmed medium fix or effective mitigation        | 30 calendar days from confirmation              |
 | Confirmed low fix or effective mitigation           | 90 calendar days from confirmation              |
 
-These targets are not an SLA or guaranteed resolution.
-A missed target requires a responsible owner, interim disposition or mitigation, and dated next review through the private reporting channel.
-Upon observation, suspected critical/high issues block affected promotion immediately.
-Prioritize active exploitation, exposed credentials, reachability, impact and exploit prerequisites regardless of score; [CVSS v4](https://www.first.org/cvss/v4.0/specification-document) informs documented severity.
+If a target slips, the maintainer must name a responsible owner and record an interim decision or mitigation.
+The maintainer must also provide the next review date through the private reporting channel.
 
-Coordinate confirmed issues through private advisories and disclose after a qualified fix or effective mitigation, unless an overriding safety or legal reason is recorded.
-Keep embargoed evidence and reporter information restricted.
-Security fixes retain component/rights, native parity, corpus, platform, package, registry and consumer qualification requirements.
-Containment, credential changes, registry deprecation and external messages require their applicable authorization.
+### Triage and disclosure
 
-Review dependency/advisory health at every release preparation and monthly while a release is maintained.
-Native upgrades require fresh source/component rights, output/parity and platform qualification; no unattended adoption is authorized.
+Suspected critical or high severity issues block affected promotion immediately upon observation.
+Assess active exploitation, exposed credentials, reachability, impact and exploit prerequisites regardless of score.
+Use [CVSS v4](https://www.first.org/cvss/v4.0/specification-document) to inform the documented severity.
 
-Retain release source, build inputs, notices, recipient delivery/qualification evidence and accepted recovery inputs for the maintained lifetime plus three years after support ends, honoring license obligations requiring more.
-The retention period is an operational floor, not a legal interpretation.
-Preserve AGPL-3.0-only and provide corresponding source/build materials and third-party notices to recipients.
+Coordinate confirmed issues through private advisories.
+Restrict access to embargoed evidence and reporter information.
+Disclose after a qualified fix or effective mitigation unless an overriding safety or legal reason is recorded.
+
+Security fixes still require review of component rights and behavior parity.
+Corpus, platform, package, registry and consumer qualification still apply.
+Obtain the applicable authorization for containment, credential changes, registry deprecation and external messages.
+
+### Review and retention
+
+Review dependencies and advisories at every release preparation and monthly while a release is maintained.
+Native upgrades require fresh review of source and component rights, output parity and platform qualification.
+Unattended adoption is unauthorized.
+
+Retain release source, build inputs, notices, recipient delivery records, qualification evidence and recovery inputs.
+Keep them throughout maintenance and for three years after support ends.
+This operational minimum leaves legal interpretation to the applicable licenses.
+Honor longer license obligations and preserve AGPL-3.0-only.
+Provide recipients with corresponding source, build materials and third-party notices.
 
 ## Trust boundaries and required properties
 
-Treat Markdown, linked paths and candidate repository content as untrusted data.
-The operator selects the repository, declarative configuration and resource budgets; document content does not grant executable configuration, plugin or shell authority.
-Consumer JavaScript, inline lint-disable comments and candidate workflow changes cannot substitute for trusted checking policy.
+Treat Markdown, linked paths and candidate repositories as untrusted data.
+The operator selects the repository, declarative configuration and resource budgets.
+Documents grant no authority to run configuration code, plugins or shell commands.
+Consumer scripts, inline lint-disable comments and candidate workflow changes cannot override trusted policy.
 See the [consumer contract](docs/consumer-guide.md) and [CI trust decision](docs/ci-trust.md).
 
-- Checking and link validation must not acquire tools, make network requests or modify documents.
-  Local paths must remain contained within the selected root under the documented symlink, junction and hard-link restrictions.
-  Ordinary checks allow hard-linked documents by default and offer a trusted single-link policy.
-  The operator controls mounted directories and the account's filesystem access.
-- Native execution uses the owned configuration and verified executable identity, with consumer-selected input, output, diagnostic, time and worker resource ceilings.
-  Consumers may raise or bypass package ceilings and own capacity consequences; explicit choices do not bypass quality, path or replacement checks.
-  Untrusted text must not become executable arguments or process configuration.
-- Formatting must preserve literal content, validate convergence and preservation before replacement, and recheck each original file's identity and bytes before writing.
-  Replacement is guarded per file, not a whole-batch transaction; a later failure must report written and pending paths truthfully.
-  Handled cancellation stops further replacements at the next file commit boundary.
-- Findings and operational failures must remain distinct exits `1` and `2`; missing tools, invalid configuration and stale or absent evidence must not become success.
-  JSON output must retain its native result schema without exposing document bodies by default.
-- Candidate-as-data qualification must not execute candidate scripts or inherit registry, repository-write or OIDC credentials into checking.
-  The qualifier creates private outputs and verifies bounded evidence before using it.
-  Package acquisition, native builds and publication are separate explicit operations.
+### Checking files
 
-Path escape, unintended writes, source-triggered execution, literal corruption, bypass of a consumer-selected finite resource ceiling and compromised package/evidence admission are reportable security concerns when reachable.
-Passing documentation checks, hashes or local tests alone does not establish independent security approval or safe concurrent use of the library in a hostile service.
-Community conduct reports use the separate [Code of Conduct](CODE_OF_CONDUCT.md) process.
+Checks and link validation must leave documents unchanged and must never acquire tools or make network requests.
+Keep local paths inside the selected root under the documented symlink, junction and hard-link restrictions.
+Ordinary checks allow hard-linked documents by default.
+Operators can require a single link and control mounted directories and the account's filesystem access.
+
+The CLI and SDK run the package's JavaScript engine in Node.js.
+Honor consumer-selected limits on input, output, diagnostics, time and worker resources.
+Consumers who raise or bypass package limits accept the capacity consequences.
+Quality, path and replacement checks still apply.
+Keep untrusted text out of executable arguments and process configuration.
+Historical native execution requires the owned configuration and verified executable identity.
+
+### Writing files
+
+Preserve literal content and verify preservation and convergence before replacement.
+Recheck each original file's identity and bytes before writing.
+Each replacement commits independently.
+If a later file fails, report which paths were written and which remain pending.
+Handled cancellation stops further replacements at the next file commit boundary.
+
+### Reporting results
+
+Use exit `1` for findings and `2` for operational failures.
+Missing tools, invalid configuration and stale or absent evidence must never produce success.
+CLI events and SDK results must follow the installed package's respective schemas and omit document bodies by default.
+
+### Qualifying candidates
+
+Treat the candidate as data.
+Never run its scripts or pass registry, repository-write or OIDC credentials into checking.
+The qualifier creates private outputs and verifies bounded evidence before using it.
+Package acquisition, historical native builds and publication require separate explicit operations.
+
+Documentation, hashes and local tests alone cannot establish independent security approval.
+They also cannot prove concurrent library use is safe in a hostile service.

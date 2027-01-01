@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createOperationalObserver } from "./operational-boundaries.js";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import Ajv from "ajv";
-import markdown from "@eslint/markdown";
+import { isDeepStrictEqual } from "node:util";
+import { compileSchema } from "./schema-validation.js";
+import { validatePathPattern } from "./path-pattern.js";
+import { markdownRuleDescriptions } from "./markdown-rule-descriptions.js";
 import {
   canonicalJson,
   decode,
@@ -29,12 +32,13 @@ import {
   resolveResourcePolicy,
 } from "./resource-controls.js";
 import { loadExecutionProfile, profileLayer } from "./execution-profile.js";
+import { defaultConfigurationPath } from "./execution-defaults.js";
 
 const packaged = (name) => readFileSync(new URL(`../${name}`, import.meta.url));
 const schema = JSON.parse(packaged("schemas/configuration.schema.json"));
-const validate = new Ajv({ allErrors: true, strict: true }).compile(schema);
+const validate = compileSchema(schema);
 
-export const defaultConfigurationPath = ".markdown-quality.json";
+export { defaultConfigurationPath };
 
 // Versioned identity preimages. Changing a prefix or the canonical serializer is a
 // contract change; equivalent absent, {} and explicit inputs share effective identity.
@@ -42,6 +46,10 @@ const effectiveIdentityPrefix = "markdown-quality:effective-configuration:3\n";
 const defaultIdentityPrefix = "markdown-quality:default-configuration:3\n";
 const resolverInputs = [
   "src/configuration.js",
+  "src/schema-definition.js",
+  "src/schema-validation.js",
+  "src/path-pattern.js",
+  "src/markdown-rule-descriptions.js",
   "src/preset.js",
   "src/analyzer-limits.js",
   "src/resource-controls.js",
@@ -109,16 +117,14 @@ function admitInput(value) {
 }
 
 /** Bounded entry admission happens before any merge or traversal work. */
-function admitEntries(value, budgets) {
-  const patterns = [...(value.include ?? []), ...(value.exclude ?? [])];
+function admitEntries(value, budgets, authored) {
+  const include = authored.include ? value.include : [];
+  const exclude = authored.exclude ? value.exclude : [];
   if (
-    exceeds((value.include ?? []).length, budgets.maxPatternsPerList) ||
-    exceeds((value.exclude ?? []).length, budgets.maxPatternsPerList) ||
-    exceeds(
-      Object.keys(value.lint ?? {}).length,
-      budgets.maxRuleOverrideCount,
-    ) ||
-    patterns.some((pattern) =>
+    exceeds(include.length, budgets.maxPatternsPerList) ||
+    exceeds(exclude.length, budgets.maxPatternsPerList) ||
+    exceeds(authored.lintCount, budgets.maxRuleOverrideCount) ||
+    [...include, ...exclude].some((pattern) =>
       exceeds([...pattern].length, budgets.maxPatternCodePoints),
     )
   )
@@ -128,24 +134,15 @@ function admitEntries(value, budgets) {
     );
   for (const rule of Object.keys(value.lint ?? {}))
     if (
-      !(
-        rule.startsWith("markdown/") &&
-        Object.hasOwn(markdown.rules, rule.slice(9))
-      ) &&
+      !Object.hasOwn(markdownRuleDescriptions, rule) &&
       !Object.hasOwn(qualityRuleDefaults, rule)
     )
       fail("INVALID_RULE", "Unknown Markdown rule: " + rule);
-  for (const pattern of patterns)
-    if (
-      pattern.startsWith("/") ||
-      pattern.includes("\\") ||
-      pattern.split("/").includes("..") ||
-      pattern.includes("\0")
-    )
-      fail(
-        "INVALID_PATTERN",
-        "Patterns must be relative slash-separated globs.",
-      );
+  // Validate both complete lists before early exits, discovery or the first
+  // write. A malformed exclusion must never silently expand a repair set.
+  for (const list of ["include", "exclude"])
+    for (const [index, pattern] of (value[list] ?? []).entries())
+      validatePathPattern(pattern, `${list}[${index}]`);
 }
 
 /** Resolve sparse input into one separately owned immutable effective snapshot.
@@ -168,7 +165,7 @@ export function resolveEffectiveConfiguration(value, analyzerLimits) {
 }
 
 /** Only an ENOENT observation of the expected default member is proven absence. */
-function readConfigurationInput(root, config, ceiling, snapshot) {
+function readConfigurationInput(root, config, ceiling, snapshot, checkpoint) {
   if (config === undefined) {
     const path = join(root, defaultConfigurationPath);
     let stat;
@@ -206,6 +203,7 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
       ceiling,
       "CONFIG_LIMIT",
       "Configuration exceeds its admission ceiling.",
+      { checkpoint },
     );
   } catch (error) {
     if (error.code === "ENOENT")
@@ -227,22 +225,44 @@ function readConfigurationInput(root, config, ceiling, snapshot) {
   };
 }
 
+/** Independently bind CLI reports to the files admitted before dispatch.
+ * Keep only observations, never a second retained copy of the input bytes.
+ */
+export function observeCliPolicies(
+  { root, config },
+  profile,
+  invocation,
+  checkpoint,
+) {
+  const ceiling = bootstrapCeiling("maxConfigurationBytes", [
+    profileLayer(profile.value),
+    invocation,
+  ]);
+  return (config === undefined ? [undefined] : [config, undefined]).map(
+    (path) =>
+      readConfigurationInput(root, path, ceiling, undefined, checkpoint)
+        .observation,
+  );
+}
+
 /** Resolve root, execution profile and configuration once. Inputs are snapshotted
  * with their observations so callers can refuse stale success before results or writes.
  * `internal` is supplied only by trusted package transports, never by SDK callers.
  */
-export function loadConfiguration(options = {}, internal = {}) {
+export function loadConfiguration(options = {}, internal = {}, admittedPolicy) {
   const invocation = {
     origin: "invocation",
     resourceLimitMode: options.resourceLimitMode,
     analyzerLimits: options.analyzerLimits,
     executionLimits: options.executionLimits,
   };
-  const { root, method } = discoverConsumerRoot(options.root, {
-    gitExecutablePath: options.gitExecutablePath,
-    gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
-    maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
-  });
+  const { root, method } = internal.raw
+    ? {}
+    : discoverConsumerRoot(options.root, {
+        gitExecutablePath: options.gitExecutablePath,
+        gitTimeoutMs: bootstrapCeiling("gitTimeoutMs", [invocation]),
+        maxGitOutputBytes: bootstrapCeiling("maxInventoryBytes", [invocation]),
+      });
   const profile =
     internal.profileSnapshot ??
     loadExecutionProfile({
@@ -251,12 +271,25 @@ export function loadConfiguration(options = {}, internal = {}) {
       invocation,
     });
   const executionLayer = profileLayer(profile.value);
-  const input = readConfigurationInput(
-    root,
-    options.config,
-    bootstrapCeiling("maxConfigurationBytes", [executionLayer, invocation]),
-    internal.configurationSource,
-  );
+  const input = internal.raw
+    ? { origin: null, bytes: null }
+    : readConfigurationInput(
+        root,
+        options.config,
+        bootstrapCeiling("maxConfigurationBytes", [executionLayer, invocation]),
+        internal.trustedPolicy?.source,
+        internal.checkpoint,
+      );
+  // Reject changed CLI inputs before parsing or reporting their provenance.
+  if (admittedPolicy && !isDeepStrictEqual(input.observation, admittedPolicy))
+    fail("CONFIG_CHANGED", "CLI policy inputs changed after admission.");
+  // Only the identical, bounded snapshot can reuse the sparse policy facts.
+  // Its generated defaults are still subject to schema and semantic validation.
+  if (
+    internal.trustedPolicy &&
+    input.observation?.sha256 !== internal.trustedPolicy.sha256
+  )
+    fail("CONFIG_CHANGED", "Trusted policy snapshot changed before analysis.");
   let value = {};
   if (input.bytes) {
     try {
@@ -267,8 +300,14 @@ export function loadConfiguration(options = {}, internal = {}) {
     }
     admitInput(value);
   }
+  const authored = internal.trustedPolicy?.authored ?? {
+    include: Object.hasOwn(value, "include"),
+    exclude: Object.hasOwn(value, "exclude"),
+    lintCount: Object.keys(value.lint ?? {}).length,
+    analyzerLimits: value.analyzerLimits,
+  };
   const resources = resolveResourcePolicy([
-    { origin: "configuration", analyzerLimits: value.analyzerLimits },
+    { origin: "configuration", analyzerLimits: authored.analyzerLimits },
     executionLayer,
     invocation,
   ]);
@@ -277,15 +316,17 @@ export function loadConfiguration(options = {}, internal = {}) {
     exceeds(input.bytes.length, resources.analyzerLimits.maxConfigurationBytes)
   )
     fail("CONFIG_LIMIT", "Configuration exceeds the selected size limit.");
-  admitEntries(value, resources.analyzerLimits);
+  admitEntries(value, resources.analyzerLimits, authored);
   const config = resolveEffectiveConfiguration(value, resources.analyzerLimits);
   return {
     root,
     rootDiscovery: method,
+    authored,
+    raw: internal.raw,
     config,
     provenance: deepFreeze({
       configurationOrigin: input.origin,
-      configurationBytesSha256: input.observation.sha256 ?? null,
+      configurationBytesSha256: input.observation?.sha256 ?? null,
       defaultConfigurationSha256,
       policyResolverInputsSha256,
       effectiveConfigurationSha256: effectiveConfigurationSha256(config),
@@ -299,7 +340,11 @@ export function loadConfiguration(options = {}, internal = {}) {
       },
     }),
     profile,
-    observations: [input.observation, profile.observation].filter(Boolean),
+    observations: [
+      input.observation,
+      profile.observation,
+      ...(profile.runtimeObservations ?? []),
+    ].filter(Boolean),
   };
 }
 
@@ -307,8 +352,22 @@ export function loadConfiguration(options = {}, internal = {}) {
  * exact admitted bytes and unlinked regular identity. This is a cooperative
  * observation window, not protection against arbitrary same-user races.
  */
-export function recheckObservations(observations) {
+export function recheckObservations(
+  observations,
+  admitDirectory,
+  checkpoint,
+  operationalObserver = createOperationalObserver(),
+) {
+  // Only filesystem failures become changed-input errors. Keep the caller's
+  // original failure if its synchronous checkpoint interrupts a digest read.
+  let inCheckpoint = false;
+  function checkRead() {
+    inCheckpoint = true;
+    checkpoint();
+    inCheckpoint = false;
+  }
   for (const observation of observations) {
+    checkpoint?.();
     const code =
       observation.role === "configuration"
         ? "CONFIG_CHANGED"
@@ -337,11 +396,19 @@ export function recheckObservations(observations) {
         {
           allowHardLinks: observation.allowHardLinks,
           document: observation.document,
+          operationalObserver,
           expected: observation,
+          admitDirectory: observation.document ? admitDirectory : undefined,
+          checkpoint: checkpoint && checkRead,
         },
       );
     } catch (error) {
-      if (error.code === code) throw error;
+      if (
+        inCheckpoint ||
+        error.code === "SELECTION_LIMIT" ||
+        error.code === code
+      )
+        throw error;
       fail(code, "A policy or dependency input became unreadable.");
     }
   }

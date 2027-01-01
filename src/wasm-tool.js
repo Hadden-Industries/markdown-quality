@@ -4,7 +4,7 @@ import { takeSnapperPreimages, verifySnapperAssets } from "./snapper-assets.js";
 import { OperationError, exceeds, fail } from "./contracts.js";
 import { admitSnapperTool, manifest } from "./snapper-tool.js";
 import { sentenceDefaults } from "./sentence-policy.js";
-import { validateSentenceReport } from "./sentence-checks.js";
+import { validateSentenceReport } from "./wasm-report.js";
 
 /** Validate the full approved import and export tables before instantiation. */
 function validateSnapperModule(module, identity) {

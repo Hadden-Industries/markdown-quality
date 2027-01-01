@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { nodeSupport } from "../scripts/node-matrix.js";
 import { hash } from "../scripts/release-bytes.js";
 import {
   recipientOrigin,
@@ -239,7 +240,7 @@ test("complete distribution refuses a copied BOM or a swapped platform/layout or
   const runners = ["windows-2025-vs2026", "ubuntu-26.04"];
   const platforms = ["win32-x64", "linux-x64"];
   const manifestSha256 = "c".repeat(64);
-  const node = "v26.14.0",
+  const node = `v${nodeSupport.reference}`,
     npm = "11.21.2";
   const lockBytes = Buffer.from(
     JSON.stringify({
@@ -299,4 +300,33 @@ test("complete distribution refuses a copied BOM or a swapped platform/layout or
     JSON.stringify(ubuntuRoot.receipt(ubuntuRoot.bom, "win32-x64")),
   );
   assert.throws(check, /Recipient origin differs/u);
+});
+
+test("the v5 distribution path rejects incomplete source identities before acquiring tools", async (t) => {
+  const root = directory(t);
+  const output = join(root, "output");
+  const version = "5.0.0";
+  const archive = {
+    name: "core",
+    version,
+    package: "@hadden-industries/markdown-quality",
+    files: [],
+  };
+  const release = {
+    version,
+    archives: [archive],
+    schemaVersion: 3,
+    engine: { backend: "first-party" },
+  };
+  record(root, "release-manifest.json", release);
+  await assert.rejects(
+    qualifyDistributionSbom(root, output, root, { version }),
+    /Missing core shipment asset/u,
+  );
+  record(root, "release-manifest.json", { ...release, wasm: {} });
+  await assert.rejects(
+    qualifyDistributionSbom(root, output, root, { version }),
+    /Unexpected first-party evidence/u,
+  );
+  assert.equal(existsSync(output), false);
 });

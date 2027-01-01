@@ -12,7 +12,7 @@ import { fail } from "./contracts.js";
 import { contained } from "./path-containment.js";
 import { bindGitExecutable, readGit } from "./host-git.js";
 import {
-  isOperationalEntry,
+  createOperationalObserver,
   operationalBoundary,
 } from "./operational-boundaries.js";
 import { fileIdentity, openRegularFile } from "./regular-file.js";
@@ -22,7 +22,14 @@ export { contained } from "./path-containment.js";
 export function safePath(
   root,
   input,
-  { missing = false, file = false, document = false } = {},
+  {
+    missing = false,
+    file = false,
+    document = false,
+    admitDirectory,
+    operationalObserver,
+    checkpoint,
+  } = {},
 ) {
   if (
     typeof input !== "string" ||
@@ -41,9 +48,13 @@ export function safePath(
     );
   if (parts.length === 0 && file && !lstatSync(root).isFile())
     fail("INVALID_FILE", "Expected a regular file.");
+  if (document) operationalObserver ??= createOperationalObserver();
   let current = root;
   for (let i = 0; i < parts.length; i++) {
-    if (document && isOperationalEntry(current, parts[i]))
+    if (
+      document &&
+      operationalObserver.operational(current, parts[i], checkpoint)
+    )
       fail(
         "UNSAFE_SELECTION",
         "Documents cannot use operational filesystem state.",
@@ -69,6 +80,7 @@ export function safePath(
         "UNSAFE_SELECTION",
         "Documents cannot use operational filesystem state.",
       );
+    if (stat.isDirectory()) admitDirectory?.(current);
     if (i < parts.length - 1 && !stat.isDirectory())
       fail("UNSAFE_PATH", "A path parent is not a directory.");
     if (i === parts.length - 1 && file && !stat.isFile())
@@ -87,9 +99,9 @@ function observe(path) {
 }
 
 /** Confirm an observed .git entry denotes this directory's checkout through host Git. */
-function verifyGitBoundary(
+export function verifyGitBoundary(
   directory,
-  { gitExecutablePath, gitTimeoutMs, maxGitOutputBytes },
+  { gitExecutablePath, gitTimeoutMs, maxGitOutputBytes, checkpoint },
 ) {
   let output;
   try {
@@ -97,8 +109,10 @@ function verifyGitBoundary(
     output = readGit(git, directory, ["rev-parse", "--show-toplevel"], {
       timeoutMs: gitTimeoutMs,
       maxOutputBytes: maxGitOutputBytes,
+      checkpoint,
     });
-  } catch {
+  } catch (error) {
+    if (error.code !== "INVENTORY_FAILED") throw error;
     fail(
       "UNSAFE_ROOT",
       "Cannot verify the observed Git checkout boundary with host Git.",
@@ -108,7 +122,10 @@ function verifyGitBoundary(
   // 8.3 short names such as RUNNER~1, so both sides use it.
   let top;
   try {
-    top = realpathSync.native(resolve(output.toString("utf8").trim()));
+    // Git appends one LF. Even CR and earlier LFs can belong to a POSIX name.
+    top = realpathSync.native(
+      resolve(output.toString("utf8").replace(/\n$/u, "")),
+    );
   } catch {
     fail("UNSAFE_ROOT", "Host Git reported an inaccessible checkout root.");
   }
@@ -204,10 +221,23 @@ export function readBoundedFile(
   maxBytes,
   code,
   message,
-  { allowHardLinks = false, document = false, expected } = {},
+  {
+    allowHardLinks = false,
+    document = false,
+    expected,
+    operationalObserver,
+    admitDirectory,
+    checkpoint,
+  } = {},
 ) {
   const rootIdentity = directoryIdentity(root);
-  const path = safePath(root, input, { file: true, document });
+  const path = safePath(root, input, {
+    file: true,
+    document,
+    admitDirectory,
+    operationalObserver,
+    checkpoint,
+  });
   const member = relative(root, path).split(sep).join("/");
   const parentIdentity =
     dirname(path) === root ? rootIdentity : directoryIdentity(dirname(path));
@@ -243,6 +273,7 @@ export function readBoundedFile(
     const digestBuffer = expected ? Buffer.allocUnsafe(65_536) : null;
     let size = 0;
     while (bound === null || size < bound) {
+      checkpoint?.();
       const length = bound === null ? 65_536 : Math.min(65_536, bound - size);
       const buffer = digestBuffer ?? Buffer.allocUnsafe(length);
       const count = readSync(descriptor, buffer, 0, length, null);
@@ -252,6 +283,8 @@ export function readBoundedFile(
       hash.update(chunk);
       if (!expected) chunks.push(chunk);
     }
+    // EOF and exact-bound reads have no next iteration to check the deadline.
+    checkpoint?.();
     const after = fstatSync(descriptor, { bigint: true });
     if (bound !== null && after.size > BigInt(bound)) fail(code, message);
     if (

@@ -1,196 +1,195 @@
-# Markdown quality
+# Markdown Quality
 
-Check GitHub Flavored Markdown for layout drift, decomposed Unicode in prose, missing image descriptions and broken local links or heading fragments.
-The Node.js CLI and SDK use the same rules.
-A repository can start with the defaults and no configuration file.
+Format GitHub Flavored Markdown with one sentence per line.
+Check layout, Unicode, local links, heading anchors and image descriptions.
+Use the same rules in your editor, in CI and from Node.js.
 
-## Install and run
+## Check one file
 
-From the repository root, install the exact release version and run a check.
+Use Node.js {{release.nodeMinimum}} or later on [a supported platform]({{release.sourceUrl}}/docs/support-and-release.md#supported-runtimes-and-platforms).
+From your project directory, install Markdown Quality and check an existing file.
+If your file has another name, replace `README.md` in the examples.
+No configuration file is required.
 
 ```sh
 npm install --save-dev --save-exact @hadden-industries/markdown-quality@{{release.version}}
-npm exec -- markdown-quality check --root .
+npm exec -- markdown-quality check -- README.md
 ```
 
-The check reads the selected documents and prints findings on stderr.
-Exit `0` means the check completed without blockers.
-See [exit and status](#exit-and-status) for refusals and operational failures.
+`check` leaves the file untouched.
+A finding names the file, line, column and rule.
+For example, `README.md:1:1: error: formatter/layout` means the file needs formatting.
+Exit code `0` means the selected file passed.
 
-A local dependency does not put a bare `markdown-quality` executable on every shell's PATH.
-Run it through [npm exec](https://docs.npmjs.com/cli/v11/commands/npm-exec/), an npm script, or another runner that resolves local package binaries.
-Without `--root`, the root is the nearest Git checkout verified with host Git, else the nearest package root, else the current directory.
-The optional `.markdown-quality.json` is looked up only at that root.
+[Upgrade from {{release.previousVersion}}]({{release.sourceUrl}}/docs/migration-guide.md#{{release.migrationAnchor}}) · [Check a repository](#check-a-repository) · [Use the Node.js API](#use-the-nodejs-api)
+
+## Preview and apply a change
+
+For a line like this one, `format` standardizes the emphasis and separates the sentences.
+
+**Before**
+
+```md
+Open _Settings_. Select **Save**.
+```
+
+**After**
+
+```md
+Open *Settings*.
+Select **Save**.
+```
+
+Preview the affected files and their byte counts without editing your documents.
+
+```sh
+npm exec -- markdown-quality format --dry-run -- README.md
+```
+
+Keep a copy of the original or start with a clean working tree.
+If you rely on file ownership or custom access permissions, [check how replacement works]({{release.sourceUrl}}/docs/consumer-guide.md#preview-and-apply-changes) first.
+When you’re ready, write the changes and check the result.
+
+```sh
+npm exec -- markdown-quality format --write -- README.md
+npm exec -- markdown-quality check -- README.md
+```
+
+Choose `format` for layout and sentence breaks.
+Choose `normalize` to combine decomposed Unicode characters in prose using Normalization Form C (NFC).
+For example, a letter `e` followed by a combining acute accent becomes `é`.
+Normalization leaves code, raw HTML and link destinations alone by default.
+
+If normalization changes a heading anchor, preview [local link updates]({{release.sourceUrl}}/docs/consumer-guide.md#review-anchor-changes) from the Git root.
+
+```sh
+npm exec -- markdown-quality normalize --dry-run --update-links --all
+```
+
+## Check a repository
+
+Run a full check from the root of a Git working tree.
+Markdown Quality discovers files on disk and accounts for tracked Markdown files.
+By default it looks for lowercase `.md` files.
+Use [`.markdown-quality.json`]({{release.sourceUrl}}/docs/consumer-guide.md#sparse-configuration) at the root to change file selection and rule severities.
+
+```sh
+npm exec -- markdown-quality check --all
+npm exec -- markdown-quality check --all --strict
+npm exec -- markdown-quality inspect --ndjson
+```
+
+- **Choose a root.**
+  Use `--root PATH` to run from a different directory.
+- **Name specific files.**
+  Pass paths relative to that root, for example `check -- "docs/my [draft].md"`.
+  The first `--` in an `npm exec` command belongs to npm.
+  The second ends Markdown Quality options and keeps filenames literal.
+- **Automate checks.**
+  Skip the command if your list is empty.
+  A check without names selects the entire repository.
+  Use `--strict` to make warnings block the check.
+- **Review a batch.**
+  Choose filenames or `--all`.
+  Use `--dry-run` to preview or `--write` to apply the repair.
+  Add `--preflight=repository` to check the whole project while limiting a repair to named files.
+
+See the [consumer guide]({{release.sourceUrl}}/docs/consumer-guide.md) for file exclusions, protected paths, local link checks and resource limits.
+Markdown Quality checks local targets offline.
+External URLs, site routes, MDX and prose style are outside its scope.
+
+### Run the check in CI
+
+Add a script to your existing `package.json`.
+
+```json
+{
+  "scripts": {
+    "lint:docs": "markdown-quality check"
+  }
+}
+```
+
+Commit the manifest and lockfile together.
+In a trusted checkout, run `npm ci` and `npm run lint:docs` at the Git root.
+To block warnings in CI, run `npm run lint:docs -- --strict`.
+For untrusted pull requests, [keep the checker and policy separate from the proposed changes]({{release.sourceUrl}}/docs/ci-trust.md#check-a-consumer-pull-request).
+
+## Understand the result
+
+| Exit | What happened                                                     | What to do                                                                |
+| ---- | ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `0`  | The command succeeded.                                            | After a preview or write, run `check` for a quality verdict.              |
+| `1`  | The check found blockers, or a repair was refused before writing. | Review the diagnostics and fix the reported issues.                       |
+| `2`  | The operation failed or could not finish.                         | Check the arguments, paths and limits. Inspect any files already written. |
+
+Each file is checked again before replacement.
+An interruption can leave earlier writes in place.
+Follow [partial-write recovery]({{release.sourceUrl}}/docs/consumer-guide.md#partial-write-recovery) before retrying.
+
+Human diagnostics go to stderr.
+Use `--quiet` to hide routine success summaries.
+For automation, [validate the complete NDJSON stream]({{release.sourceUrl}}/docs/consumer-guide.md#validate-machine-output) together with the exit status.
+
+## Format an editor buffer
+
+In a POSIX shell, read UTF-8 Markdown from one file and save the result to a different file.
+Redirecting to the input file would truncate it before the formatter can read it.
+
+```sh
+npm exec -- markdown-quality format --stdin < buffer.md > formatted.md
+```
+
+Without a filename, the command uses the built-in GFM rules.
+Add `--stdin-filepath docs/draft.md` to apply project policy and resolve local links as if the buffer lived there.
+[Connect an editor]({{release.sourceUrl}}/docs/consumer-guide.md#editor-buffers-and-virtual-filenames)
+
+## Use the Node.js API
+
+Save this example as `check-docs.mjs` in your project and run `node check-docs.mjs`.
+
+```js
+import { runQuality } from "@hadden-industries/markdown-quality";
+
+const report = await runQuality({
+  root: process.cwd(),
+  mode: "check",
+  files: ["README.md"],
+});
+
+console.log(report.qualityStatus);
+process.exitCode = report.exitCode;
+```
+
+Use the [library API]({{release.sourceUrl}}/docs/consumer-guide.md#library-api) from Node.js.
+Frontend projects can run it as a build step.
+The SDK requires filesystem access and does not run in browsers.
 
 ## What changed in {{release.version}}
 
-- Pass the result of `runQuality` directly to `validateQualityResult` in Jest.
-  The validator also accepts ordinary schema-6 JSON reports from another JavaScript realm.
-- Run `normalize` in the same environments with the existing NFC and link-update rules.
+- The core runs on JavaScript and Node.js built-ins.
+  It ships no production npm dependencies or WebAssembly files.
+- Pass paths as literal arguments and use `--ndjson` for reports.
+  Older CLI flags fail with exit `2`.
+- Keep configuration schema 4 and the `authored-gfm@2` preset.
+  Review [glob patterns]({{release.sourceUrl}}/docs/consumer-guide.md#version-5-glob-patterns) and regenerate trusted execution profiles.
+- SDK results use schema 7.
+  Use `validateQualityResult` from the installed package and read rule settings from `policy.markdownRules`.
 
-ESLint and ESLint Markdown install as ordinary npm dependencies.
-A patched Picomatch addresses the denial of service advisory in the glob matcher used for file selection.
+[Read the {{release.version}} release notes]({{release.sourceUrl}}/docs/support-and-release.md#{{release.versionAnchor}}) or [migrate your commands and SDK calls]({{release.sourceUrl}}/docs/migration-guide.md#{{release.migrationAnchor}}).
+For projects pinned to 4.0.x, see the [historical KaTeX advisory]({{release.sourceUrl}}/docs/katex-advisory.md).
 
-If `npm audit` reports KaTeX, the advisory notice explains how Markdown Quality uses the dependency.
-[Read the KaTeX audit notice]({{release.sourceUrl}}/docs/katex-advisory.md)
+## Guides and support
 
-[Upgrade from {{release.previousVersion}}]({{release.sourceUrl}}/docs/migration-guide.md#{{release.migrationAnchor}}) · [Read the {{release.version}} release notes]({{release.sourceUrl}}/docs/support-and-release.md#{{release.versionAnchor}})
-
-## Why use it
-
-- One package covers layout, sentence lines, GFM linting, NFC prose, accessibility and local links, with one configuration, one result schema and one exit-code contract.
-- It repairs decomposed Unicode in prose to NFC without touching code, raw HTML or link destinations, and its tests run against the official Unicode normalization test data.
-- Accessibility checks flag missing and placeholder image alternatives, generic link text and unlabeled image links.
-- Local links and fragments are checked with GitHub's heading anchors, and path case must match exactly, so a link that works on a case-insensitive disk does not break on GitHub.
-- `normalize --update-links` rewrites local links to headings whose anchors change, and refuses rather than guesses when it cannot.
-- Repairs check the whole batch before the first write and recheck each file just before replacing it; symbolic links, hard links and paths outside the root are refused.
-- Nothing is fetched over the network, every resource ceiling has a finite configurable default, and results are machine-readable JSON with published schemas.
-
-## When not to use it
-
-- Your documents are MDX or another dialect; the package checks GitHub Flavored Markdown only.
-- You want to choose your own layout style; canonical layout and whitespace policy are fixed.
-- You need external URLs, site routes or extensionless targets verified; only repository-local targets are checked.
-- You need spelling, grammar or prose-style review.
-
-## Runtime support
-
-The CLI and SDK run in Node.js for local development, builds and CI.
-The package uses filesystem access and a locally verified Snapper WebAssembly module.
-[Supported runtimes and platforms]({{release.sourceUrl}}/docs/support-and-release.md#supported-runtimes-and-platforms) Frontend projects can install the package as a development dependency and run it in their Node.js tooling.
-
-Browser execution is not supported: conditional exports reject the SDK root in browser builds and environments without the `node` condition.
-The published JSON schemas remain available independently of the SDK.
-Browser support is a separate future feature and is not included in the current runtime contract.
-
-## Commands
-
-### Check the whole repository or selected files
-
-```sh
-npm exec -- markdown-quality check --root .
-npm exec -- markdown-quality check --root . --strict
-npm exec -- markdown-quality check --root . -- "docs/literal [1].md"
-```
-
-Use `--strict` to make warnings blocking.
-Put literal paths after `--`.
-The explicit empty selection `--files-json '[]'` succeeds without launching tools.
-
-### Preview a repair before writing
-
-Use `format` for layout and sentence lines.
-Use `normalize` to repair eligible prose to Unicode Normalization Form C (NFC).
-A layout repair preserves decoded prose, and Unicode repair can leave layout drift.
-
-```sh
-npm exec -- markdown-quality format --dry-run --root . -- README.md
-npm exec -- markdown-quality normalize --root . --dry-run
-```
-
-Review the candidates, then use `--write` in the chosen command to apply the repair.
-Run `check` afterwards for the policy verdict.
-Both repair orders work.
-
-Each filesystem repair requires exactly one of `--dry-run` and `--write`.
-A preview reports input and output hashes, byte counts and proposed changes.
-A write validates the whole selected batch first, then rechecks each file immediately before replacing it.
-
-If normalization changes a generated heading anchor, preview with `normalize --dry-run --update-links`.
-It can update supported local fragments inside the selected set.
-Raw HTML, ambiguous targets and dependent edits outside the set can prevent a repair.
-External backlinks remain unverified.
-
-### Work with an editor buffer
-
-The virtual path gives a buffer the same root policy as a file.
-In a POSIX shell, use a separate input path for redirection.
-
-```sh
-npm exec -- markdown-quality format --stdin --stdin-filepath docs/buffer.md --root . < editor-buffer.md
-```
-
-Raw transforms read UTF-8 and write the admitted source bytes to stdout.
-Redirect to a different file if you need to save the result.
-Redirecting onto the input can truncate it before the shell starts the command.
-
-For complete results or excluded arbitrary bytes, use `format --stdin-request --root . --json` or the corresponding `normalize` command with a bounded JSON envelope containing `path`, `requestId` and `contentBase64`.
-
-### Inspect the selected policy
-
-```sh
-npm exec -- markdown-quality inspect --root . --json
-npm exec -- markdown-quality inspect-profile --root . --json
-npm exec -- markdown-quality --version
-npm exec -- markdown-quality format --help
-```
-
-`inspect` reports configuration, policy and selection.
-`inspect-profile` resolves execution controls.
-Use `check` to establish the content verdict.
-
-## Exit and status
-
-| Exit | Meaning                                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------------------------ |
-| `0`  | The operation completed without blockers; a repair or preview can still report remaining findings                  |
-| `1`  | A completed check found blocking findings or drift, or a repair or preview was refused with zero source writes     |
-| `2`  | Operational failure, such as invalid configuration or arguments, unsafe input, resource exhaustion or stale inputs |
-
-Results report `operationStatus` (`completed`, `previewed`, `refused`, `failed`) separately from `qualityStatus` (`clean`, `findings`, `incomplete`, `not-checked`) and `qualityBasis` (`input`, `candidate`, `applied` or null).
-Only `check` establishes the policy verdict; a successful repair or preview is never check evidence.
-Errors block; warnings block only under `--strict`; information never blocks.
-
-`--diagnostic-display-level info|warning|error` filters human-readable output only.
-Human operation output uses stderr; help, version and complete JSON reports use stdout.
-`--quiet` suppresses routine success summaries, while diagnostics, refusals and failures remain visible.
-Delivery failure is exit 2: discard partial stdout, and inspect confirmed filesystem effects before retrying a writer.
-
-## Resource controls
-
-Every package resource ceiling has a finite default that consumers can raise, lower or disable with `null`.
-`--resource-limit-mode unlimited`, or `{"resourceLimitMode": "unlimited"}` in `.markdown-quality-execution.json`, removes all package ceilings, including bootstrap reads.
-
-`--no-analyzer-limits` removes only analyzer ceilings, and `--max-profile-bytes N` sets the profile bootstrap ceiling.
-Precedence is package defaults, configuration `analyzerLimits`, execution profile, then invocation.
-Unlimited mode cannot remove Node, V8, operating-system or hosting-provider limits and is not a speed claim.
-
-## Guides
-
-- The [consumer guide]({{release.sourceUrl}}/docs/consumer-guide.md) covers installation, configuration, defaults, links, normalization, resources and the library API.
-- The [migration guide]({{release.sourceUrl}}/docs/migration-guide.md) covers upgrades from earlier releases, including CLI, SDK and configuration changes.
-- The [support and release guide]({{release.sourceUrl}}/docs/support-and-release.md) describes compatibility and release gates.
-- The [centralized contracts guide]({{release.sourceUrl}}/docs/centralized-contracts.md) and [CI trust guide]({{release.sourceUrl}}/docs/ci-trust.md) describe logical documents, execution profiles and trusted qualification.
-- The package is licensed under [AGPL-3.0-only](LICENSE).
-  The [third-party notices](THIRD-PARTY-NOTICES.md) cover distributed upstream assets.
-- For development and proposals, read [Contributing]({{release.sourceUrl}}/CONTRIBUTING.md) and the [Code of Conduct]({{release.sourceUrl}}/CODE_OF_CONDUCT.md).
-- Report vulnerabilities through the private channel in the [security policy]({{release.sourceUrl}}/SECURITY.md).
+- [Browse the documentation]({{release.sourceUrl}}/docs/README.md) for common tasks and troubleshooting.
+- [Configure trusted Git checks]({{release.sourceUrl}}/docs/centralized-contracts.md) and [verify CI results]({{release.sourceUrl}}/docs/ci-trust.md).
+- [Report a vulnerability privately]({{release.sourceUrl}}/SECURITY.md).
+- [Contribute to Markdown Quality]({{release.sourceUrl}}/CONTRIBUTING.md) and [read the Code of Conduct]({{release.sourceUrl}}/CODE_OF_CONDUCT.md).
 
 ## Corresponding source
 
-The [source and build scripts for {{release.version}}]({{release.sourceTreeUrl}}) and the [release source and build materials]({{release.releaseUrl}}) correspond to this npm package.
+Markdown Quality is licensed under [AGPL-3.0-only](LICENSE).
+See the [third-party notices](THIRD-PARTY-NOTICES.md), [source for {{release.version}}]({{release.sourceTreeUrl}}) and [release build materials]({{release.releaseUrl}}).
 
-## Development
-
-Reference builds from a source checkout use the Node version in `.node-version`, generated from that checkout's `assets/node-support.json`.
-That policy also owns the exact CI/producer npm and the separate consumer-qualification npm.
-The [runtime policy for {{release.version}}]({{release.sourceUrl}}/assets/node-support.json) records the release's pins.
-Use an existing stable Python interpreter at least as new as [.python-version]({{release.sourceUrl}}/.python-version) for asset preparation.
-Contributor installs enforce a local npm minimum, as described in [the runtime guide]({{release.sourceUrl}}/docs/node-runtime-compatibility.md#contributor-and-consumer-npm).
-Ordinary checks and logical-document operations need no Python interpreter.
-Trusted candidate qualification additionally needs the Python version declared in its accepted execution profile.
-
-```sh
-npm ci --ignore-scripts
-npm test
-npm run format
-npm run check:markdown
-npm run check:full
-node scripts/pack.js /path/to/output
-```
-
-Prepare the release formatter with the [controlled WASM producer]({{release.sourceUrl}}/docs/plans/2026-12-03-snapper-wasm-migration-implementation-plan.md#d2--build-trust-and-distribution-rights).
-Set the process-local `MARKDOWN_QUALITY_WASM_BUILD_DIRECTORY` to the verified producer output before running the pack command.
-Ordinary checks use the shipped module offline.
-This repository dogfoods its current source: `format:markdown` performs guarded formatting and `check:markdown` checks the authored scope with Git inventory reconciliation.
-Published 1.x archives are immutable and keep their previous behavior.
+For source builds, use the checkout’s `.node-version` and `assets/node-support.json`.
+The [runtime policy for {{release.version}}]({{release.sourceUrl}}/assets/node-support.json) lists the versions used to build and test this release.
