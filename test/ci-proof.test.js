@@ -1235,6 +1235,29 @@ function corpusCorrectnessReceipt(python, additions) {
   };
 }
 
+// Keep the originals internally authenticated so only the exit facts are at issue.
+async function changeInstalledExits(root, cli, { sampleExit, receiptExit }) {
+  const indexPath = join(root, "artifact-index.json");
+  const index = JSON.parse(await readFile(indexPath));
+  const update = async (path, value) => {
+    const bytes = encode(value);
+    await writeFile(join(root, path), bytes);
+    const entry = index.files.find((file) => file.path === path);
+    entry.size = bytes.length;
+    entry.sha256 = digest(bytes);
+    return entry.sha256;
+  };
+  const window = JSON.parse(await readFile(join(root, "window.json")));
+  const sample = window.samples.at(-1);
+  const receipt = JSON.parse(await readFile(join(root, sample.receiptPath)));
+  receipt.result.exitCode = receiptExit;
+  sample.exitCode = sampleExit;
+  sample.receiptSha256 = await update(sample.receiptPath, receipt);
+  cli.receipts[cli.receipts.length - 1] = sample.receiptSha256;
+  cli.windowSha256 = await update("window.json", window);
+  await writeFile(indexPath, encode(index));
+}
+
 async function redirectedCoreQualification(
   t,
   attempt,
@@ -1436,6 +1459,13 @@ async function redirectedCoreQualification(
       ...expectedArchive,
       integrity: core.integrity,
     });
+    const fault = index === 0 ? installationFault : undefined;
+    const isolated = join(
+      directory,
+      record.consumer.platform,
+      node,
+      "isolated",
+    );
     for (const layout of record.consumer.records.filter(
       (value) => value.layout,
     )) {
@@ -1453,6 +1483,12 @@ async function redirectedCoreQualification(
         node: `v${node}`,
         platform: layout.platform,
       });
+      if (layout.layout === "isolated" && typeof fault === "object")
+        await changeInstalledExits(
+          join(isolated, "git-qualification/cli"),
+          layout.installedQualification.cli,
+          fault,
+        );
       const { evidence, ...result } = layout;
       layout.evidence.sha256 = digest(
         encodeConsumerLayoutReport(result, {
@@ -1464,13 +1500,6 @@ async function redirectedCoreQualification(
     }
     const job = `Product / Qualify ${os} / Node ${node}`;
     const installedRole = `installed-${os}-${node}`;
-    const fault = index === 0 ? installationFault : undefined;
-    const isolated = join(
-      directory,
-      record.consumer.platform,
-      node,
-      "isolated",
-    );
     if (fault === "missing sample")
       await rm(join(isolated, "git-qualification/cli/sample-6/receipt.json"));
     if (fault === "changed observation")
@@ -2152,12 +2181,19 @@ test("release reuse binds correctness-only candidates to their original CI repor
 });
 
 test("fresh acceptance and reuse require matching installed originals", async (t) => {
-  for (const [installationFault, reason] of [
+  const windowExit = /Installed window sample exit code must be zero/u;
+  const receiptExit = /Installed checker receipt exit code must be zero/u;
+  for (const [name, reason, installationFault = name] of [
     ["placeholder", /installed\.json/u],
     ["missing sample", /sample-6[/\\]receipt\.json/u],
     ["changed observation", /Installed observations differ/u],
+    ["missing sample exit", windowExit, { receiptExit: 0 }],
+    ["missing receipt exit", receiptExit, { sampleExit: 0 }],
+    ["failed sample", windowExit, { sampleExit: 1, receiptExit: 0 }],
+    ["failed receipt", receiptExit, { sampleExit: 0, receiptExit: 1 }],
+    ["matching failures", windowExit, { sampleExit: 1, receiptExit: 1 }],
   ])
-    await t.test(installationFault, async (t) => {
+    await t.test(name, async (t) => {
       const q = await redirectedCoreQualification(t, 1, {
         candidateVersion: "5.0.0",
         installationFault,

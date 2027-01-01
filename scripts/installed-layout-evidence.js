@@ -111,7 +111,19 @@ function verifyWindow(root, label, producer, engine, context) {
     assert.deepEqual(actual.producer, producer);
     assert.deepEqual(actual.engine, engine);
     assert.deepEqual(actual.result.engine, engine);
-    if (qualificationFormat === 4) assert.equal(actual.result.schemaVersion, 7);
+    if (qualificationFormat === 4) {
+      assert.equal(actual.result.schemaVersion, 7);
+      assert.equal(
+        sample.exitCode,
+        0,
+        "Installed window sample exit code must be zero",
+      );
+      assert.equal(
+        actual.result.exitCode,
+        0,
+        "Installed checker receipt exit code must be zero",
+      );
+    }
     assert.deepEqual(actual.result.selection.files, ["README.md"]);
     assert.deepEqual(actual.result.writtenPaths, []);
     assert.equal(actual.result.operationStatus, "completed");

@@ -262,14 +262,19 @@ export function installedFixture(layout, context) {
         candidate: { commitId: ids.candidateCommitId },
         trusted: { commitId: ids.trustedCommitId },
         result: {
-          ...(schemaVersion === 4 && { schemaVersion: 7 }),
+          ...(schemaVersion === 4 && { schemaVersion: 7, exitCode: 0 }),
           engine,
           selection: { files: ["README.md"] },
           writtenPaths: [],
           operationStatus: "completed",
         },
       });
-      return { receiptPath, receiptSha256, activeDescendants: 0 };
+      return {
+        receiptPath,
+        receiptSha256,
+        activeDescendants: 0,
+        ...(schemaVersion === 4 && { exitCode: 0 }),
+      };
     });
     member("window.json", { ...identity, passed: true, samples });
     put(`${scope}/artifact-index.json`, {
