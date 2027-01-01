@@ -105,7 +105,7 @@
   },
   "overrides": {
     "archiver-utils": {
-      "glob": "15.0.5"
+      "glob": "15.0.14"
     },
     "dependency-cruiser": {
       "picomatch": "$picomatch"
