@@ -72,10 +72,20 @@ The SDK measurement excludes CLI parsing.
 In both root and isolated installations, exercise the installed binary through `npm exec`.
 As in JSON Quality, name literal paths or use `--all` for repository transforms.
 
+For a root installation, run these commands from the Git root.
+
 ```sh
 npm exec -- markdown-quality check --root .
 npm exec -- markdown-quality format --dry-run --root . -- README.md
 npm exec -- markdown-quality normalize --dry-run --root . --all
+```
+
+For an isolated installation, run these commands from `tooling/markdown` and point `--root` at the Git root.
+
+```sh
+npm exec -- markdown-quality check --root ../..
+npm exec -- markdown-quality format --dry-run --root ../.. -- README.md
+npm exec -- markdown-quality normalize --dry-run --root ../.. --all
 ```
 
 Check the actual selection, including the default full check and refusal of empty explicit selections.

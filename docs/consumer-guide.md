@@ -883,7 +883,14 @@ The SDK then reports `qualityStatus: "incomplete"`.
 
 ## Execution profiles and resource controls
 
-Run `npm exec -- markdown-quality inspect-profile --ndjson` to see the effective settings.
+Run either command from the Git root.
+
+- `npm exec -- markdown-quality inspect --ndjson` shows the effective limits for your project.
+  It includes analyzer settings from `.markdown-quality.json`.
+  For example, look for `maxSourceBytes` in the opening event’s `limits` to check `maxDocumentBytes`.
+- `npm exec -- markdown-quality inspect-profile --ndjson` skips `.markdown-quality.json`.
+  It shows how the selected execution profile and command-line options override package defaults.
+
 Ordinary operations look for an optional sparse `.markdown-quality-execution.json` at the root.
 Use `--execution-profile PATH` to select another file.
 Its `schemaVersion`, when present, must be `4`.
